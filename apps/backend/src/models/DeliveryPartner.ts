@@ -116,8 +116,20 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
     },
     vehicleNumber: {
       type: String,
-      default: "",
+      required: [true, "Vehicle registration number is required"],
       trim: true,
+      uppercase: true,
+      validate: {
+        validator: function (v: string) {
+          if (!v) return false;
+          const clean = v.trim().toUpperCase();
+          if (clean.includes("XX-0000") || clean.includes("XX0000") || clean === "BR-01-XX-0000") {
+            return false;
+          }
+          return clean.length >= 6;
+        },
+        message: "Invalid vehicle registration number. Placeholder XX-0000 is not allowed.",
+      },
     },
     licenseNumber: {
       type: String,

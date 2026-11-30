@@ -201,12 +201,34 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
     try {
       const io = req.app.get("io");
       if (io) {
+        const orderNotifPayload = {
+          type: "NEW_ORDER",
+          id: newOrder._id,
+          orderId: newOrder.orderId,
+          orderNumber: newOrder.orderNumber,
+          customerName: newOrder.customerName || "Customer",
+          customerPhone: newOrder.customerPhone || newOrder.deliveryAddress?.phone || "",
+          service: `${newOrder.items.length} Items from ${shop.name}`,
+          amount: newOrder.pricing.total,
+          paymentMethod: newOrder.paymentMethod,
+          address: newOrder.deliveryAddress?.street,
+          time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+          timestamp: Date.now(),
+        };
+
         io.emit(`shop:${shop.shopId}:new-order`, {
           orderId: newOrder.orderId,
           orderNumber: newOrder.orderNumber,
           total: newOrder.pricing.total,
           itemsCount: newOrder.items.length,
           customerName: newOrder.customerName,
+        });
+        io.emit("admin:order:new", orderNotifPayload);
+        io.emit("order:new", orderNotifPayload);
+        io.emit("admin:notification", {
+          title: "New Marketplace Store Order!",
+          message: `${orderNotifPayload.customerName} ordered from ${shop.name} (₹${newOrder.pricing.total})`,
+          data: orderNotifPayload,
         });
       }
     } catch {}

@@ -150,20 +150,37 @@ export default function DeliveryFleetPage() {
 
   const handleCreateRider = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!newRider.name.trim()) {
+      alert("Please enter rider full name.");
+      return;
+    }
+
+    const cleanPhone = newRider.phoneNumber.replace(/\D/g, "").slice(-10);
+    if (cleanPhone.length !== 10) {
+      alert("Please enter a valid 10-digit mobile phone number.");
+      return;
+    }
+
+    const rawReg = String(newRider.deliveryVehicleNumber || "").trim().toUpperCase();
+    if (!rawReg || rawReg.includes("XX-0000") || rawReg === "BR-01-XX-0000") {
+      alert("Please enter a valid vehicle registration number (e.g. BR-01-AB-1234). Placeholder XX-0000 is not allowed.");
+      return;
+    }
+
     setSaving(true);
 
     try {
-      const cleanPhone = newRider.phoneNumber.replace(/\D/g, "").slice(-10);
       const res = await apiClient.post("/admin/delivery-partners", {
-        name: newRider.name,
+        name: newRider.name.trim(),
         phoneNumber: cleanPhone,
         phone: cleanPhone,
         role: newRider.role,
         shopId: newRider.shopId,
         vehicleType: newRider.deliveryVehicleType,
         deliveryVehicleType: newRider.deliveryVehicleType,
-        vehicleNumber: newRider.deliveryVehicleNumber || "BR-01-XX-0000",
-        deliveryVehicleNumber: newRider.deliveryVehicleNumber || "BR-01-XX-0000",
+        vehicleNumber: rawReg,
+        deliveryVehicleNumber: rawReg,
         password: newRider.password || "InishaRider@2026",
         initialBalance: newRider.initialBalance,
       });

@@ -3,7 +3,7 @@ import type { AppProps } from "next/app";
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -31,14 +31,242 @@ import {
   Store,
   ShoppingBag,
   Bike,
+  Volume2,
+  VolumeX,
+  ArrowRight,
+  Sparkles,
+  Search,
 } from "lucide-react";
 import Logo from "../components/Logo";
+import { collection, query, orderBy, limit, onSnapshot } from "firebase/firestore";
+import { db } from "../config/firebase";
+
+export interface LiveAdminAlert {
+  id: string;
+  type: "BOOKING" | "ORDER";
+  title: string;
+  bookingOrOrderId: string;
+  customerName: string;
+  customerPhone?: string;
+  serviceOrItems: string;
+  amount: number;
+  paymentMethod: string;
+  time: string;
+  link: string;
+  timestamp: number;
+}
+
+// Web Audio API Synthesizer Chime
+function playNotificationChime() {
+  try {
+    const AudioContextClass =
+      typeof window !== "undefined"
+        ? window.AudioContext || (window as any).webkitAudioContext
+        : null;
+    if (!AudioContextClass) return;
+    const ctx = new AudioContextClass();
+    const now = ctx.currentTime;
+
+    // First Tone: E5 (659.25 Hz)
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = "sine";
+    osc1.frequency.setValueAtTime(659.25, now);
+    gain1.gain.setValueAtTime(0.2, now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.28);
+
+    // Second Tone: B5 (987.77 Hz)
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(987.77, now + 0.12);
+    gain2.gain.setValueAtTime(0.25, now + 0.12);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now + 0.12);
+    osc2.stop(now + 0.5);
+  } catch (err) {
+    console.warn("Audio chime notice:", err);
+  }
+}
 
 export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [apkModalOpen, setApkModalOpen] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
+
+  // Real-time notification states
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [activeToast, setActiveToast] = useState<LiveAdminAlert | null>(null);
+  const [unreadBookings, setUnreadBookings] = useState(0);
+  const [unreadOrders, setUnreadOrders] = useState(0);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const lastProcessedBookingIdRef = useRef<string>("");
+  const lastProcessedOrderIdRef = useRef<string>("");
+
+  const handleGlobalSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = globalSearch.trim();
+    if (!q) return;
+
+    if (q.toUpperCase().startsWith("BK-")) {
+      router.push(`/bookings?search=${encodeURIComponent(q)}`);
+    } else if (q.toUpperCase().startsWith("ORD-") || q.toUpperCase().startsWith("IN-")) {
+      router.push(`/orders?search=${encodeURIComponent(q)}`);
+    } else {
+      router.push(`/users?search=${encodeURIComponent(q)}&phone=${encodeURIComponent(q)}`);
+    }
+  };
+
+  const triggerLiveAlert = (alert: LiveAdminAlert) => {
+    setActiveToast(alert);
+    if (soundEnabled) {
+      playNotificationChime();
+    }
+
+    if (alert.type === "BOOKING") {
+      setUnreadBookings((prev) => prev + 1);
+    } else {
+      setUnreadOrders((prev) => prev + 1);
+    }
+
+    // Persist to local alerts storage for the Notifications page
+    if (typeof window !== "undefined") {
+      try {
+        const stored = localStorage.getItem("admin_incoming_alerts");
+        const list: LiveAdminAlert[] = stored ? JSON.parse(stored) : [];
+        const updated = [alert, ...list.filter((x) => x.id !== alert.id)].slice(0, 50);
+        localStorage.setItem("admin_incoming_alerts", JSON.stringify(updated));
+      } catch {}
+    }
+  };
+
+  // Clear unread counts when navigating to corresponding pages
+  useEffect(() => {
+    if (router.pathname.startsWith("/bookings")) {
+      setUnreadBookings(0);
+    }
+    if (router.pathname.startsWith("/orders")) {
+      setUnreadOrders(0);
+    }
+  }, [router.pathname]);
+
+  // Auto-dismiss toast after 8 seconds
+  useEffect(() => {
+    if (!activeToast) return;
+    const timer = setTimeout(() => {
+      setActiveToast(null);
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [activeToast]);
+
+  // Dual Realtime Listeners: Socket.io + Firestore onSnapshot
+  useEffect(() => {
+    if (!authChecked) return;
+
+    // 1. Socket.io Client
+    let socket: any = null;
+    try {
+      const ioClient = require("socket.io-client");
+      const socketUrl =
+        process.env.NEXT_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+      socket = ioClient.io(socketUrl, {
+        transports: ["websocket", "polling"],
+        reconnection: true,
+        reconnectionDelay: 3000,
+      });
+
+      socket.on("admin:booking:new", (data: any) => {
+        if (!data || data.id === lastProcessedBookingIdRef.current) return;
+        lastProcessedBookingIdRef.current = data.id || data.bookingId;
+        triggerLiveAlert({
+          id: `alert_bk_${Date.now()}`,
+          type: "BOOKING",
+          title: "New Doorstep Service Booking!",
+          bookingOrOrderId: data.bookingId || "BK-NEW",
+          customerName: data.customerName || "Customer",
+          customerPhone: data.customerPhone,
+          serviceOrItems: data.service || "Doorstep Service",
+          amount: Number(data.amount || 0),
+          paymentMethod: data.paymentMethod || "CASH_AFTER_SERVICE",
+          time: data.time || new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+          link: "/bookings",
+          timestamp: Date.now(),
+        });
+      });
+
+      socket.on("admin:order:new", (data: any) => {
+        if (!data || data.id === lastProcessedOrderIdRef.current) return;
+        lastProcessedOrderIdRef.current = data.id || data.orderId;
+        triggerLiveAlert({
+          id: `alert_ord_${Date.now()}`,
+          type: "ORDER",
+          title: "New Marketplace Store Order!",
+          bookingOrOrderId: data.orderNumber || data.orderId || "ORD-NEW",
+          customerName: data.customerName || "Customer",
+          customerPhone: data.customerPhone,
+          serviceOrItems: data.service || "Store Purchase",
+          amount: Number(data.amount || 0),
+          paymentMethod: data.paymentMethod || "COD",
+          time: data.time || new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+          link: "/orders",
+          timestamp: Date.now(),
+        });
+      });
+    } catch (e) {
+      console.warn("Socket client setup notice:", e);
+    }
+
+    // 2. Redundancy Layer: Firestore Snapshots for instantaneous fallback
+    let unsubBookings: any = null;
+    let isInitialBookingSnapshot = true;
+    try {
+      const qBookings = query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(1));
+      unsubBookings = onSnapshot(qBookings, (snap) => {
+        if (isInitialBookingSnapshot) {
+          isInitialBookingSnapshot = false;
+          if (!snap.empty) {
+            lastProcessedBookingIdRef.current = snap.docs[0].id;
+          }
+          return;
+        }
+        if (!snap.empty) {
+          const doc = snap.docs[0];
+          const d = doc.data();
+          if (doc.id !== lastProcessedBookingIdRef.current) {
+            lastProcessedBookingIdRef.current = doc.id;
+            triggerLiveAlert({
+              id: `alert_fs_bk_${doc.id}`,
+              type: "BOOKING",
+              title: "New Doorstep Service Booking!",
+              bookingOrOrderId: d.bookingId || `BK-${doc.id.slice(-6).toUpperCase()}`,
+              customerName: d.customerName || "Customer",
+              customerPhone: d.customerPhone,
+              serviceOrItems: d.serviceName || d.serviceTitle || "Doorstep Service",
+              amount: Number(d.pricing?.finalAmount || d.amount || 0),
+              paymentMethod: d.paymentMethod || "CASH_AFTER_SERVICE",
+              time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+              link: "/bookings",
+              timestamp: Date.now(),
+            });
+          }
+        }
+      });
+    } catch (fsErr) {
+      console.warn("Firestore realtime fallback notice:", fsErr);
+    }
+
+    return () => {
+      if (socket) socket.disconnect();
+      if (unsubBookings) unsubBookings();
+    };
+  }, [authChecked, soundEnabled]);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -140,22 +368,34 @@ export default function App({ Component, pageProps }: AppProps) {
                 router.pathname === item.href ||
                 (item.href !== "/dashboard" && router.pathname.startsWith(item.href));
 
+              let badgeCount = 0;
+              if (item.href === "/bookings") badgeCount = unreadBookings;
+              if (item.href === "/orders") badgeCount = unreadOrders;
+              if (item.href === "/notifications") badgeCount = unreadBookings + unreadOrders;
+
               return (
                 <Link
                   key={item.name}
                   href={item.href}
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all duration-200 ${
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all duration-200 ${
                     isActive
                       ? "bg-red-600 text-white shadow-md shadow-red-600/25"
                       : "text-slate-600 hover:text-red-600 hover:bg-red-50/60"
                   }`}
                 >
-                  <Icon
-                    size={16}
-                    className={isActive ? "text-white" : "text-slate-500 group-hover:text-red-600"}
-                  />
-                  <span>{item.name}</span>
+                  <div className="flex items-center gap-3">
+                    <Icon
+                      size={16}
+                      className={isActive ? "text-white" : "text-slate-500 group-hover:text-red-600"}
+                    />
+                    <span>{item.name}</span>
+                  </div>
+                  {badgeCount > 0 && (
+                    <span className="bg-red-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-sm animate-pulse">
+                      +{badgeCount}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -195,13 +435,59 @@ export default function App({ Component, pageProps }: AppProps) {
 
             <div className="flex items-center gap-2">
               <Shield size={16} className="text-red-600 hidden sm:block" />
-              <span className="text-xs font-bold text-slate-700 truncate max-w-[200px] sm:max-w-none">
-                Inisha City Marketplace Super Admin
+              <span className="text-xs font-bold text-slate-700 truncate max-w-[140px] sm:max-w-none">
+                Inisha Super Admin
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          {/* Global Search Bar (Customer 360, Phone, Booking, Order) */}
+          <form
+            onSubmit={handleGlobalSearch}
+            className="hidden md:flex items-center flex-1 max-w-md mx-4 bg-slate-100 hover:bg-slate-200/80 focus-within:bg-white focus-within:ring-2 focus-within:ring-red-500/20 focus-within:border-red-500 border border-slate-200 rounded-xl px-3 py-1.5 transition text-xs shadow-2xs"
+          >
+            <Search size={14} className="text-slate-400 shrink-0 mr-2" />
+            <input
+              type="text"
+              placeholder="Search Customer by Phone / Name, or Booking / Order ID..."
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              className="bg-transparent border-none text-xs text-slate-900 placeholder-slate-400 focus:outline-none w-full font-medium"
+            />
+            {globalSearch && (
+              <button
+                type="button"
+                onClick={() => setGlobalSearch("")}
+                className="text-slate-400 hover:text-slate-600 ml-1"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </form>
+
+          <div className="flex items-center gap-2 sm:gap-4">
+            {/* Realtime Audio Chime Toggle */}
+            <button
+              onClick={() => setSoundEnabled(!soundEnabled)}
+              className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition ${
+                soundEnabled
+                  ? "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
+                  : "bg-red-50 text-red-600 border-red-200"
+              }`}
+              title={soundEnabled ? "Mute notification sounds" : "Enable notification sounds"}
+            >
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              <span className="hidden md:inline text-[11px]">
+                {soundEnabled ? "Sound ON" : "Sound Muted"}
+              </span>
+            </button>
+
+            {/* Realtime Engine Status Indicator */}
+            <div className="hidden sm:flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1 rounded-xl text-[11px] font-bold">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>Realtime Live</span>
+            </div>
+
             <div className="w-8 h-8 rounded-full bg-red-50 border border-red-200 flex items-center justify-center text-xs font-black text-red-600">
               AD
             </div>
@@ -215,6 +501,79 @@ export default function App({ Component, pageProps }: AppProps) {
         <div className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-50 p-4 sm:p-6 lg:p-8">
           <Component {...pageProps} />
         </div>
+
+        {/* Real-Time Floating Toast Notification */}
+        {activeToast && (
+          <div className="fixed top-20 right-4 sm:right-6 z-50 max-w-sm w-full bg-white border border-slate-200 rounded-3xl p-4 shadow-2xl animate-in slide-in-from-top-4 duration-300">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
+                    activeToast.type === "BOOKING"
+                      ? "bg-red-50 border-red-200 text-red-600"
+                      : "bg-emerald-50 border-emerald-200 text-emerald-600"
+                  }`}
+                >
+                  {activeToast.type === "BOOKING" ? (
+                    <Briefcase size={20} />
+                  ) : (
+                    <ShoppingBag size={20} />
+                  )}
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                        activeToast.type === "BOOKING"
+                          ? "bg-red-100 text-red-800"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      {activeToast.type === "BOOKING" ? "New Service Booking" : "New Store Order"}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-bold">{activeToast.time}</span>
+                  </div>
+                  <h4 className="text-xs font-black text-slate-900 mt-1">
+                    {activeToast.customerName}
+                  </h4>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setActiveToast(null)}
+                className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700"
+              >
+                <X size={12} />
+              </button>
+            </div>
+
+            <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-1 text-xs">
+              <div className="flex justify-between items-center text-slate-600">
+                <span className="font-bold text-slate-800 truncate max-w-[200px]">
+                  {activeToast.serviceOrItems}
+                </span>
+                <span className="font-black text-slate-900">₹{activeToast.amount}</span>
+              </div>
+              <div className="flex justify-between items-center text-[11px] text-slate-500">
+                <span>{activeToast.bookingOrOrderId}</span>
+                <span className="bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-700">
+                  {activeToast.paymentMethod}
+                </span>
+              </div>
+            </div>
+
+            <button
+              onClick={() => {
+                setActiveToast(null);
+                router.push(activeToast.link);
+              }}
+              className="mt-3 w-full bg-slate-900 hover:bg-black text-white py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition"
+            >
+              <span>View Details & Dispatch</span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+        )}
       </main>
 
       {/* Mobile App & APK Download Hub Modal */}

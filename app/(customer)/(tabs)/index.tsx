@@ -350,24 +350,30 @@ export default function CustomerHomeScreen() {
       landmark: defaultAddr.landmark || defaultAddr.city,
     };
 
+    const resolvedCustomerName =
+      (user?.name && user.name !== "Customer" ? user.name : "") || "Customer";
+    const resolvedCustomerPhone = user?.phoneNumber || "";
+
+    const chosenPaymentMethod = (formValues.payment_method as any) || "CASH_AFTER_SERVICE";
+
     const newBooking: Booking = {
       id: newBookingId,
-      customerId: user?.id || "usr_customer_live",
-      customerName: user?.name || "Customer",
-      customerPhone: user?.phoneNumber || "+91 95078 60048",
+      customerId: user?.id || (user as any)?._id || "usr_customer_live",
+      customerName: resolvedCustomerName,
+      customerPhone: resolvedCustomerPhone,
       categoryId: draftBooking?.categoryId || selectedCategory?.id || "cat_repair",
       subcategoryId: draftBooking?.subcategoryId || selectedSubcategory?.id || "sub_doorstep",
       serviceName: chosenServiceName,
       serviceTitle: chosenServiceName,
       formValues: formValues,
       selectedAddress: resolvedAddress,
-      status: "ACCEPTED",
-      providerId: "INP-8842",
-      providerName: "Rajesh Kumar (Inisha Certified Pro)",
-      providerPhone: "+91 73520 82614",
-      providerVehicle: "DL 07 IN 8842",
+      status: "PLACED" as any,
+      providerId: undefined,
+      providerName: undefined,
+      providerPhone: undefined,
+      providerVehicle: undefined,
       otp: generatedOtp,
-      paymentMethod: "CASH_AFTER_SERVICE",
+      paymentMethod: chosenPaymentMethod,
       paymentStatus: "PENDING",
       pricing: {
         basePrice: currentPrice,
@@ -379,8 +385,11 @@ export default function CustomerHomeScreen() {
         finalAmount: Math.round(currentPrice * 1.18),
       },
       timeline: [
-        { status: "DRAFT", timestamp: new Date().toISOString(), note: "Doorstep Booking Placed & Confirmed" },
-        { status: "ACCEPTED", timestamp: new Date().toISOString(), note: "Rajesh Kumar (Inisha Pro Verified) assigned to your doorstep service" },
+        {
+          status: "PLACED",
+          timestamp: new Date().toISOString(),
+          note: "Doorstep Booking Placed & Confirmed. Awaiting technician assignment.",
+        },
       ],
       scheduledDate: formValues.preferred_date || new Date().toISOString().split("T")[0],
       scheduledTime: formValues.preferred_time || "Immediate Doorstep Visit",
@@ -426,6 +435,11 @@ export default function CustomerHomeScreen() {
           customerName: newBooking.customerName,
           customerPhone: newBooking.customerPhone,
           address: resolvedAddress.formattedAddress,
+          status: "PLACED",
+          providerId: null,
+          providerName: null,
+          paymentMethod: chosenPaymentMethod,
+          paymentStatus: "PENDING",
           createdAt: Date.now(),
         }).catch((fsErr) => {
           console.warn("Firestore booking sync notice:", fsErr);
@@ -438,27 +452,20 @@ export default function CustomerHomeScreen() {
       const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
       fetch(`${API_URL}/bookings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(user?.token ? { Authorization: `Bearer ${user.token}` } : {}),
+        },
         body: JSON.stringify(newBooking),
       }).catch((apiErr) => console.warn("Backend booking dispatch sync:", apiErr));
 
-      // 6. Dispatch live socket event & technician notification
+      // 6. Dispatch live socket event for real-time admin broadcast
       try {
         const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
         const io = require("socket.io-client").io;
         const socket = io(socketUrl, { transports: ["websocket"], autoConnect: true });
         socket.emit("booking:create", newBooking);
-        socket.emit("job:dispatch", {
-          ...newBooking,
-          serviceName: chosenServiceName,
-        });
       } catch {}
-
-      sendNewJobDispatchNotification(
-        newBooking.id,
-        chosenServiceName,
-        newBooking.pricing.providerEarnings
-      ).catch(() => {});
     } catch (err) {
       console.error("Booking creation notice:", err);
       setIsFormOpen(false);

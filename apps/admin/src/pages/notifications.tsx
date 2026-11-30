@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/router";
 import {
   Bell,
   Send,
@@ -10,11 +11,20 @@ import {
   Inbox,
   Clock,
   Trash2,
+  Briefcase,
+  ShoppingBag,
+  ArrowRight,
+  CreditCard,
+  Banknote,
+  MapPin,
+  Sparkles,
 } from "lucide-react";
 import {
   collection,
   query,
   orderBy,
+  limit,
+  getDocs,
   onSnapshot,
   doc,
   setDoc,
@@ -23,6 +33,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
+import { LiveAdminAlert } from "./_app";
 
 interface NotificationBroadcast {
   id: string;
@@ -37,6 +48,11 @@ interface NotificationBroadcast {
 }
 
 export default function NotificationDispatcherPage() {
+  const router = useRouter();
+  const [activeTab, setActiveTab] = useState<"INCOMING" | "BROADCAST">("INCOMING");
+  const [incomingAlerts, setIncomingAlerts] = useState<LiveAdminAlert[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(true);
+
   const [broadcasts, setBroadcasts] = useState<NotificationBroadcast[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
@@ -51,6 +67,54 @@ export default function NotificationDispatcherPage() {
   });
 
   const unsubRef = useRef<Unsubscribe | null>(null);
+
+  // Fetch real-time incoming alerts from localStorage and backend
+  const fetchIncomingAlerts = async () => {
+    setAlertsLoading(true);
+    try {
+      const stored = typeof window !== "undefined" ? localStorage.getItem("admin_incoming_alerts") : null;
+      let localList: LiveAdminAlert[] = stored ? JSON.parse(stored) : [];
+
+      // Query latest bookings from backend/firestore to guarantee a complete feed
+      const bRes = await apiClient.get("/bookings/admin/all").catch(() => null);
+      if (bRes?.data?.bookings) {
+        const fetchedBookings: LiveAdminAlert[] = bRes.data.bookings.map((b: any) => ({
+          id: `bk_${b._id || b.id}`,
+          type: "BOOKING" as const,
+          title: "New Doorstep Service Booking",
+          bookingOrOrderId: b.bookingId || `BK-${String(b._id || b.id).slice(-6).toUpperCase()}`,
+          customerName: b.customerName || "Customer",
+          customerPhone: b.customerPhone || "",
+          serviceOrItems: b.serviceTitle || b.serviceName || "Doorstep Service",
+          amount: Number(b.pricing?.finalAmount || b.amount || 499),
+          paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
+          time: new Date(b.createdAt || Date.now()).toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          link: "/bookings",
+          timestamp: new Date(b.createdAt || Date.now()).getTime(),
+        }));
+
+        // Merge without duplicates
+        const map = new Map<string, LiveAdminAlert>();
+        [...localList, ...fetchedBookings].forEach((item) => {
+          map.set(item.bookingOrOrderId, item);
+        });
+        localList = Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
+      }
+
+      setIncomingAlerts(localList);
+    } catch (e) {
+      console.warn("Incoming alerts fetch notice:", e);
+    } finally {
+      setAlertsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchIncomingAlerts();
+  }, []);
 
   const setupNotificationsListener = () => {
     if (unsubRef.current) unsubRef.current();
@@ -189,34 +253,185 @@ export default function NotificationDispatcherPage() {
         <div>
           <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 flex items-center gap-2.5">
             <Bell className="text-red-600" size={24} />
-            Push Notification Dispatcher
+            Notifications & Live Dispatch Center
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 mt-1">
-            Send instant push notifications, promo announcements & surge alerts to customers and technicians
+            Real-time customer booking alerts, marketplace order notifications & push announcements
           </p>
         </div>
 
         <button
           onClick={() => {
-            setLoading(true);
-            setupNotificationsListener();
+            if (activeTab === "INCOMING") {
+              fetchIncomingAlerts();
+            } else {
+              setLoading(true);
+              setupNotificationsListener();
+            }
           }}
           className="flex items-center justify-center gap-2 bg-white hover:bg-slate-50 border border-slate-200 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 shadow-sm transition self-stretch sm:self-auto"
         >
-          <RefreshCw size={14} className={loading ? "animate-spin text-red-600" : "text-slate-500"} />
-          Refresh Log
+          <RefreshCw
+            size={14}
+            className={
+              (activeTab === "INCOMING" ? alertsLoading : loading)
+                ? "animate-spin text-red-600"
+                : "text-slate-500"
+            }
+          />
+          Refresh Feed
         </button>
       </div>
 
-      {successNotice && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-2xl flex items-center gap-2 text-xs font-bold shadow-sm">
-          <CheckCircle2 size={18} className="text-emerald-600" />
-          Push notification successfully broadcasted to target audience!
+      {/* Mode Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          onClick={() => setActiveTab("INCOMING")}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition ${
+            activeTab === "INCOMING"
+              ? "bg-red-600 text-white shadow-md shadow-red-600/20"
+              : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
+          }`}
+        >
+          <Sparkles size={14} />
+          <span>Live Customer Booking & Order Alerts</span>
+          {incomingAlerts.length > 0 && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                activeTab === "INCOMING" ? "bg-white text-red-600" : "bg-red-100 text-red-700"
+              }`}
+            >
+              {incomingAlerts.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab("BROADCAST")}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition ${
+            activeTab === "BROADCAST"
+              ? "bg-red-600 text-white shadow-md shadow-red-600/20"
+              : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
+          }`}
+        >
+          <Send size={14} />
+          <span>Outbound Push Broadcast</span>
+        </button>
+      </div>
+
+      {activeTab === "INCOMING" && (
+        <div className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
+            <div>
+              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <Sparkles size={16} className="text-red-600" />
+                Live Incoming Customer Bookings & Orders
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Realtime stream of doorstep service bookings and store checkout orders
+              </p>
+            </div>
+            <span className="text-xs font-mono font-bold text-slate-400">
+              {incomingAlerts.length} Live Alerts
+            </span>
+          </div>
+
+          {alertsLoading ? (
+            <div className="space-y-3 py-4">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div key={idx} className="h-20 bg-slate-100 rounded-xl animate-pulse" />
+              ))}
+            </div>
+          ) : incomingAlerts.length === 0 ? (
+            <div className="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+              <Inbox size={24} className="mx-auto text-slate-400 mb-2" />
+              <h4 className="text-slate-900 font-bold text-sm">No Incoming Alerts Yet</h4>
+              <p className="text-xs text-slate-500 mt-1">
+                New customer bookings and orders will appear here instantly in real-time.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {incomingAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 hover:border-slate-300 transition"
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
+                        alert.type === "BOOKING"
+                          ? "bg-red-50 border-red-200 text-red-600"
+                          : "bg-emerald-50 border-emerald-200 text-emerald-600"
+                      }`}
+                    >
+                      {alert.type === "BOOKING" ? <Briefcase size={20} /> : <ShoppingBag size={20} />}
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                            alert.type === "BOOKING"
+                              ? "bg-red-100 text-red-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {alert.type === "BOOKING" ? "Doorstep Service" : "Store Order"}
+                        </span>
+                        <span className="text-[11px] font-mono font-bold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                          {alert.bookingOrOrderId}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
+                          <Clock size={10} />
+                          {alert.time}
+                        </span>
+                      </div>
+
+                      <div className="text-xs font-black text-slate-900">
+                        {alert.customerName}{" "}
+                        {alert.customerPhone && (
+                          <span className="font-normal text-slate-500 font-mono">
+                            ({alert.customerPhone})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-xs text-slate-600 font-medium flex items-center gap-2">
+                        <span>{alert.serviceOrItems}</span>
+                        <span className="font-black text-slate-900">• ₹{alert.amount}</span>
+                        <span className="bg-slate-200/70 text-slate-700 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                          {alert.paymentMethod}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => router.push(alert.link)}
+                    className="self-stretch sm:self-auto bg-slate-900 hover:bg-black text-white px-4 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition shadow-sm"
+                  >
+                    <span>View & Assign</span>
+                    <ArrowRight size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Main Split: Dispatch Form + Broadcast History */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {activeTab === "BROADCAST" && (
+        <>
+          {successNotice && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-2xl flex items-center gap-2 text-xs font-bold shadow-sm">
+              <CheckCircle2 size={18} className="text-emerald-600" />
+              Push notification successfully broadcasted to target audience!
+            </div>
+          )}
+
+          {/* Main Split: Dispatch Form + Broadcast History */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left: Dispatch Form (1 col) */}
         <div className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-sm space-y-4 h-fit">
           <div className="border-b border-slate-100 pb-3">
@@ -378,6 +593,8 @@ export default function NotificationDispatcherPage() {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

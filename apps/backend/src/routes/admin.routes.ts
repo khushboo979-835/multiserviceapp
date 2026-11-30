@@ -609,6 +609,181 @@ router.put("/users/:id/wallet", async (req: Request, res: Response) => {
 });
 
 /**
+ * 9d. Customer 360 View
+ * GET /api/admin/users/:id/customer-360
+ */
+router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const cleanId = id.replace(/^usr_/, "").trim();
+    const cleanPhoneDigits = cleanId.replace(/\D/g, "").slice(-10);
+
+    // 1. Find user by _id or phoneNumber
+    let user = null;
+    try {
+      user = await User.findById(id);
+    } catch {}
+    if (!user) {
+      user = await User.findOne({
+        $or: [
+          { phoneNumber: id },
+          { phoneNumber: cleanId },
+          ...(cleanPhoneDigits ? [{ phoneNumber: { $regex: cleanPhoneDigits, $options: "i" } }] : []),
+        ],
+      });
+    }
+
+    const userIdStr = user?._id?.toString() || id;
+    const userPhone = user?.phoneNumber || cleanPhoneDigits;
+    const userName = user?.name || "Customer";
+    const userEmail = user?.email || "";
+
+    // 2. Fetch customer bookings
+    const bookings = await Booking.find({
+      $or: [
+        { customerId: userIdStr },
+        { customerId: id },
+        { userId: userIdStr },
+        ...(cleanPhoneDigits ? [{ customerPhone: { $regex: cleanPhoneDigits, $options: "i" } }] : []),
+      ],
+    }).sort({ createdAt: -1 });
+
+    // 3. Fetch customer orders
+    const orders = await Order.find({
+      $or: [
+        { userId: userIdStr },
+        { userId: id },
+        ...(cleanPhoneDigits
+          ? [
+              { "customer.phone": { $regex: cleanPhoneDigits, $options: "i" } },
+              { "deliveryAddress.phone": { $regex: cleanPhoneDigits, $options: "i" } },
+            ]
+          : []),
+      ],
+    }).sort({ createdAt: -1 });
+
+    // 4. Compute summaries
+    const totalOrders = orders.length;
+    const totalBookings = bookings.length;
+
+    const bookingSpend = bookings
+      .filter((b) => ["COMPLETED", "SUCCESS"].includes((b.status || "").toUpperCase()))
+      .reduce((sum, b) => sum + (b.pricing?.finalAmount || 0), 0);
+    const orderSpend = orders
+      .filter((o) => ["DELIVERED", "COMPLETED"].includes((o.status || "").toUpperCase()))
+      .reduce((sum, o) => sum + (o.pricing?.total || 0), 0);
+    const totalSpend = bookingSpend + orderSpend;
+
+    const cancelledCount =
+      bookings.filter((b) => (b.status || "").toUpperCase() === "CANCELLED").length +
+      orders.filter((o) => (o.status || "").toUpperCase() === "CANCELLED").length;
+
+    // 5. Build unified history
+    const history: any[] = [];
+
+    bookings.forEach((b: any) => {
+      history.push({
+        id: b.bookingId || b._id?.toString(),
+        mongoId: b._id?.toString(),
+        type: "BOOKING",
+        title: b.serviceTitle || b.serviceName || "Doorstep Service",
+        category: b.categoryId || "Home Services",
+        date: b.scheduledDate || (b.createdAt ? new Date(b.createdAt).toLocaleDateString("en-IN") : "Today"),
+        timeSlot: b.scheduledTime || "Standard Slot",
+        amount: b.pricing?.finalAmount || 0,
+        paymentMethod: b.paymentMethod || "COD",
+        paymentStatus: b.paymentStatus || "PENDING",
+        partnerName: b.providerName || null,
+        partnerPhone: b.providerPhone || null,
+        status: (b.status || "PLACED").toUpperCase(),
+        createdAt: b.createdAt || new Date(),
+        timeline: (b.statusHistory && b.statusHistory.length > 0)
+          ? b.statusHistory
+          : (b.trackingTimeline && b.trackingTimeline.length > 0)
+          ? b.trackingTimeline
+          : [
+              { status: "PLACED", timestamp: b.createdAt || new Date(), note: "Booking placed by customer" },
+              ...(b.providerName ? [{ status: "ASSIGNED", timestamp: b.createdAt || new Date(), note: `Assigned to ${b.providerName}` }] : []),
+              ...((b.status === "COMPLETED") ? [{ status: "COMPLETED", timestamp: b.updatedAt || new Date(), note: "Service successfully completed" }] : []),
+            ],
+      });
+    });
+
+    orders.forEach((o: any) => {
+      const itemsDesc = o.items && o.items.length > 0
+        ? o.items.map((i: any) => `${i.name} (x${i.quantity})`).join(", ")
+        : "Marketplace Order";
+      history.push({
+        id: o.orderId || o._id?.toString(),
+        mongoId: o._id?.toString(),
+        type: "ORDER",
+        title: itemsDesc,
+        category: "Inisha Store",
+        date: o.createdAt ? new Date(o.createdAt).toLocaleDateString("en-IN") : "Today",
+        timeSlot: "Express Delivery (30-45 mins)",
+        amount: o.pricing?.total || 0,
+        paymentMethod: o.payment?.method || "COD",
+        paymentStatus: o.payment?.status || "PENDING",
+        partnerName: o.deliveryBoy?.name || null,
+        partnerPhone: o.deliveryBoy?.phone || null,
+        status: (o.status || "PENDING").toUpperCase(),
+        createdAt: o.createdAt || new Date(),
+        timeline: (o.statusHistory && o.statusHistory.length > 0)
+          ? o.statusHistory
+          : [
+              { status: "PLACED", timestamp: o.createdAt || new Date(), note: "Order placed by customer" },
+              ...((o.status === "DELIVERED") ? [{ status: "DELIVERED", timestamp: o.updatedAt || new Date(), note: "Delivered to customer" }] : []),
+            ],
+      });
+    });
+
+    history.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    // 6. Payment history list
+    const payments: any[] = [];
+    history.forEach((h) => {
+      payments.push({
+        id: `PAY-${h.id}`,
+        referenceId: h.id,
+        type: h.type,
+        title: h.title,
+        amount: h.amount,
+        method: h.paymentMethod,
+        status: h.paymentStatus,
+        transactionId: h.paymentMethod === "UPI" ? `UPI-UTR-${h.id.slice(-6)}` : "CASH-ON-DELIVERY",
+        timestamp: h.createdAt,
+      });
+    });
+
+    return res.status(200).json({
+      success: true,
+      profile: {
+        id: userIdStr,
+        name: userName,
+        phone: userPhone,
+        email: userEmail,
+        address: user?.address || (bookings[0]?.selectedAddress?.formattedAddress) || (orders[0]?.deliveryAddress?.street) || "Patna, Bihar",
+        city: user?.city || "Patna",
+        walletBalance: user?.walletBalance || 0,
+        isBlocked: Boolean(user?.isBlocked),
+        joinDate: user?.createdAt || (bookings[0]?.createdAt) || new Date(),
+        role: user?.role || "CUSTOMER",
+      },
+      summary: {
+        totalOrders,
+        totalBookings,
+        totalSpend,
+        cancelledCount,
+      },
+      history,
+      payments,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
  * 10. Coupons Management
  * GET /api/admin/coupons & POST /api/admin/coupons/create
  */
@@ -1176,7 +1351,23 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
     else if (upv === "VAN") chosenVehicle = "Van";
     else if (upv === "BICYCLE") chosenVehicle = "Bicycle";
     else if (upv === "AUTO") chosenVehicle = "Auto";
-    const chosenVehicleNumber = vehicleNumber || deliveryVehicleNumber || "BR-01-XX-0000";
+    const rawReg = String(vehicleNumber || deliveryVehicleNumber || "").trim().toUpperCase();
+    if (!rawReg || rawReg.includes("XX-0000") || rawReg === "BR-01-XX-0000") {
+      return res.status(400).json({
+        success: false,
+        message: "Valid vehicle registration number is required (e.g. BR-01-AB-1234). Placeholder XX-0000 is not allowed.",
+      });
+    }
+    const chosenVehicleNumber = rawReg;
+
+    // Check if partner with this vehicle number already exists
+    const existingVehicle = await DeliveryPartner.findOne({ vehicleNumber: chosenVehicleNumber });
+    if (existingVehicle) {
+      return res.status(400).json({
+        success: false,
+        message: `Vehicle registration ${chosenVehicleNumber} is already registered to partner "${existingVehicle.name}".`,
+      });
+    }
 
     // Check if partner with this phone already exists
     let existingPartner = await DeliveryPartner.findOne({ phone: formattedPhone });

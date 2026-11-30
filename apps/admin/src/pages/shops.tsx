@@ -533,19 +533,20 @@ export default function ShopsManagementPage() {
         {/* Shops Table */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-4 px-6">Shop Details</th>
-                  <th className="py-4 px-6">Category</th>
-                  <th className="py-4 px-6">Contact & Location</th>
-                  <th className="py-4 px-6">KYC & Compliance</th>
-                  <th className="py-4 px-6">Delivery Model</th>
-                  <th className="py-4 px-6">Commission</th>
-                  <th className="py-4 px-6">Live Status</th>
-                  <th className="py-4 px-6 text-center w-[130px]">Actions</th>
-                </tr>
-              </thead>
+            <div className="inline-block min-w-full align-middle">
+              <table className="min-w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-4 px-5">Shop Details</th>
+                    <th className="py-4 px-5">Category</th>
+                    <th className="py-4 px-5">Contact & Location</th>
+                    <th className="py-4 px-5">KYC & Compliance</th>
+                    <th className="py-4 px-5">Delivery Model</th>
+                    <th className="py-4 px-5">Commission</th>
+                    <th className="py-4 px-5">Live Status</th>
+                    <th className="py-4 px-6 text-center min-w-[120px]">Actions</th>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {loading ? (
                   <tr>
@@ -751,6 +752,7 @@ export default function ShopsManagementPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
 

@@ -20,6 +20,7 @@ import {
   User,
   ShieldCheck,
   Send,
+  CreditCard,
 } from "lucide-react";
 import {
   collection,
@@ -43,6 +44,8 @@ interface BookingItem {
   customerAddress?: string;
   serviceTitle: string;
   category?: string;
+  scheduledDate?: string;
+  scheduledTime?: string;
   partnerName?: string | null;
   partnerPhone?: string;
   partnerId?: string | null;
@@ -77,24 +80,39 @@ export default function BookingsManagementPage() {
       const list: BookingItem[] = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data();
+        const svcTitle = data.serviceName || data.serviceTitle || data.category || "Doorstep Service";
+        // Exclude physical store orders that accidentally leaked into bookings
+        if (svcTitle.includes("Quick Delivery") || data.categoryId === "INSHA_STORE" || data.shopId) {
+          return;
+        }
+
+        const resolvedAddr =
+          data.selectedAddress?.formattedAddress ||
+          data.address ||
+          data.serviceAddress ||
+          data.location?.address ||
+          "Sultanganj, Bhagalpur";
+
         list.push({
           id: docSnap.id,
           bookingId: data.bookingId || `BK-${docSnap.id.slice(-6).toUpperCase()}`,
           customerName: data.customerName || data.user?.name || data.customer?.name || "Customer",
           customerPhone: data.customerPhone || data.user?.phone || data.customer?.phone || "+91 9876543210",
-          customerAddress: data.address || data.serviceAddress || data.location?.address || "Connaught Place, New Delhi",
-          serviceTitle: data.serviceName || data.serviceTitle || data.category || "Doorstep Service",
+          customerAddress: resolvedAddr,
+          serviceTitle: svcTitle,
           category: data.category || "Home Services",
+          scheduledDate: data.scheduledDate || data.date || "",
+          scheduledTime: data.scheduledTime || data.timeSlot || data.slot || "",
           partnerName: data.providerName || data.partnerName || (data.assignedPartner ? data.assignedPartner.name : null),
-          partnerPhone: data.providerPhone || data.partnerPhone,
-          partnerId: data.providerId || data.partnerId,
+          partnerPhone: data.providerPhone || data.partnerPhone || null,
+          partnerId: data.providerId || data.partnerId || null,
           amount: Number(data.pricing?.finalAmount || data.amount || 499),
           convenienceFee: Number(data.convenienceFee || 29),
           discount: Number(data.discount || 0),
-          paymentMethod: data.paymentMethod || "UPI / Online",
-          paymentStatus: data.paymentStatus || "PAID",
-          status: (data.status || "PENDING").toUpperCase(),
-          otp: data.otp || "4821",
+          paymentMethod: data.paymentMethod || "CASH_AFTER_SERVICE",
+          paymentStatus: data.paymentStatus || "PENDING",
+          status: (data.status || "PLACED").toUpperCase(),
+          otp: data.otp || data.startServiceOtp || "4821",
           createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : data.createdAt || Date.now(),
           notes: data.notes || data.specialInstructions || "",
         });
@@ -118,7 +136,35 @@ export default function BookingsManagementPage() {
     try {
       const res = await apiClient.get("/bookings/admin/all");
       if (res.data?.bookings && res.data.bookings.length > 0) {
-        setBookings(res.data.bookings);
+        const backendList: BookingItem[] = res.data.bookings
+          .filter((b: any) => {
+            const title = b.serviceTitle || b.serviceName || "";
+            return !title.includes("Quick Delivery") && b.categoryId !== "INSHA_STORE";
+          })
+          .map((b: any) => ({
+            id: b._id || b.id,
+            bookingId: b.bookingId || `BK-${String(b._id || b.id).slice(-6).toUpperCase()}`,
+            customerName: b.customerName || "Customer",
+            customerPhone: b.customerPhone || "+91 9876543210",
+            customerAddress: b.selectedAddress?.formattedAddress || b.address || "Sultanganj, Bhagalpur",
+            serviceTitle: b.serviceTitle || b.serviceName || "Doorstep Service",
+            category: b.category || "Home Services",
+            scheduledDate: b.scheduledDate || b.date || "",
+            scheduledTime: b.scheduledTime || b.timeSlot || b.slot || "",
+            partnerName: b.providerName || b.partnerName || null,
+            partnerPhone: b.providerPhone || b.partnerPhone || null,
+            partnerId: b.providerId || b.partnerId || null,
+            amount: Number(b.amount || b.pricing?.finalAmount || 499),
+            convenienceFee: Number(b.convenienceFee || 29),
+            discount: Number(b.discount || 0),
+            paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
+            paymentStatus: b.paymentStatus || "PENDING",
+            status: (b.status || "PLACED").toUpperCase(),
+            otp: b.startServiceOtp || b.otp || "4821",
+            createdAt: typeof b.createdAt === "string" ? new Date(b.createdAt).getTime() : b.createdAt || Date.now(),
+            notes: b.notes || "",
+          }));
+        setBookings(backendList);
       }
     } catch (e) {
       console.warn("Backend bookings fallback:", e);
@@ -135,6 +181,19 @@ export default function BookingsManagementPage() {
 
   const fetchProviders = async () => {
     try {
+      // 1. Fetch available online partners from Backend Delivery Network
+      const res = await apiClient.get("/delivery/partners").catch(() => null);
+      if (res?.data?.partners && res.data.partners.length > 0) {
+        const list = res.data.partners.map((p: any) => ({
+          id: p.partnerId || p._id || p.id,
+          name: p.name || "Delivery Partner",
+          phone: p.phone || "",
+        }));
+        setProviders(list);
+        return;
+      }
+
+      // 2. Fallback to Firestore providers collection
       const pSnap = await getDocs(collection(db, "providers"));
       const pList: { id: string; name: string; phone: string }[] = [];
       pSnap.forEach((docSnap) => {
@@ -147,8 +206,8 @@ export default function BookingsManagementPage() {
       });
       if (pList.length === 0) {
         pList.push(
-          { id: "INP-4446", name: "Rajesh Kumar (AC & Electrical)", phone: "+91 9811223344" },
-          { id: "INP-5582", name: "Amit Sharma (Mobile Tech)", phone: "+91 9877665544" }
+          { id: "INP-7001", name: "Ramesh Kumar (Inisha Pool Rider)", phone: "+91 98123 45678" },
+          { id: "SHP-3021", name: "Amit Sharma (Shop Delivery Boy)", phone: "+91 98765 12345" }
         );
       }
       setProviders(pList);
@@ -162,14 +221,30 @@ export default function BookingsManagementPage() {
     fetchProviders();
   }, []);
 
-  // Update Status
+  // Update Status with full backend audit & timeline persistence
   const handleUpdateStatus = async (bookingId: string, newStatus: string) => {
     setIsUpdatingStatus(true);
     try {
-      await updateDoc(doc(db, "bookings", bookingId), {
-        status: newStatus,
-        updatedAt: Date.now(),
-      });
+      // 1. Call Backend REST API
+      try {
+        await apiClient.put(`/bookings/${bookingId}/status`, {
+          status: newStatus,
+          note: `Super admin updated status to ${newStatus}`,
+        });
+      } catch (apiErr) {
+        console.warn("Backend status update notice:", apiErr);
+      }
+
+      // 2. Double-write sync to Firestore
+      try {
+        await updateDoc(doc(db, "bookings", bookingId), {
+          status: newStatus,
+          updatedAt: Date.now(),
+        });
+      } catch (fsErr) {
+        console.warn("Firestore status update notice:", fsErr);
+      }
+
       setBookings((prev) =>
         prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
       );
@@ -178,31 +253,44 @@ export default function BookingsManagementPage() {
       }
     } catch (e) {
       console.warn("Status update error:", e);
-      setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
-      );
     } finally {
       setIsUpdatingStatus(false);
     }
   };
 
-  // Assign Partner
+  // Assign Partner Flow
   const handleAssignPartner = async () => {
     if (!selectedBooking || !selectedPartnerId) return;
     const partner = providers.find((p) => p.id === selectedPartnerId);
     if (!partner) return;
 
     try {
-      await updateDoc(doc(db, "bookings", selectedBooking.id), {
-        providerId: partner.id,
-        providerName: partner.name,
-        providerPhone: partner.phone,
-        partnerId: partner.id,
-        partnerName: partner.name,
-        partnerPhone: partner.phone,
-        status: "ACCEPTED",
-        assignedAt: Date.now(),
-      });
+      // 1. Call Backend REST API for dispatch & push trigger
+      try {
+        await apiClient.post(`/bookings/${selectedBooking.id}/assign-partner`, {
+          partnerId: partner.id,
+          partnerName: partner.name,
+          partnerPhone: partner.phone,
+        });
+      } catch (apiErr) {
+        console.warn("Backend assign notice:", apiErr);
+      }
+
+      // 2. Double-write sync to Firestore
+      try {
+        await updateDoc(doc(db, "bookings", selectedBooking.id), {
+          providerId: partner.id,
+          providerName: partner.name,
+          providerPhone: partner.phone,
+          partnerId: partner.id,
+          partnerName: partner.name,
+          partnerPhone: partner.phone,
+          status: "ASSIGNED",
+          assignedAt: Date.now(),
+        });
+      } catch (fsErr) {
+        console.warn("Firestore assign notice:", fsErr);
+      }
 
       setBookings((prev) =>
         prev.map((b) =>
@@ -212,7 +300,7 @@ export default function BookingsManagementPage() {
                 partnerId: partner.id,
                 partnerName: partner.name,
                 partnerPhone: partner.phone,
-                status: "ACCEPTED",
+                status: "ASSIGNED",
               }
             : b
         )
@@ -226,21 +314,22 @@ export default function BookingsManagementPage() {
                 partnerId: partner.id,
                 partnerName: partner.name,
                 partnerPhone: partner.phone,
-                status: "ACCEPTED",
+                status: "ASSIGNED",
               }
             : null
         );
       }
 
       setAssignPartnerModalOpen(false);
-      alert(`Technician ${partner.name} assigned successfully! Booking marked as ACCEPTED.`);
+      setSelectedPartnerId("");
     } catch (err: any) {
       alert("Error assigning partner: " + err.message);
     }
   };
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
+    const s = (status || "").toUpperCase();
+    switch (s) {
       case "SUCCESS":
       case "COMPLETED":
         return (
@@ -249,6 +338,15 @@ export default function BookingsManagementPage() {
             COMPLETED
           </span>
         );
+      case "ASSIGNED":
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-200">
+            <UserCheck size={10} />
+            ASSIGNED
+          </span>
+        );
+      case "ON_THE_WAY":
+      case "STARTED":
       case "IN_PROGRESS":
       case "ARRIVED":
       case "EN_ROUTE":
@@ -256,7 +354,7 @@ export default function BookingsManagementPage() {
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
             <Clock size={10} />
-            {status.replace("_", " ")}
+            {s.replace(/_/g, " ")}
           </span>
         );
       case "CANCELLED":
@@ -277,21 +375,40 @@ export default function BookingsManagementPage() {
     }
   };
 
+  const ACTIVE_STATUSES = [
+    "PLACED",
+    "PENDING",
+    "PENDING_PROVIDER",
+    "ASSIGNED",
+    "ACCEPTED",
+    "ON_THE_WAY",
+    "EN_ROUTE",
+    "ARRIVED",
+    "STARTED",
+    "IN_PROGRESS",
+  ];
+  const COMPLETED_STATUSES = ["COMPLETED", "SUCCESS", "DELIVERED"];
+  const CANCELLED_STATUSES = ["CANCELLED", "REJECTED"];
+
   const filteredBookings = bookings.filter((b) => {
+    const s = (b.status || "").toUpperCase();
     const matchesStatus =
       statusFilter === "ALL" ||
-      (statusFilter === "ACTIVE" &&
-        ["PENDING", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"].includes(b.status)) ||
-      (statusFilter === "COMPLETED" && ["COMPLETED", "SUCCESS"].includes(b.status)) ||
-      (statusFilter === "CANCELLED" && ["CANCELLED", "REJECTED"].includes(b.status));
+      (statusFilter === "ACTIVE" && ACTIVE_STATUSES.includes(s)) ||
+      (statusFilter === "COMPLETED" && COMPLETED_STATUSES.includes(s)) ||
+      (statusFilter === "CANCELLED" && CANCELLED_STATUSES.includes(s));
 
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
+      !q ||
       b.bookingId.toLowerCase().includes(q) ||
       b.customerName.toLowerCase().includes(q) ||
       (b.customerPhone || "").includes(q) ||
       b.serviceTitle.toLowerCase().includes(q) ||
-      (b.partnerName || "").toLowerCase().includes(q);
+      (b.partnerName || "").toLowerCase().includes(q) ||
+      (b.customerAddress || "").toLowerCase().includes(q) ||
+      (b.scheduledDate || "").toLowerCase().includes(q) ||
+      (b.scheduledTime || "").toLowerCase().includes(q);
 
     return matchesStatus && matchesSearch;
   });
@@ -332,18 +449,22 @@ export default function BookingsManagementPage() {
             key: "ACTIVE",
             label: "Active & In-Progress",
             count: bookings.filter((b) =>
-              ["PENDING", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"].includes(b.status)
+              ACTIVE_STATUSES.includes((b.status || "").toUpperCase())
             ).length,
           },
           {
             key: "COMPLETED",
             label: "Completed",
-            count: bookings.filter((b) => ["COMPLETED", "SUCCESS"].includes(b.status)).length,
+            count: bookings.filter((b) =>
+              COMPLETED_STATUSES.includes((b.status || "").toUpperCase())
+            ).length,
           },
           {
             key: "CANCELLED",
             label: "Cancelled",
-            count: bookings.filter((b) => ["CANCELLED", "REJECTED"].includes(b.status)).length,
+            count: bookings.filter((b) =>
+              CANCELLED_STATUSES.includes((b.status || "").toUpperCase())
+            ).length,
           },
         ].map((tab) => (
           <button
@@ -415,6 +536,8 @@ export default function BookingsManagementPage() {
                     <th className="py-3.5 px-3 rounded-l-xl">Order ID</th>
                     <th className="py-3.5 px-3">Customer & Location</th>
                     <th className="py-3.5 px-3">Service</th>
+                    <th className="py-3.5 px-3">Date & Slot</th>
+                    <th className="py-3.5 px-3">Payment</th>
                     <th className="py-3.5 px-3">Assigned Partner</th>
                     <th className="py-3.5 px-3">Total Amount</th>
                     <th className="py-3.5 px-3">Status</th>
@@ -447,6 +570,31 @@ export default function BookingsManagementPage() {
                         <div className="text-[10px] text-slate-400">{b.category}</div>
                       </td>
                       <td className="py-3.5 px-3 whitespace-nowrap">
+                        <div className="text-slate-900 font-bold flex items-center gap-1">
+                          <Calendar size={11} className="text-slate-400" />
+                          <span>{b.scheduledDate || "Immediate"}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5 flex items-center gap-1">
+                          <Clock size={10} className="text-slate-400" />
+                          <span>{b.scheduledTime || "Flexible Slot"}</span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <div className="font-bold text-slate-900 text-[11px] flex items-center gap-1">
+                          <CreditCard size={11} className="text-slate-400" />
+                          <span>{b.paymentMethod || "COD"}</span>
+                        </div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-black uppercase mt-0.5 ${
+                            (b.paymentStatus || "").toUpperCase() === "PAID" || (b.paymentStatus || "").toUpperCase() === "COMPLETED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {b.paymentStatus || "PENDING"}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
                         {b.partnerName ? (
                           <div>
                             <div className="text-slate-900 font-bold">{b.partnerName}</div>
@@ -468,9 +616,6 @@ export default function BookingsManagementPage() {
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         <div className="font-mono text-slate-900 font-black text-sm">
                           ₹{b.amount.toLocaleString("en-IN")}
-                        </div>
-                        <div className="text-[10px] text-emerald-600 font-medium">
-                          {b.paymentMethod}
                         </div>
                       </td>
                       <td className="py-3.5 px-3 whitespace-nowrap">{getStatusBadge(b.status)}</td>

@@ -208,7 +208,11 @@ export default function ServiceSubListDrillDown({
                 : `${initialCategory} Services`}
             </Text>
             <Text style={styles.headerSubtitle}>
-              Doorstep verified experts with genuine parts & upfront pricing
+              {isBeauty
+                ? "Doorstep certified salon & parlour artists with hygienic single-use kits"
+                : isMobile
+                ? "Doorstep certified technicians with genuine parts & upfront pricing"
+                : "Doorstep verified experts at transparent upfront pricing"}
             </Text>
           </View>
 
@@ -220,7 +224,7 @@ export default function ServiceSubListDrillDown({
                 onPress={() => setActiveTab("MEN")}
                 activeOpacity={0.85}
               >
-                <Scissors size={15} color={activeTab === "MEN" ? "#000000" : "#a1a1aa"} />
+                <Scissors size={15} color={activeTab === "MEN" ? "#ffffff" : "#475569"} />
                 <Text
                   style={[
                     styles.segmentBtnText,
@@ -236,7 +240,7 @@ export default function ServiceSubListDrillDown({
                 onPress={() => setActiveTab("WOMEN")}
                 activeOpacity={0.85}
               >
-                <Sparkles size={15} color={activeTab === "WOMEN" ? "#000000" : "#a1a1aa"} />
+                <Sparkles size={15} color={activeTab === "WOMEN" ? "#ffffff" : "#475569"} />
                 <Text
                   style={[
                     styles.segmentBtnText,
@@ -283,17 +287,23 @@ export default function ServiceSubListDrillDown({
 
           {/* Search Box */}
           <View style={styles.searchBox}>
-            <Search size={18} color="#71717a" style={{ marginRight: 8 }} />
+            <Search size={18} color="#94a3b8" style={{ marginRight: 8 }} />
             <TextInput
               style={styles.searchInput}
-              placeholder={`Search ${activeCatalog.length} services (e.g. Hair Cut, Facial, Screen)...`}
-              placeholderTextColor="#71717a"
+              placeholder={
+                isBeauty
+                  ? `Search ${activeCatalog.length} beauty services (e.g. Hair Cut, Facial, Detan)...`
+                  : isMobile
+                  ? `Search ${activeCatalog.length} mobile repair services (e.g. Screen, Battery, Jack)...`
+                  : `Search ${activeCatalog.length} services...`
+              }
+              placeholderTextColor="#94a3b8"
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
             {searchQuery.length > 0 && (
               <TouchableOpacity onPress={() => setSearchQuery("")}>
-                <X size={16} color="#a1a1aa" />
+                <X size={16} color="#64748b" />
               </TouchableOpacity>
             )}
           </View>
@@ -383,11 +393,11 @@ export default function ServiceSubListDrillDown({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.75)",
+    backgroundColor: "rgba(15, 23, 42, 0.65)",
     justifyContent: "flex-end",
   },
   modalContent: {
-    backgroundColor: "#121214",
+    backgroundColor: "#ffffff",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     maxHeight: "94%",
@@ -404,7 +414,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#3f3f46",
+    backgroundColor: "#cbd5e1",
     alignSelf: "center",
     marginLeft: 32,
   },
@@ -412,7 +422,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "#27272a",
+    backgroundColor: "#f1f5f9",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -420,19 +430,19 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   headerCategoryTitle: {
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 22,
     fontWeight: "800",
     letterSpacing: -0.3,
   },
   headerSubtitle: {
-    color: "#a1a1aa",
+    color: "#64748b",
     fontSize: 13,
     marginTop: 2,
   },
   segmentContainer: {
     flexDirection: "row",
-    backgroundColor: "#27272a",
+    backgroundColor: "#f1f5f9",
     borderRadius: 14,
     padding: 4,
     marginBottom: 14,
@@ -448,22 +458,22 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   segmentBtnActive: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#dc2626",
   },
   segmentBtnText: {
-    color: "#a1a1aa",
+    color: "#475569",
     fontSize: 13,
     fontWeight: "600",
   },
   segmentBtnTextActive: {
-    color: "#000000",
+    color: "#ffffff",
     fontWeight: "800",
   },
   brandSelectorSection: {
     marginBottom: 14,
   },
   brandSelectorLabel: {
-    color: "#d4d4d8",
+    color: "#475569",
     fontSize: 12,
     fontWeight: "600",
     marginBottom: 6,
@@ -475,40 +485,40 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   brandChip: {
-    backgroundColor: "#27272a",
+    backgroundColor: "#f8fafc",
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#3f3f46",
+    borderColor: "#e2e8f0",
   },
   brandChipActive: {
-    backgroundColor: "#22c55e",
-    borderColor: "#22c55e",
+    backgroundColor: "#fef2f2",
+    borderColor: "#dc2626",
   },
   brandChipText: {
-    color: "#d4d4d8",
+    color: "#475569",
     fontSize: 13,
     fontWeight: "600",
   },
   brandChipTextActive: {
-    color: "#000000",
+    color: "#dc2626",
     fontWeight: "800",
   },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#1e1e24",
+    backgroundColor: "#f8fafc",
     borderRadius: 12,
     paddingHorizontal: 12,
     height: 44,
     borderWidth: 1,
-    borderColor: "#27272a",
+    borderColor: "#e2e8f0",
     marginBottom: 14,
   },
   searchInput: {
     flex: 1,
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 14,
     paddingVertical: 0,
   },
@@ -516,22 +526,22 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
 
-  /* Black Card Container - Screenshot 6 */
+  /* Card Container - Light Modern Theme */
   blackCardContainer: {
-    backgroundColor: "#000000",
+    backgroundColor: "#ffffff",
     borderRadius: 20,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#27272a",
+    borderColor: "#f1f5f9",
     ...Platform.select({
       ios: {
         shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.5,
-        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 8,
       },
       android: {
-        elevation: 6,
+        elevation: 3,
       },
     }),
   },
@@ -541,27 +551,27 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#1f1f23",
+    borderBottomColor: "#f1f5f9",
     marginBottom: 12,
   },
   blackCardHeaderTitle: {
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 18,
     fontWeight: "800",
     letterSpacing: -0.2,
     flex: 1,
   },
   availableBadge: {
-    backgroundColor: "#052e16",
-    paddingHorizontal: 14,
-    paddingVertical: 5,
+    backgroundColor: "#ecfdf5",
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#166534",
+    borderColor: "#a7f3d0",
   },
   availableBadgeText: {
-    color: "#22c55e",
-    fontSize: 13,
+    color: "#059669",
+    fontSize: 12,
     fontWeight: "700",
   },
   serviceItemRowWrapper: {
@@ -569,7 +579,7 @@ const styles = StyleSheet.create({
   },
   serviceDivider: {
     height: 1,
-    backgroundColor: "#18181b",
+    backgroundColor: "#f1f5f9",
     marginVertical: 14,
   },
   serviceItemRow: {
@@ -581,7 +591,7 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 14,
-    backgroundColor: "#27272a",
+    backgroundColor: "#f1f5f9",
   },
   serviceInfoCol: {
     flex: 1,
@@ -589,16 +599,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   serviceNameText: {
-    color: "#ffffff",
-    fontSize: 16,
+    color: "#0f172a",
+    fontSize: 15,
     fontWeight: "700",
-    lineHeight: 21,
+    lineHeight: 20,
     marginBottom: 4,
   },
   neonPriceText: {
-    color: "#22c55e",
-    fontSize: 22,
-    fontWeight: "800",
+    color: "#dc2626",
+    fontSize: 20,
+    fontWeight: "900",
     letterSpacing: -0.5,
     marginBottom: 4,
   },
@@ -607,12 +617,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   durationText: {
-    color: "#a1a1aa",
-    fontSize: 13,
+    color: "#64748b",
+    fontSize: 12,
     fontWeight: "500",
   },
   whitePillBookBtn: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#dc2626",
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 24,
@@ -621,9 +631,9 @@ const styles = StyleSheet.create({
     minWidth: 96,
     ...Platform.select({
       ios: {
-        shadowColor: "#fff",
+        shadowColor: "#dc2626",
         shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.15,
+        shadowOpacity: 0.25,
         shadowRadius: 4,
       },
       android: {
@@ -632,8 +642,8 @@ const styles = StyleSheet.create({
     }),
   },
   whitePillBookBtnText: {
-    color: "#000000",
-    fontSize: 14,
+    color: "#ffffff",
+    fontSize: 13,
     fontWeight: "800",
   },
   emptyStateWrap: {
@@ -641,7 +651,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   emptyStateText: {
-    color: "#71717a",
+    color: "#94a3b8",
     fontSize: 14,
   },
 });

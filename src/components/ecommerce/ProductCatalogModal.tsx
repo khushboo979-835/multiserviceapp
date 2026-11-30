@@ -208,21 +208,33 @@ export default function ProductCatalogModal({
       }
     }, 150);
 
-    // Non-blocking persistence to backend
+    // Non-blocking persistence to backend Marketplace Orders
     const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-    fetch(`${API_URL}/bookings`, {
+    fetch(`${API_URL}/orders`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(user.token ? { Authorization: `Bearer ${user.token}` } : {}),
+      },
       body: JSON.stringify({
-        bookingId: `ORD-${orderId.slice(-6).toUpperCase()}`,
-        serviceName: `Quick Delivery (${cartItems.length} Items)`,
-        serviceTitle: `Quick Delivery (${cartItems.length} Items)`,
-        amount: finalTotal,
-        customerId: user.id || (user as any)._id,
-        customerName: user.name || `Customer ${user.phoneNumber?.slice(-4) || ""}`,
-        customerPhone: user.phoneNumber,
-        status: "CONFIRMED",
-        createdAt: Date.now(),
+        shopId: "INSHA_STORE",
+        items: cartItems.map((it) => ({
+          productId: it.id,
+          name: it.name,
+          quantity: it.quantity,
+          unitPrice: it.price,
+          totalPrice: it.price * it.quantity,
+          image: it.image,
+        })),
+        deliveryAddress: {
+          name: user.name || "Customer",
+          phone: user.phoneNumber || "",
+          street: (user as any).address || "Sultanganj, Bhagalpur",
+          city: (user as any).city || "Sultanganj",
+          pincode: "813213",
+        },
+        paymentMethod: "COD",
+        orderNotes: "Order from Inisha Quick Delivery Store",
       }),
     }).catch(() => {});
   };

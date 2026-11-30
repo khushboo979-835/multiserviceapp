@@ -24,6 +24,8 @@ export interface IBooking extends Document {
     longitude: number;
   };
   status:
+    | "PLACED"
+    | "PENDING"
     | "DRAFT"
     | "PENDING_PROVIDER"
     | "ASSIGNED"
@@ -32,7 +34,8 @@ export interface IBooking extends Document {
     | "ARRIVED"
     | "IN_PROGRESS"
     | "COMPLETED"
-    | "CANCELLED";
+    | "CANCELLED"
+    | "REJECTED";
   otp?: string;
   startServiceOtp?: string;
   providerCoords?: {
@@ -114,11 +117,11 @@ const BookingSchema = new Schema<IBooking>(
     },
     providerVehicle: {
       type: String,
-      default: "DL 07 IN 8842",
+      default: "",
     },
     providerRating: {
       type: Number,
-      default: 4.9,
+      default: 5.0,
     },
     categoryId: {
       type: String,
@@ -142,6 +145,8 @@ const BookingSchema = new Schema<IBooking>(
     status: {
       type: String,
       enum: [
+        "PLACED",
+        "PENDING",
         "DRAFT",
         "PENDING_PROVIDER",
         "ASSIGNED",
@@ -151,9 +156,10 @@ const BookingSchema = new Schema<IBooking>(
         "IN_PROGRESS",
         "COMPLETED",
         "CANCELLED",
+        "REJECTED",
       ],
       required: true,
-      default: "DRAFT",
+      default: "PLACED",
       index: true,
     },
     otp: String,

@@ -10,7 +10,7 @@ import {
   Platform,
 } from "react-native";
 import { FormField, BookingFormConfig, FormFieldOption } from "../../types";
-import { Check, Calendar, MapPin, Upload, Compass } from "lucide-react-native";
+import { Check, Calendar, MapPin, Upload, Compass, CreditCard, Banknote } from "lucide-react-native";
 import { LocationService } from "../../services/location.service";
 
 interface DynamicFormBuilderProps {
@@ -33,6 +33,7 @@ export default function DynamicFormBuilder({
   const [formValues, setFormValues] = useState<Record<string, any>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<"CASH_AFTER_SERVICE" | "UPI">("CASH_AFTER_SERVICE");
 
   // Recalculate price modifications whenever form values change
   useEffect(() => {
@@ -99,7 +100,10 @@ export default function DynamicFormBuilder({
 
   const handleSubmit = () => {
     if (validateForm()) {
-      onSubmit(formValues);
+      onSubmit({
+        ...formValues,
+        payment_method: paymentMethod,
+      });
     }
   };
 
@@ -399,6 +403,66 @@ export default function DynamicFormBuilder({
     >
       {formConfig.fields.map((field) => renderField(field))}
 
+      {/* Payment Method Selector */}
+      <View style={styles.paymentMethodContainer}>
+        <Text style={styles.fieldLabel}>
+          Payment Method <Text style={styles.requiredStar}>*</Text>
+        </Text>
+        <View style={styles.paymentOptionsCol}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setPaymentMethod("UPI")}
+            style={[
+              styles.paymentOptionCard,
+              paymentMethod === "UPI" && styles.paymentOptionCardActive,
+            ]}
+          >
+            <View style={styles.paymentRadioRow}>
+              <View style={[
+                styles.radioOuter,
+                paymentMethod === "UPI" && styles.radioOuterActive,
+              ]}>
+                {paymentMethod === "UPI" && <View style={styles.radioInner} />}
+              </View>
+              <CreditCard size={18} color={paymentMethod === "UPI" ? "#dc2626" : "#64748b"} />
+              <Text style={[
+                styles.paymentOptionTitle,
+                paymentMethod === "UPI" && styles.paymentOptionTitleActive,
+              ]}>
+                Instant UPI / Online QR
+              </Text>
+            </View>
+            <Text style={styles.paymentOptionSubtitle}>Pay online securely via GPay, PhonePe, Paytm, QR</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setPaymentMethod("CASH_AFTER_SERVICE")}
+            style={[
+              styles.paymentOptionCard,
+              paymentMethod === "CASH_AFTER_SERVICE" && styles.paymentOptionCardActive,
+            ]}
+          >
+            <View style={styles.paymentRadioRow}>
+              <View style={[
+                styles.radioOuter,
+                paymentMethod === "CASH_AFTER_SERVICE" && styles.radioOuterActive,
+              ]}>
+                {paymentMethod === "CASH_AFTER_SERVICE" && <View style={styles.radioInner} />}
+              </View>
+              <Banknote size={18} color={paymentMethod === "CASH_AFTER_SERVICE" ? "#dc2626" : "#64748b"} />
+              <Text style={[
+                styles.paymentOptionTitle,
+                paymentMethod === "CASH_AFTER_SERVICE" && styles.paymentOptionTitleActive,
+              ]}>
+                Cash on Service (COD)
+              </Text>
+            </View>
+            <Text style={styles.paymentOptionSubtitle}>Pay cash or scan QR after doorstep service is completed</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       <TouchableOpacity
         onPress={handleSubmit}
         disabled={isLoading}
@@ -416,6 +480,62 @@ export default function DynamicFormBuilder({
 }
 
 const styles = StyleSheet.create({
+  paymentMethodContainer: {
+    marginBottom: 20,
+    marginTop: 4,
+  },
+  paymentOptionsCol: {
+    gap: 10,
+  },
+  paymentOptionCard: {
+    backgroundColor: "#f8fafc",
+    borderWidth: 1.5,
+    borderColor: "#e2e8f0",
+    borderRadius: 16,
+    padding: 14,
+  },
+  paymentOptionCardActive: {
+    borderColor: "#dc2626",
+    backgroundColor: "#fef2f2",
+  },
+  paymentRadioRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginBottom: 4,
+  },
+  radioOuter: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: "#94a3b8",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioOuterActive: {
+    borderColor: "#dc2626",
+  },
+  radioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: "#dc2626",
+  },
+  paymentOptionTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#1e293b",
+  },
+  paymentOptionTitleActive: {
+    color: "#dc2626",
+  },
+  paymentOptionSubtitle: {
+    fontSize: 11,
+    fontWeight: "500",
+    color: "#64748b",
+    marginLeft: 28,
+  },
   scrollContent: {
     paddingBottom: Platform.OS === "android" ? 120 : 50,
   },

@@ -1,6 +1,9 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export type OrderStatus =
+  | "PENDING_ADMIN_APPROVAL"
+  | "APPROVED"
+  | "ASSIGNED"
   | "PENDING"
   | "ACCEPTED"
   | "PREPARING"
@@ -68,6 +71,17 @@ export interface IOrder extends Document {
   deliveryAddress: IOrderDeliveryAddress;
   status: OrderStatus;
   deliveryInfo: IOrderDeliveryInfo;
+  assignedPartner?: {
+    id?: string;
+    partnerId?: string;
+    name: string;
+    phone: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
+    photo?: string;
+    photoUrl?: string;
+    rating?: number;
+  };
   paymentMethod: OrderPaymentMethod;
   paymentStatus: OrderPaymentStatus;
   paymentTransactionId?: string;
@@ -119,6 +133,9 @@ const OrderSchema: Schema = new Schema(
     status: {
       type: String,
       enum: [
+        "PENDING_ADMIN_APPROVAL",
+        "APPROVED",
+        "ASSIGNED",
         "PENDING",
         "ACCEPTED",
         "PREPARING",
@@ -127,8 +144,19 @@ const OrderSchema: Schema = new Schema(
         "DELIVERED",
         "CANCELLED",
       ],
-      default: "PENDING",
+      default: "PENDING_ADMIN_APPROVAL",
       index: true,
+    },
+    assignedPartner: {
+      id: { type: String, default: null },
+      partnerId: { type: String, default: null },
+      name: { type: String, default: null },
+      phone: { type: String, default: null },
+      vehicleType: { type: String, default: null },
+      vehicleNumber: { type: String, default: null },
+      photo: { type: String, default: null },
+      photoUrl: { type: String, default: null },
+      rating: { type: Number, default: 5.0 },
     },
     deliveryInfo: {
       deliveryModel: {

@@ -56,6 +56,9 @@ interface OrderData {
     phone: string;
   };
   status:
+    | "PENDING_ADMIN_APPROVAL"
+    | "APPROVED"
+    | "ASSIGNED"
     | "PENDING"
     | "ACCEPTED"
     | "PREPARING"
@@ -80,6 +83,9 @@ interface OrderData {
 
 const STATUS_TABS = [
   { id: "ALL", label: "All Orders" },
+  { id: "PENDING_ADMIN_APPROVAL", label: "Awaiting Approval" },
+  { id: "APPROVED", label: "Approved" },
+  { id: "ASSIGNED", label: "Assigned" },
   { id: "PENDING", label: "Pending" },
   { id: "ACCEPTED", label: "Accepted" },
   { id: "PREPARING", label: "Preparing" },
@@ -115,8 +121,9 @@ export default function MarketplaceOrdersPage() {
       if (res.data?.success && Array.isArray(res.data?.orders)) {
         setOrders(res.data.orders);
       }
-      if (fleetRes.data?.success && Array.isArray(fleetRes.data?.partners)) {
-        setDeliveryPartners(fleetRes.data.partners);
+      const partnersList = fleetRes.data?.deliveryPartners || fleetRes.data?.partners || [];
+      if (Array.isArray(partnersList)) {
+        setDeliveryPartners(partnersList);
       }
     } catch (err: any) {
       console.error("Failed to fetch orders:", err);
@@ -125,50 +132,95 @@ export default function MarketplaceOrdersPage() {
     }
   };
 
+  const handleApproveOrder = async (orderId: string) => {
+    try {
+      setUpdatingStatus(true);
+      const res = await apiClient.put(`/orders/${orderId}/approve`);
+      if (res.data?.success) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.orderId === orderId || o._id === orderId ? { ...o, status: "APPROVED" } : o
+          )
+        );
+        if (selectedOrder && (selectedOrder.orderId === orderId || selectedOrder._id === orderId)) {
+          setSelectedOrder((prev) => (prev ? { ...prev, status: "APPROVED" } : null));
+        }
+        setToastMessage(`Order approved! You can now assign a delivery rider.`);
+      }
+      setTimeout(() => setToastMessage(""), 4000);
+    } catch (err: any) {
+      alert("Failed to approve order: " + (err.response?.data?.message || err.message));
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const handleRejectOrder = async (orderId: string) => {
+    if (!window.confirm("Are you sure you want to reject this order?")) return;
+    try {
+      setUpdatingStatus(true);
+      await apiClient.put(`/orders/${orderId}/status`, {
+        status: "CANCELLED",
+        cancelledReason: "Rejected by Super Admin",
+      });
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === orderId || o._id === orderId ? { ...o, status: "CANCELLED" } : o
+        )
+      );
+      if (selectedOrder && (selectedOrder.orderId === orderId || selectedOrder._id === orderId)) {
+        setSelectedOrder((prev) => (prev ? { ...prev, status: "CANCELLED" } : null));
+      }
+      setToastMessage(`Order cancelled.`);
+      setTimeout(() => setToastMessage(""), 4000);
+    } catch (err: any) {
+      alert("Failed to cancel order: " + (err.response?.data?.message || err.message));
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
   const handleAssignDriver = async (orderId: string) => {
     const partner = deliveryPartners.find((p) => (p.partnerId || p._id) === selectedDriverId);
     if (!partner) return;
     try {
       setAssigningDriver(true);
-      await apiClient.put(`/orders/${orderId}/status`, {
-        status: "ACCEPTED",
-        deliveryInfo: {
-          partnerId: partner.partnerId || partner._id,
-          partnerName: partner.name,
-          partnerPhone: partner.phone,
-          partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
-        },
+      const res = await apiClient.post(`/orders/${orderId}/assign-partner`, {
+        partnerId: partner.partnerId || partner._id,
+        partnerName: partner.name,
+        partnerPhone: partner.phone,
+        partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
+        partnerRating: partner.rating || 4.9,
       });
+
+      const updatedStatus = res.data?.order?.status || "ASSIGNED";
+      const updatedDeliveryInfo = {
+        ...selectedOrder?.deliveryInfo,
+        partnerName: partner.name,
+        partnerPhone: partner.phone,
+        partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
+        deliveryOtp: res.data?.deliveryOtp || selectedOrder?.deliveryInfo?.deliveryOtp,
+      };
 
       setOrders((prev) =>
         prev.map((o) =>
-          o.orderId === orderId
+          o.orderId === orderId || o._id === orderId
             ? {
                 ...o,
-                status: "ACCEPTED",
-                deliveryInfo: {
-                  ...o.deliveryInfo,
-                  partnerName: partner.name,
-                  partnerPhone: partner.phone,
-                  partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
-                },
+                status: updatedStatus,
+                deliveryInfo: updatedDeliveryInfo as any,
               }
             : o
         )
       );
 
-      if (selectedOrder && selectedOrder.orderId === orderId) {
+      if (selectedOrder && (selectedOrder.orderId === orderId || selectedOrder._id === orderId)) {
         setSelectedOrder((prev) =>
           prev
             ? {
                 ...prev,
-                status: "ACCEPTED",
-                deliveryInfo: {
-                  ...prev.deliveryInfo,
-                  partnerName: partner.name,
-                  partnerPhone: partner.phone,
-                  partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
-                },
+                status: updatedStatus,
+                deliveryInfo: updatedDeliveryInfo as any,
               }
             : null
         );
@@ -226,6 +278,12 @@ export default function MarketplaceOrdersPage() {
 
   const getStatusBadge = (status: string) => {
     switch (status) {
+      case "PENDING_ADMIN_APPROVAL":
+        return "bg-amber-100 text-amber-800 border-amber-300 font-bold";
+      case "APPROVED":
+        return "bg-blue-100 text-blue-800 border-blue-300 font-bold";
+      case "ASSIGNED":
+        return "bg-purple-100 text-purple-800 border-purple-300 font-bold";
       case "PENDING":
         return "bg-amber-50 text-amber-700 border-amber-200";
       case "ACCEPTED":
@@ -411,6 +469,35 @@ export default function MarketplaceOrdersPage() {
                     {selectedOrder.status}
                   </span>
                 </div>
+
+                {/* Admin Approval Decision Box */}
+                {selectedOrder.status === "PENDING_ADMIN_APPROVAL" && (
+                  <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-600" />
+                      <span className="text-xs font-bold text-amber-900">Pending Admin Confirmation</span>
+                    </div>
+                    <p className="text-xs text-amber-700">
+                      Customer placed this order. Approve to confirm and dispatch to delivery fleet.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handleApproveOrder(selectedOrder.orderId)}
+                        disabled={updatingStatus}
+                        className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
+                      >
+                        ✓ Approve Order
+                      </button>
+                      <button
+                        onClick={() => handleRejectOrder(selectedOrder.orderId)}
+                        disabled={updatingStatus}
+                        className="px-3 py-2 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold transition"
+                      >
+                        ✕ Reject
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Delivery Driver Assignment */}
                 <div className="space-y-2 p-3 bg-slate-50 rounded-xl border border-slate-200">

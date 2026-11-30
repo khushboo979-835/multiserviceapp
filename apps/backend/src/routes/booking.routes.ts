@@ -10,6 +10,7 @@ import {
   updateStatus,
   assignPartnerToBooking,
   partnerResponse,
+  approveBooking,
 } from "../controllers/booking.controller";
 import { requireAuth, requireRole } from "../middleware/auth.middleware";
 
@@ -23,6 +24,7 @@ router.get("/all", requireAuth, requireRole("ADMIN"), getAllBookings);
 router.get("/:id", requireAuth, getBookingById);
 router.post("/:id/telemetry", updateTelemetry);
 router.post("/:id/verify-start-otp", verifyStartOtp);
+router.put("/:id/approve", approveBooking);
 router.post("/:id/assign-partner", requireAuth, assignPartnerToBooking);
 router.put("/:id/partner-response", requireAuth, partnerResponse);
 router.put("/:id/status", requireAuth, updateStatus);

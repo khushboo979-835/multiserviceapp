@@ -55,6 +55,7 @@ export default function OrdersScreen() {
   const fetchMyData = useCallback(async () => {
     if (!user) {
       setOrders([]);
+      useBookingStore.getState().setBookingHistory([]);
       setLoadingOrders(false);
       return;
     }

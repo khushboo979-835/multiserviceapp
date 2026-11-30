@@ -109,18 +109,8 @@ export function EditProfileModal({
       ]);
 
       // 3. Sync to backend MongoDB Atlas
-      const API_URL =
-        process.env.EXPO_PUBLIC_API_URL ||
-        "https://multiserviceapp-4pdw.onrender.com/api";
-      const token = useAuthStore.getState().token;
-
-      fetch(`${API_URL}/auth/profile`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
+      try {
+        const res = await apiClient.put("/auth/profile", {
           userId: user?.id,
           phone: user?.phoneNumber,
           phoneNumber: user?.phoneNumber,
@@ -128,8 +118,19 @@ export function EditProfileModal({
           email: trimmedEmail,
           city: trimmedCity,
           address: trimmedAddress,
-        }),
-      }).catch((e) => console.warn("Background profile sync:", e?.message));
+        });
+
+        if (res.data?.success && res.data.user) {
+          const merged = { ...user, ...res.data.user };
+          updateUser(merged);
+          await Promise.all([
+            AsyncStorage.setItem("@user_profile", JSON.stringify(merged)),
+            AsyncStorage.setItem("@inisha_user_profile", JSON.stringify(merged)),
+          ]);
+        }
+      } catch (e: any) {
+        console.warn("Backend profile sync notice:", e?.message);
+      }
 
       Alert.alert("Profile Updated ✅", "Your profile, city, and address have been saved successfully.");
       onClose();
@@ -143,7 +144,7 @@ export function EditProfileModal({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.keyboardAvoid}
       >
         <View style={styles.overlay}>
@@ -158,7 +159,8 @@ export function EditProfileModal({
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 280 }}
+              automaticallyAdjustKeyboardInsets={true}
+              contentContainerStyle={{ paddingBottom: 120 }}
             >
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>FULL NAME</Text>

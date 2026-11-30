@@ -62,6 +62,19 @@ export default function TrackOrderScreen() {
           const res = await apiClient.get(`/orders/${id}`);
           if (res.data?.success && res.data.order) {
             const o = res.data.order;
+            const mappedPartner = o.assignedPartner?.name
+              ? {
+                  name: o.assignedPartner.name,
+                  phone: o.assignedPartner.phone || "",
+                  vehicleNumber: o.assignedPartner.vehicleNumber || "Verified Delivery Vehicle",
+                  photoUrl:
+                    o.assignedPartner.photo ||
+                    o.assignedPartner.photoUrl ||
+                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
+                  rating: Number(o.assignedPartner.rating) || 4.9,
+                }
+              : null;
+
             const mappedOrder: StoreOrder = {
               id: o.orderId || o._id || id,
               orderNumber: o.orderNumber || `IN-STORE-${id.slice(-6)}`,
@@ -78,7 +91,7 @@ export default function TrackOrderScreen() {
                   categoryName: "Daily Grocery",
                   description: "",
                   imageUrl: it.imageUrl || "https://images.unsplash.com/photo-1542838132-92c53300491e?w=200&q=80",
-                  unit: "1 pack",
+                  unit: it.variant || "1 Unit",
                   inStock: true,
                   rating: 4.8,
                   ratingsCount: 50,
@@ -86,106 +99,109 @@ export default function TrackOrderScreen() {
                 },
                 quantity: it.quantity || 1,
               })),
-              itemTotal: o.pricing?.subtotal || 299,
+              itemTotal: o.pricing?.subtotal || 0,
               deliveryFee: o.pricing?.deliveryFee || 0,
               discountAmount: o.pricing?.discount || 0,
-              giftWrapFee: 0,
-              totalAmount: o.pricing?.total || 329,
-              status: (o.status as StoreOrderStatus) || "OUT_FOR_DELIVERY",
-              otp: o.deliveryInfo?.deliveryOtp || "4821",
+              giftWrapFee: o.pricing?.packagingFee || 0,
+              totalAmount: o.pricing?.total || 0,
+              status: (o.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
+              otp: o.deliveryInfo?.deliveryOtp || "---",
               isGift: false,
               deliveryAddress: o.deliveryAddress?.street
                 ? `${o.deliveryAddress.street}, ${o.deliveryAddress.city || "Bhagalpur"}`
                 : "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
               paymentMethod: o.paymentMethod || "COD",
               paymentStatus: o.paymentStatus || "PENDING_COD",
-              deliveryPartner: {
-                name: "Raju Paswan",
-                phone: "+91 91234 56789",
-                vehicleNumber: "BR 01 EV 9081",
-                photoUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&q=80",
-                rating: 4.9,
-              },
-              placedAt: o.createdAt || new Date().toISOString(),
-              estimatedDeliveryTime: o.estimatedDeliveryTime || "15 mins",
+              deliveryPartner: mappedPartner,
+              placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Just now",
+              estimatedDeliveryTime: o.estimatedDeliveryTime || "Awaiting dispatch",
             };
             setActiveOrder(mappedOrder);
             return;
           }
-        } catch {}
+        } catch (fetchErr) {
+          console.warn("Failed to fetch order from API:", fetchErr);
+        }
       }
 
-      // 3. Fallback guaranteed active order so customer never encounters empty screen
-      const fallbackOrder: StoreOrder = {
-        id: id || "ord_live_8912",
-        orderNumber: `IN-STORE-${id?.slice(-6) || "884192"}`,
-        shopId: "shop_apna_grocery_103",
-        shopName: "Apna Super Mart & Fresh Grocery",
-        items: [
-          {
-            product: {
-              id: "prod_1",
-              name: "Amul Taaza Fresh Toned Milk",
-              price: 54,
-              originalPrice: 56,
-              discountPercentage: 4,
-              category: "GROCERY",
-              categoryName: "Dairy & Milk",
-              description: "Pasteurized homogenized toned milk",
-              imageUrl: "https://images.unsplash.com/photo-1550583724-b2692b85b150?w=200&q=80",
-              unit: "1 Litre Pouch",
-              inStock: true,
-              rating: 4.9,
-              ratingsCount: 120,
-              deliveryTimeMins: 12,
-            },
-            quantity: 2,
-          },
-          {
-            product: {
-              id: "prod_2",
-              name: "Fortune Premium Kachi Ghani Mustard Oil",
-              price: 145,
-              originalPrice: 175,
-              discountPercentage: 17,
-              category: "GROCERY",
-              categoryName: "Cooking Essentials",
-              description: "Cold pressed pure mustard oil",
-              imageUrl: "https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=200&q=80",
-              unit: "1 Litre Bottle",
-              inStock: true,
-              rating: 4.8,
-              ratingsCount: 88,
-              deliveryTimeMins: 15,
-            },
-            quantity: 1,
-          },
-        ],
-        itemTotal: 253,
-        deliveryFee: 0,
-        discountAmount: 0,
-        giftWrapFee: 0,
-        totalAmount: 253,
-        status: "OUT_FOR_DELIVERY",
-        otp: "3921",
-        isGift: false,
-        deliveryAddress: "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
-        paymentMethod: "CASH_ON_DELIVERY",
-        paymentStatus: "PENDING_COD",
-        deliveryPartner: {
-          name: "Raju Paswan",
-          phone: "+91 91234 56789",
-          vehicleNumber: "BR 01 EV 9081",
-          photoUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&q=80",
-          rating: 4.9,
-        },
-        placedAt: new Date().toISOString(),
-        estimatedDeliveryTime: "12-15 Mins",
-      };
-      setActiveOrder(fallbackOrder);
+      // 3. If not found in memory, try searching customer's personal orders list
+      try {
+        const myOrdersRes = await apiClient.get("/orders/my-orders");
+        if (myOrdersRes.data?.success && Array.isArray(myOrdersRes.data.orders)) {
+          const match = myOrdersRes.data.orders.find(
+            (o: any) => o.orderId === id || o.orderNumber === id || o._id === id
+          );
+          if (match) {
+            const mappedPartner = match.assignedPartner?.name
+              ? {
+                  name: match.assignedPartner.name,
+                  phone: match.assignedPartner.phone || "",
+                  vehicleNumber: match.assignedPartner.vehicleNumber || "Verified Delivery Vehicle",
+                  photoUrl:
+                    match.assignedPartner.photo ||
+                    match.assignedPartner.photoUrl ||
+                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
+                  rating: Number(match.assignedPartner.rating) || 4.9,
+                }
+              : null;
+
+            const mappedOrder: StoreOrder = {
+              id: match.orderId || match._id || id,
+              orderNumber: match.orderNumber || `IN-STORE-${id.slice(-6)}`,
+              shopId: match.shopId || "shop_store_101",
+              shopName: match.shopName || "Inisha Store & Express Mart",
+              items: (match.items || []).map((it: any) => ({
+                product: {
+                  id: it.productId || it.id || "prod_1",
+                  name: it.name || "Item",
+                  price: it.price || 99,
+                  originalPrice: it.originalPrice || it.price || 99,
+                  discountPercentage: 0,
+                  category: "GROCERY",
+                  categoryName: "Store Item",
+                  description: "",
+                  imageUrl: it.imageUrl || "",
+                  unit: it.variant || "1 Unit",
+                  inStock: true,
+                  rating: 4.8,
+                  ratingsCount: 50,
+                  deliveryTimeMins: 15,
+                },
+                quantity: it.quantity || 1,
+              })),
+              itemTotal: match.pricing?.subtotal || 0,
+              deliveryFee: match.pricing?.deliveryFee || 0,
+              discountAmount: match.pricing?.discount || 0,
+              giftWrapFee: match.pricing?.packagingFee || 0,
+              totalAmount: match.pricing?.total || 0,
+              status: (match.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
+              otp: match.deliveryInfo?.deliveryOtp || "---",
+              isGift: false,
+              deliveryAddress:
+                typeof match.deliveryAddress === "string"
+                  ? match.deliveryAddress
+                  : `${match.deliveryAddress?.street || ""}, ${match.deliveryAddress?.city || "Bhagalpur"}`,
+              paymentMethod: match.paymentMethod || "COD",
+              paymentStatus: match.paymentStatus || "PENDING_COD",
+              deliveryPartner: mappedPartner,
+              placedAt: match.createdAt ? new Date(match.createdAt).toLocaleDateString() : "Recent",
+              estimatedDeliveryTime: match.estimatedDeliveryTime || "Awaiting dispatch",
+            };
+            setActiveOrder(mappedOrder);
+            return;
+          }
+        }
+      } catch {}
     };
 
     fetchOrder();
+
+    // 5-second polling interval to auto-sync latest order status and assigned partner
+    const pollInterval = setInterval(() => {
+      fetchOrder();
+    }, 5000);
+
+    return () => clearInterval(pollInterval);
   }, [id, orders]);
 
   // Live Socket.io status updates & push alerts
@@ -195,14 +211,33 @@ export default function TrackOrderScreen() {
       const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
       socketClient = io(socketUrl, { transports: ["websocket"], autoConnect: true });
 
-      const handleOrderUpdate = (newStatus: StoreOrderStatus) => {
-        setActiveOrder((prev) => (prev ? { ...prev, status: newStatus } : prev));
+      const handleOrderUpdate = (newStatus: StoreOrderStatus, assignedPartnerData?: any, deliveryOtp?: string) => {
+        setActiveOrder((prev) => {
+          if (!prev) return prev;
+          const updatedPartner = assignedPartnerData?.name
+            ? {
+                name: assignedPartnerData.name,
+                phone: assignedPartnerData.phone || "",
+                vehicleNumber: assignedPartnerData.vehicleNumber || "Verified Vehicle",
+                photoUrl: assignedPartnerData.photo || assignedPartnerData.photoUrl || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
+                rating: Number(assignedPartnerData.rating) || 4.9,
+              }
+            : prev.deliveryPartner;
+
+          return {
+            ...prev,
+            status: newStatus,
+            deliveryPartner: updatedPartner,
+            otp: deliveryOtp || prev.otp,
+          };
+        });
+
         if (id) updateOrderStatus(id, newStatus);
 
-        if (newStatus === "ACCEPTED") {
+        if (newStatus === "ACCEPTED" || newStatus === "APPROVED") {
           sendOrderAcceptedNotification(activeOrder?.orderNumber || "Order", activeOrder?.shopName || "Inisha Store");
         } else if (newStatus === "OUT_FOR_DELIVERY") {
-          sendOrderOutForDeliveryNotification(activeOrder?.orderNumber || "Order", activeOrder?.deliveryPartner?.name || "Raju Paswan");
+          sendOrderOutForDeliveryNotification(activeOrder?.orderNumber || "Order", activeOrder?.deliveryPartner?.name || "Delivery Partner");
         } else if (newStatus === "DELIVERED") {
           sendOrderDeliveredNotification(activeOrder?.orderNumber || "Order");
         }
@@ -213,11 +248,11 @@ export default function TrackOrderScreen() {
       });
 
       socketClient.on("order:status_update", (data: any) => {
-        if (data.status) handleOrderUpdate(data.status);
+        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
       });
 
       socketClient.on(`order:${id}:status`, (data: any) => {
-        if (data.status) handleOrderUpdate(data.status);
+        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
       });
     } catch {}
 
@@ -229,7 +264,6 @@ export default function TrackOrderScreen() {
   const order = activeOrder;
 
   const [driverLoc, setDriverLoc] = useState<GeoLocation | null>(null);
-  const [loading, setLoading] = useState(false);
 
   const customerCoords = useMemo(() => {
     return {
@@ -238,64 +272,21 @@ export default function TrackOrderScreen() {
     };
   }, []);
 
-  // Initialize simulated driver location and movement
+  // Update driver pin ONLY when partner is real and assigned
   useEffect(() => {
-    const startLoc: GeoLocation = {
-      latitude: customerCoords.latitude - 0.009,
-      longitude: customerCoords.longitude - 0.007,
-      heading: LocationService.calculateBearing(
-        customerCoords.latitude - 0.009,
-        customerCoords.longitude - 0.007,
-        customerCoords.latitude,
-        customerCoords.longitude
-      ),
+    if (!order?.deliveryPartner) {
+      setDriverLoc(null);
+      return;
+    }
+
+    // Set static location near customer for the delivery partner
+    setDriverLoc({
+      latitude: customerCoords.latitude - 0.005,
+      longitude: customerCoords.longitude - 0.004,
+      heading: 45,
       timestamp: Date.now(),
-    };
-    setDriverLoc(startLoc);
-
-    const interval = setInterval(() => {
-      setDriverLoc((prev) => {
-        if (!prev) return null;
-
-        const diffLat = customerCoords.latitude - prev.latitude;
-        const diffLon = customerCoords.longitude - prev.longitude;
-        const distKm = LocationService.calculateDistanceKm(
-          prev.latitude,
-          prev.longitude,
-          customerCoords.latitude,
-          customerCoords.longitude
-        );
-
-        if (distKm < 0.04) {
-          if (order && order.status !== "DELIVERED") {
-            updateOrderStatus(order.id, "DELIVERED");
-          }
-          return {
-            latitude: customerCoords.latitude,
-            longitude: customerCoords.longitude,
-            heading: prev.heading,
-            timestamp: Date.now(),
-          };
-        }
-
-        const bearing = LocationService.calculateBearing(
-          prev.latitude,
-          prev.longitude,
-          customerCoords.latitude,
-          customerCoords.longitude
-        );
-
-        return {
-          latitude: prev.latitude + diffLat * 0.15,
-          longitude: prev.longitude + diffLon * 0.15,
-          heading: bearing,
-          timestamp: Date.now(),
-        };
-      });
-    }, 3500);
-
-    return () => clearInterval(interval);
-  }, [customerCoords, order?.id]);
+    });
+  }, [customerCoords, order?.deliveryPartner]);
 
   if (!order) {
     return (
@@ -315,26 +306,26 @@ export default function TrackOrderScreen() {
     );
   }
 
-  const steps: { label: string; status: StoreOrderStatus; note: string }[] = [
+  const steps: { label: string; status: string; note: string }[] = [
     {
       label: "Order Placed",
-      status: "PLACED",
-      note: "Your order has been received by Inisha Express Store.",
+      status: "PENDING_ADMIN_APPROVAL",
+      note: "We have received your request. Awaiting admin confirmation.",
     },
     {
-      label: "Accepted & Packed",
-      status: "ACCEPTED",
-      note: "Items verified, quality checked and packed securely.",
+      label: "Order Confirmed",
+      status: "APPROVED",
+      note: "Admin confirmed your order. Dispatching to delivery network.",
     },
     {
       label: "Partner Assigned",
-      status: "PACKED",
+      status: "ASSIGNED",
       note: "Delivery partner assigned at store dispatch hub.",
     },
     {
       label: "Out for Delivery",
       status: "OUT_FOR_DELIVERY",
-      note: "Driver is on the way with your order.",
+      note: "Rider is en route to your delivery location.",
     },
     {
       label: "Delivered",
@@ -343,28 +334,35 @@ export default function TrackOrderScreen() {
     },
   ];
 
-  const getStepIndex = (status: StoreOrderStatus) => {
+  const getStepIndex = (status: string) => {
     switch (status) {
+      case "PENDING_ADMIN_APPROVAL":
       case "PLACED":
+      case "PENDING":
         return 0;
+      case "APPROVED":
       case "ACCEPTED":
         return 1;
+      case "ASSIGNED":
       case "PACKED":
+      case "PREPARING":
+      case "READY_FOR_PICKUP":
         return 2;
       case "OUT_FOR_DELIVERY":
         return 3;
       case "DELIVERED":
         return 4;
       default:
-        return 3;
+        return 0;
     }
   };
 
   const currentStepIdx = getStepIndex(order.status);
 
   const handleCallDriver = () => {
-    const phone = order.deliveryPartner?.phone || "+919123456789";
-    Linking.openURL(`tel:${phone}`);
+    if (order.deliveryPartner?.phone) {
+      Linking.openURL(`tel:${order.deliveryPartner.phone}`);
+    }
   };
 
   return (
@@ -385,7 +383,15 @@ export default function TrackOrderScreen() {
 
         <View style={styles.fastPill}>
           <Clock size={12} color="#16a34a" />
-          <Text style={styles.fastPillText}>10-15 Min</Text>
+          <Text style={styles.fastPillText}>
+            {order.status === "PENDING_ADMIN_APPROVAL"
+              ? "Awaiting Confirmation"
+              : order.status === "APPROVED"
+              ? "Confirmed"
+              : order.status === "ASSIGNED"
+              ? "Partner Assigned"
+              : order.estimatedDeliveryTime || "15-20 Min"}
+          </Text>
         </View>
       </View>
 
@@ -397,9 +403,13 @@ export default function TrackOrderScreen() {
           statusText={
             order.status === "DELIVERED"
               ? "Order Delivered"
+              : order.status === "PENDING_ADMIN_APPROVAL"
+              ? "Order Placed — Waiting for Admin Confirmation"
+              : order.status === "APPROVED"
+              ? "Order Confirmed — Assigning Partner"
               : "Driver is on the way"
           }
-          vehicleNumber={order.deliveryPartner?.vehicleNumber || "BR 01 EV 9081"}
+          vehicleNumber={order.deliveryPartner?.vehicleNumber || "Dispatch Vehicle"}
         />
       </View>
 
@@ -414,8 +424,21 @@ export default function TrackOrderScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 28 }}
         >
-          {/* Delivery OTP Card */}
-          {order.status !== "DELIVERED" && (
+          {/* Status Banner when awaiting admin approval or unassigned */}
+          {(!order.deliveryPartner || order.status === "PENDING_ADMIN_APPROVAL") && (
+            <View style={styles.pendingCard}>
+              <View style={styles.pendingHeader}>
+                <Clock size={20} color="#d97706" />
+                <Text style={styles.pendingTitle}>Order Placed — Waiting for Admin Confirmation</Text>
+              </View>
+              <Text style={styles.pendingSubtitle}>
+                We have received your request. A delivery rider / service specialist will be assigned shortly.
+              </Text>
+            </View>
+          )}
+
+          {/* Delivery OTP Card - only when assigned or out for delivery */}
+          {order.deliveryPartner && order.status !== "DELIVERED" && order.otp && order.otp !== "---" && (
             <View style={styles.otpCard}>
               <View style={styles.otpLeft}>
                 <ShieldCheck size={24} color="#16a34a" />
@@ -430,7 +453,7 @@ export default function TrackOrderScreen() {
             </View>
           )}
 
-          {/* Delivery Partner Info Box */}
+          {/* Real Delivery Partner Info Box - strictly when partner exists */}
           {order.deliveryPartner && (
             <View style={styles.driverProfileCard}>
               <View style={styles.driverInfoRow}>
@@ -459,14 +482,16 @@ export default function TrackOrderScreen() {
                 </View>
               </View>
 
-              <TouchableOpacity
-                onPress={handleCallDriver}
-                style={styles.callPartnerBtn}
-                activeOpacity={0.85}
-              >
-                <Phone size={18} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.callPartnerText}>Call Delivery Partner</Text>
-              </TouchableOpacity>
+              {order.deliveryPartner.phone && (
+                <TouchableOpacity
+                  onPress={handleCallDriver}
+                  style={styles.callPartnerBtn}
+                  activeOpacity={0.85}
+                >
+                  <Phone size={18} color="#ffffff" style={{ marginRight: 6 }} />
+                  <Text style={styles.callPartnerText}>Call Delivery Partner</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
 
@@ -733,6 +758,32 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 16,
     elevation: 10,
+  },
+  pendingCard: {
+    backgroundColor: "#fffbeb",
+    borderWidth: 1.5,
+    borderColor: "#fde68a",
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 16,
+  },
+  pendingHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 6,
+  },
+  pendingTitle: {
+    fontSize: 13,
+    fontWeight: "900",
+    color: "#b45309",
+    flex: 1,
+  },
+  pendingSubtitle: {
+    fontSize: 11,
+    color: "#92400e",
+    lineHeight: 16,
+    fontWeight: "500",
   },
   otpCard: {
     flexDirection: "row",

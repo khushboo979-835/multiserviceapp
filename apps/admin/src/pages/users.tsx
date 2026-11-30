@@ -34,6 +34,7 @@ import {
   TrendingUp,
   ShoppingBag,
   CheckCircle,
+  Briefcase,
 } from "lucide-react";
 import {
   collection,

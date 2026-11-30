@@ -7,6 +7,7 @@ import {
   updateOrderStatus,
   verifyDeliveryOtp,
   assignDeliveryPartner,
+  approveOrder,
 } from "../controllers/order.controller";
 import { requireAuth } from "../middleware/auth.middleware";
 
@@ -22,6 +23,7 @@ router.get("/shop/:shopId", requireAuth, getShopOrders);
 
 // Order lookup & status
 router.get("/:id", getOrderById);
+router.put("/:id/approve", approveOrder);
 router.put("/:id/status", requireAuth, updateOrderStatus);
 
 // OTP Verification & Rider Assignment

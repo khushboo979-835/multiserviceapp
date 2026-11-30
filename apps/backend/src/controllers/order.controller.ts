@@ -6,6 +6,7 @@ import Shop from "../models/Shop";
 import Product from "../models/Product";
 import Delivery from "../models/Delivery";
 import { User } from "../models/User";
+import { Notification } from "../models/Notification";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
 
 /**
@@ -138,12 +139,12 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       actualUser = await User.findById(userObjectId);
     } else {
       const cleanPhone = String(req.user?.phoneNumber || req.user?.phone || deliveryAddress?.phone || "").replace(/\D/g, "").slice(-10);
-      if (cleanPhone && cleanPhone !== "9507860048") {
+      if (cleanPhone) {
         actualUser = await User.findOne({
           $or: [{ phoneNumber: `+91${cleanPhone}` }, { phoneNumber: cleanPhone }],
         });
       }
-      if (!actualUser && cleanPhone && cleanPhone !== "9507860048") {
+      if (!actualUser && cleanPhone) {
         actualUser = await User.create({
           phoneNumber: `+91${cleanPhone}`,
           role: "CUSTOMER",
@@ -185,7 +186,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         coordinates: deliveryAddress.coordinates || [86.7381, 25.2425],
         phone: deliveryAddress.phone,
       },
-      status: "PENDING",
+      status: "PENDING_ADMIN_APPROVAL",
       deliveryInfo: {
         deliveryModel: shop.deliverySettings?.deliveryModel === "SHOP_DELIVERY" ? "SHOP_DELIVERY" : "INISHA_DELIVERY",
         pickupOtp,
@@ -196,6 +197,21 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       orderNotes,
       estimatedDeliveryTime: `${(shop.deliverySettings?.estimatedPrepMins || 20) + 15} mins`,
     });
+
+    // Save notification in database for Admin Portal
+    try {
+      await Notification.create({
+        type: "NEW_ORDER",
+        referenceId: newOrder.orderNumber,
+        customerName: newOrder.customerName || "Customer",
+        customerPhone: newOrder.customerPhone || "",
+        amount: newOrder.pricing.total,
+        message: `New Order #${newOrder.orderNumber} placed by ${newOrder.customerName} (₹${newOrder.pricing.total})`,
+        isRead: false,
+      });
+    } catch (notifErr) {
+      console.warn("Notification creation notice:", notifErr);
+    }
 
     // Notify via Socket.io if running
     try {
@@ -269,6 +285,12 @@ export const getMyOrders = async (req: AuthenticatedRequest, res: Response) => {
     if (mongoose.Types.ObjectId.isValid(rawUserId)) {
       userConditions.push({ userId: new mongoose.Types.ObjectId(rawUserId) });
       userConditions.push({ userId: rawUserId });
+    }
+    if (cleanPhone) {
+      userConditions.push({ customerPhone: `+91${cleanPhone}` });
+      userConditions.push({ customerPhone: `+91 ${cleanPhone}` });
+      userConditions.push({ customerPhone: cleanPhone });
+      userConditions.push({ customerPhone: new RegExp(cleanPhone + "$") });
     }
 
     const orders = await Order.find({ $or: userConditions }).sort({ createdAt: -1 });
@@ -364,6 +386,9 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
     const { status, cancelledReason, deliveryInfo } = req.body;
 
     const validStatuses: OrderStatus[] = [
+      "PENDING_ADMIN_APPROVAL",
+      "APPROVED",
+      "ASSIGNED",
       "PENDING",
       "ACCEPTED",
       "PREPARING",
@@ -508,13 +533,59 @@ export const verifyDeliveryOtp = async (req: AuthenticatedRequest, res: Response
 };
 
 /**
+ * PUT /api/orders/:id/approve
+ * Admin approves incoming order (PENDING_ADMIN_APPROVAL -> APPROVED)
+ */
+export const approveOrder = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    order.status = "APPROVED";
+    await order.save();
+
+    // Broadcast live event to customer app & admin
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        io.emit(`order:${order.orderId}:status`, {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: "APPROVED",
+          updatedAt: order.updatedAt,
+        });
+        io.emit("order:status_update", {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: "APPROVED",
+        });
+      }
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: "Order approved by Admin successfully!",
+      order,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
  * POST /api/orders/:id/assign-partner
  * Assigns a delivery rider to the order
  */
 export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { partnerId, partnerName, partnerPhone, partnerVehicle } = req.body;
+    const { partnerId, partnerName, partnerPhone, partnerVehicle, partnerPhoto, partnerRating } = req.body;
 
     const order = await Order.findOne({
       $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
@@ -524,17 +595,57 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
       return res.status(404).json({ success: false, message: "Order not found" });
     }
 
-    order.deliveryInfo.partnerId = partnerId;
-    order.deliveryInfo.partnerName = partnerName;
-    order.deliveryInfo.partnerPhone = partnerPhone;
-    order.deliveryInfo.partnerVehicle = partnerVehicle || "Hero Splendor (BR-01-XXXX)";
-    order.deliveryInfo.assignedAt = new Date();
+    const generatedDeliveryOtp = order.deliveryInfo?.deliveryOtp || Math.floor(1000 + Math.random() * 9000).toString();
 
-    if (order.status === "PENDING" || order.status === "ACCEPTED") {
-      order.status = "PREPARING";
-    }
+    order.deliveryInfo = {
+      ...order.deliveryInfo,
+      partnerId,
+      partnerName,
+      partnerPhone,
+      partnerVehicle: partnerVehicle || "Service Bike",
+      deliveryOtp: generatedDeliveryOtp,
+      assignedAt: new Date(),
+    };
 
+    order.assignedPartner = {
+      id: partnerId,
+      name: partnerName,
+      phone: partnerPhone,
+      vehicleNumber: partnerVehicle || "Service Bike",
+      photo: partnerPhoto || "",
+      rating: Number(partnerRating) || 4.9,
+    };
+
+    order.status = "ASSIGNED";
     await order.save();
+
+    // Broadcast live event to customer app & admin
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        io.emit(`order:${order.orderId}:status`, {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: "ASSIGNED",
+          assignedPartner: order.assignedPartner,
+          deliveryOtp: generatedDeliveryOtp,
+        });
+        io.emit("order:status_update", {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: "ASSIGNED",
+          assignedPartner: order.assignedPartner,
+          deliveryOtp: generatedDeliveryOtp,
+        });
+        io.emit(`partner:${partnerId}:job-assigned`, {
+          orderId: order.orderId,
+          customerName: order.customerName,
+          customerPhone: order.customerPhone,
+          address: order.deliveryAddress?.street,
+          amount: order.pricing?.total,
+        });
+      }
+    } catch {}
 
     // Create or update delivery record
     await Delivery.findOneAndUpdate(
@@ -551,7 +662,7 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
         pickupCoords: [85.1376, 25.5941],
         dropCoords: order.deliveryAddress.coordinates || [85.1376, 25.5941],
         pickupOtp: order.deliveryInfo.pickupOtp,
-        deliveryOtp: order.deliveryInfo.deliveryOtp,
+        deliveryOtp: generatedDeliveryOtp,
         distanceKm: 3.2,
         deliveryFeeEarned: 35,
       },

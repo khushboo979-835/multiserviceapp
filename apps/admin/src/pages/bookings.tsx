@@ -181,38 +181,56 @@ export default function BookingsManagementPage() {
 
   const fetchProviders = async () => {
     try {
-      // 1. Fetch available online partners from Backend Delivery Network
-      const res = await apiClient.get("/delivery/partners").catch(() => null);
-      if (res?.data?.partners && res.data.partners.length > 0) {
-        const list = res.data.partners.map((p: any) => ({
+      // Fetch available registered technicians & delivery partners from Admin API
+      const res = await apiClient.get("/admin/delivery-partners").catch(() => null);
+      const partnersList = res?.data?.deliveryPartners || res?.data?.partners || [];
+      if (Array.isArray(partnersList) && partnersList.length > 0) {
+        const list = partnersList.map((p: any) => ({
           id: p.partnerId || p._id || p.id,
-          name: p.name || "Delivery Partner",
+          name: p.name || "Technician",
           phone: p.phone || "",
         }));
         setProviders(list);
         return;
       }
-
-      // 2. Fallback to Firestore providers collection
-      const pSnap = await getDocs(collection(db, "providers"));
-      const pList: { id: string; name: string; phone: string }[] = [];
-      pSnap.forEach((docSnap) => {
-        const d = docSnap.data();
-        pList.push({
-          id: docSnap.id,
-          name: d.name || "Technician",
-          phone: d.phone || d.phoneNumber || "",
-        });
-      });
-      if (pList.length === 0) {
-        pList.push(
-          { id: "INP-7001", name: "Ramesh Kumar (Inisha Pool Rider)", phone: "+91 98123 45678" },
-          { id: "SHP-3021", name: "Amit Sharma (Shop Delivery Boy)", phone: "+91 98765 12345" }
-        );
-      }
-      setProviders(pList);
+      setProviders([]);
     } catch (err) {
-      console.warn("Error fetching providers:", err);
+      setProviders([]);
+    }
+  };
+
+  const handleApproveBooking = async (bookingId: string) => {
+    try {
+      setIsUpdatingStatus(true);
+      await apiClient.put(`/admin/bookings/${bookingId}/approve`, { action: "APPROVE" });
+      setBookings((prev) =>
+        prev.map((b) => (b.id === bookingId || b.bookingId === bookingId ? { ...b, status: "APPROVED" } : b))
+      );
+      if (selectedBooking && (selectedBooking.id === bookingId || selectedBooking.bookingId === bookingId)) {
+        setSelectedBooking((prev) => (prev ? { ...prev, status: "APPROVED" } : null));
+      }
+    } catch (err: any) {
+      alert("Failed to approve booking: " + (err.response?.data?.message || err.message));
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleRejectBooking = async (bookingId: string) => {
+    if (!window.confirm("Are you sure you want to reject this booking?")) return;
+    try {
+      setIsUpdatingStatus(true);
+      await apiClient.put(`/admin/bookings/${bookingId}/approve`, { action: "REJECT" });
+      setBookings((prev) =>
+        prev.map((b) => (b.id === bookingId || b.bookingId === bookingId ? { ...b, status: "CANCELLED" } : b))
+      );
+      if (selectedBooking && (selectedBooking.id === bookingId || selectedBooking.bookingId === bookingId)) {
+        setSelectedBooking((prev) => (prev ? { ...prev, status: "CANCELLED" } : null));
+      }
+    } catch (err: any) {
+      alert("Failed to reject booking: " + (err.response?.data?.message || err.message));
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
@@ -330,6 +348,20 @@ export default function BookingsManagementPage() {
   const getStatusBadge = (status: string) => {
     const s = (status || "").toUpperCase();
     switch (s) {
+      case "PENDING_ADMIN_APPROVAL":
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-300">
+            <Clock size={10} />
+            PENDING APPROVAL
+          </span>
+        );
+      case "APPROVED":
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-sky-100 text-sky-800 border border-sky-300">
+            <CheckCircle2 size={10} />
+            APPROVED
+          </span>
+        );
       case "SUCCESS":
       case "COMPLETED":
         return (
@@ -618,7 +650,25 @@ export default function BookingsManagementPage() {
                           ₹{b.amount.toLocaleString("en-IN")}
                         </div>
                       </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">{getStatusBadge(b.status)}</td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        {getStatusBadge(b.status)}
+                        {b.status === "PENDING_ADMIN_APPROVAL" && (
+                          <div className="flex gap-1.5 mt-1.5">
+                            <button
+                              onClick={() => handleApproveBooking(b.id || b.bookingId)}
+                              className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] shadow-sm transition"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              onClick={() => handleRejectBooking(b.id || b.bookingId)}
+                              className="px-2 py-0.5 rounded bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-[10px] transition"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3.5 px-3 text-right whitespace-nowrap">
                         <button
                           onClick={() => setSelectedBooking(b)}
@@ -657,6 +707,35 @@ export default function BookingsManagementPage() {
                 <X size={16} />
               </button>
             </div>
+
+            {/* Admin Approval Decision Box */}
+            {selectedBooking.status === "PENDING_ADMIN_APPROVAL" && (
+              <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 space-y-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600" />
+                  <span className="font-bold text-amber-900">Awaiting Super Admin Approval</span>
+                </div>
+                <p className="text-amber-800">
+                  Customer placed this doorstep service request. Confirm to dispatch to verified specialists.
+                </p>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    onClick={() => handleApproveBooking(selectedBooking.id || selectedBooking.bookingId)}
+                    disabled={isUpdatingStatus}
+                    className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition shadow-sm"
+                  >
+                    ✓ Approve Booking
+                  </button>
+                  <button
+                    onClick={() => handleRejectBooking(selectedBooking.id || selectedBooking.bookingId)}
+                    disabled={isUpdatingStatus}
+                    className="px-3 py-2 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold rounded-xl text-xs transition"
+                  >
+                    ✕ Reject
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Customer & Location */}
             <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl space-y-2 text-xs">

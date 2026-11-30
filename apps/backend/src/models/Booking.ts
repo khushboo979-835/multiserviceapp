@@ -24,6 +24,8 @@ export interface IBooking extends Document {
     longitude: number;
   };
   status:
+    | "PENDING_ADMIN_APPROVAL"
+    | "APPROVED"
     | "PLACED"
     | "PENDING"
     | "DRAFT"
@@ -36,6 +38,17 @@ export interface IBooking extends Document {
     | "COMPLETED"
     | "CANCELLED"
     | "REJECTED";
+  assignedPartner?: {
+    id?: string;
+    partnerId?: string;
+    name: string;
+    phone: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
+    photo?: string;
+    photoUrl?: string;
+    rating?: number;
+  };
   otp?: string;
   startServiceOtp?: string;
   providerCoords?: {
@@ -145,6 +158,8 @@ const BookingSchema = new Schema<IBooking>(
     status: {
       type: String,
       enum: [
+        "PENDING_ADMIN_APPROVAL",
+        "APPROVED",
         "PLACED",
         "PENDING",
         "DRAFT",
@@ -159,8 +174,19 @@ const BookingSchema = new Schema<IBooking>(
         "REJECTED",
       ],
       required: true,
-      default: "PLACED",
+      default: "PENDING_ADMIN_APPROVAL",
       index: true,
+    },
+    assignedPartner: {
+      id: { type: String, default: null },
+      partnerId: { type: String, default: null },
+      name: { type: String, default: null },
+      phone: { type: String, default: null },
+      vehicleType: { type: String, default: null },
+      vehicleNumber: { type: String, default: null },
+      photo: { type: String, default: null },
+      photoUrl: { type: String, default: null },
+      rating: { type: Number, default: 5.0 },
     },
     otp: String,
     startServiceOtp: {

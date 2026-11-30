@@ -40,6 +40,7 @@ import {
 import Logo from "../components/Logo";
 import { collection, query, orderBy, limit, onSnapshot } from "firebase/firestore";
 import { db } from "../config/firebase";
+import apiClient from "../api/apiClient";
 
 export interface LiveAdminAlert {
   id: string;
@@ -107,8 +108,60 @@ export default function App({ Component, pageProps }: AppProps) {
   const [unreadBookings, setUnreadBookings] = useState(0);
   const [unreadOrders, setUnreadOrders] = useState(0);
   const [globalSearch, setGlobalSearch] = useState("");
+  const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
+  const [notificationsList, setNotificationsList] = useState<any[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const lastProcessedBookingIdRef = useRef<string>("");
   const lastProcessedOrderIdRef = useRef<string>("");
+
+  const fetchLiveNotifications = async () => {
+    try {
+      const res = await apiClient.get("/admin/notifications").catch(() => null);
+      if (res?.data?.success && Array.isArray(res.data.notifications)) {
+        setNotificationsList(res.data.notifications);
+        setUnreadNotifCount(
+          typeof res.data.unreadCount === "number"
+            ? res.data.unreadCount
+            : res.data.notifications.filter((n: any) => !n.isRead).length
+        );
+      }
+    } catch {}
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await apiClient.put("/admin/notifications/mark-all-read").catch(() => null);
+      setUnreadNotifCount(0);
+      setNotificationsList((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch {}
+  };
+
+  const handleNotificationClick = async (notif: any) => {
+    try {
+      await apiClient.put(`/admin/notifications/${notif._id}/read`).catch(() => null);
+      setNotificationsList((prev) =>
+        prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
+      );
+      setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+      setNotifDropdownOpen(false);
+
+      if (notif.type === "NEW_ORDER") {
+        router.push("/orders");
+      } else {
+        router.push("/bookings");
+      }
+    } catch {
+      setNotifDropdownOpen(false);
+    }
+  };
+
+  useEffect(() => {
+    if (authChecked) {
+      fetchLiveNotifications();
+      const interval = setInterval(fetchLiveNotifications, 5000);
+      return () => clearInterval(interval);
+    }
+  }, [authChecked]);
 
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,6 +188,8 @@ export default function App({ Component, pageProps }: AppProps) {
     } else {
       setUnreadOrders((prev) => prev + 1);
     }
+
+    fetchLiveNotifications();
 
     // Persist to local alerts storage for the Notifications page
     if (typeof window !== "undefined") {
@@ -486,6 +541,104 @@ export default function App({ Component, pageProps }: AppProps) {
             <div className="hidden sm:flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1 rounded-xl text-[11px] font-bold">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>Realtime Live</span>
+            </div>
+
+            {/* Realtime Notification Bell with Red Badge & Dropdown */}
+            <div className="relative">
+              <button
+                onClick={() => setNotifDropdownOpen(!notifDropdownOpen)}
+                className={`relative p-2 rounded-xl border text-slate-700 transition ${
+                  notifDropdownOpen
+                    ? "bg-red-50 text-red-600 border-red-200"
+                    : "bg-slate-100 hover:bg-slate-200 border-slate-200"
+                }`}
+                title="Notifications"
+                aria-label="View Notifications"
+              >
+                <Bell size={16} />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-600 text-white text-[10px] font-black rounded-full flex items-center justify-center px-1 shadow-sm animate-pulse">
+                    {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                  </span>
+                )}
+              </button>
+
+              {/* Notification Dropdown Panel */}
+              {notifDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 overflow-hidden">
+                  <div className="p-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Bell size={16} className="text-red-600" />
+                      <span className="text-xs font-black text-slate-900">Notifications</span>
+                      {unreadNotifCount > 0 && (
+                        <span className="bg-red-100 text-red-700 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                          {unreadNotifCount} New
+                        </span>
+                      )}
+                    </div>
+                    {unreadNotifCount > 0 && (
+                      <button
+                        onClick={handleMarkAllRead}
+                        className="text-[11px] font-bold text-red-600 hover:text-red-700 hover:underline cursor-pointer"
+                      >
+                        Mark all as read
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {notificationsList.length === 0 ? (
+                      <div className="p-6 text-center text-slate-400 text-xs font-medium">
+                        No notifications yet. New orders and bookings will appear here.
+                      </div>
+                    ) : (
+                      notificationsList.slice(0, 15).map((n) => (
+                        <div
+                          key={n._id}
+                          onClick={() => handleNotificationClick(n)}
+                          className={`p-3 hover:bg-slate-50 cursor-pointer transition flex items-start gap-2.5 ${
+                            !n.isRead ? "bg-red-50/40" : ""
+                          }`}
+                        >
+                          <div
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold ${
+                              n.type === "NEW_ORDER"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-blue-100 text-blue-700"
+                            }`}
+                          >
+                            {n.type === "NEW_ORDER" ? <ShoppingBag size={14} /> : <Briefcase size={14} />}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-bold text-slate-900 truncate">
+                              {n.message || `${n.customerName} - ₹${n.amount}`}
+                            </div>
+                            <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
+                              <span>Ref: #{n.referenceId}</span>
+                              {n.createdAt && (
+                                <span>{new Date(n.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
+                              )}
+                            </div>
+                          </div>
+                          {!n.isRead && (
+                            <span className="w-2 h-2 rounded-full bg-red-600 shrink-0 mt-1.5" />
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="p-2.5 bg-slate-50 border-t border-slate-200 text-center">
+                    <Link
+                      href="/notifications"
+                      onClick={() => setNotifDropdownOpen(false)}
+                      className="text-xs font-bold text-slate-700 hover:text-red-600 transition block py-1"
+                    >
+                      View All Alerts & Logs →
+                    </Link>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="w-8 h-8 rounded-full bg-red-50 border border-red-200 flex items-center justify-center text-xs font-black text-red-600">

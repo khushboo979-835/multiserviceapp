@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
+import mongoose from "mongoose";
 import { User } from "../models/User";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { Booking } from "../models/Booking";
@@ -7,8 +8,11 @@ import { Service } from "../models/Service";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { AdminSettings } from "../models/AdminSettings";
 import { MobileRepair, DEFAULT_MOBILE_REPAIRS, ensureDefaultMobileRepairs } from "../models/MobileRepair";
+import { Notification } from "../models/Notification";
 import Shop from "../models/Shop";
 import Order from "../models/Order";
+import { approveOrder, assignDeliveryPartner } from "../controllers/order.controller";
+import { approveBooking, assignPartnerToBooking } from "../controllers/booking.controller";
 import { constantTimeStringEqual, createAdminToken, requireAdmin } from "../middleware/adminAuth";
 
 const router = Router();
@@ -72,30 +76,53 @@ router.get("/metrics", async (req: Request, res: Response) => {
     const totalCustomers = await User.countDocuments({ role: "CUSTOMER" });
     const totalProviders = await ProviderProfile.countDocuments();
     const liveProviders = await ProviderProfile.countDocuments({ isOnline: true });
+    const totalDeliveryPartners = await DeliveryPartner.countDocuments();
+    const liveDeliveryPartners = await DeliveryPartner.countDocuments({ isAvailable: true });
     const totalBookings = await Booking.countDocuments();
     const activeBookings = await Booking.countDocuments({
       status: {
-        $in: ["PENDING", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
+        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
       },
     });
 
-    // Real GMV Calculation from successful / completed orders
+    const totalOrders = await Order.countDocuments();
+    const activeOrders = await Order.countDocuments({
+      status: {
+        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PACKED", "OUT_FOR_DELIVERY"],
+      },
+    });
+
+    // Real GMV Calculation from completed bookings & delivered orders
     const successfulBookings = await Booking.find({
       status: { $in: ["SUCCESS", "COMPLETED"] },
     });
-    const totalGMV = successfulBookings.reduce(
+    const bookingGmv = successfulBookings.reduce(
       (sum, b) => sum + (b.pricing?.finalAmount || 0),
       0
     );
+
+    const successfulOrders = await Order.find({
+      status: "DELIVERED",
+    });
+    const orderGmv = successfulOrders.reduce(
+      (sum, o) => sum + (o.pricing?.total || 0),
+      0
+    );
+
+    const totalGMV = bookingGmv + orderGmv;
+    const totalPartners = totalProviders + totalDeliveryPartners;
+    const onlinePartners = liveProviders + liveDeliveryPartners;
 
     return res.status(200).json({
       success: true,
       metrics: {
         totalCustomers,
-        totalProviders,
-        liveProviders,
+        totalProviders: totalPartners,
+        liveProviders: onlinePartners,
         totalBookings,
         activeBookings,
+        totalOrders,
+        activeOrders,
         totalGMV,
         platformEarnings: Math.round(totalGMV * 0.15),
       },
@@ -104,6 +131,179 @@ router.get("/metrics", async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, message: error.message });
   }
 });
+
+/**
+ * 2b. Comprehensive Real Dashboard Stats
+ * GET /api/admin/dashboard-stats
+ */
+router.get("/dashboard-stats", async (req: Request, res: Response) => {
+  try {
+    const totalCustomers = await User.countDocuments({ role: "CUSTOMER" });
+    const totalProviders = await ProviderProfile.countDocuments();
+    const liveProviders = await ProviderProfile.countDocuments({ isOnline: true });
+    const totalDeliveryPartners = await DeliveryPartner.countDocuments();
+    const liveDeliveryPartners = await DeliveryPartner.countDocuments({ isAvailable: true });
+
+    const totalPartners = totalProviders + totalDeliveryPartners;
+    const onlinePartners = liveProviders + liveDeliveryPartners;
+
+    const totalBookings = await Booking.countDocuments();
+    const activeBookings = await Booking.countDocuments({
+      status: {
+        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
+      },
+    });
+
+    const totalOrders = await Order.countDocuments();
+    const activeOrders = await Order.countDocuments({
+      status: {
+        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PACKED", "OUT_FOR_DELIVERY"],
+      },
+    });
+
+    const successfulBookings = await Booking.find({
+      status: { $in: ["SUCCESS", "COMPLETED"] },
+    });
+    const bookingGmv = successfulBookings.reduce(
+      (sum, b) => sum + (b.pricing?.finalAmount || 0),
+      0
+    );
+
+    const successfulOrders = await Order.find({
+      status: "DELIVERED",
+    });
+    const orderGmv = successfulOrders.reduce(
+      (sum, o) => sum + (o.pricing?.total || 0),
+      0
+    );
+
+    const totalGMV = bookingGmv + orderGmv;
+    const platformEarnings = Math.round(totalGMV * 0.15);
+
+    return res.status(200).json({
+      success: true,
+      metrics: {
+        totalCustomers,
+        totalPartners,
+        onlinePartners,
+        totalBookings,
+        activeBookings,
+        totalOrders,
+        activeOrders,
+        totalGMV,
+        platformEarnings,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * 2c. Real-Time Admin Notifications List
+ * GET /api/admin/notifications
+ */
+router.get("/notifications", async (req: Request, res: Response) => {
+  try {
+    const notifications = await Notification.find().sort({ createdAt: -1 }).limit(50);
+    const unreadCount = await Notification.countDocuments({ isRead: false });
+
+    return res.status(200).json({
+      success: true,
+      unreadCount,
+      count: notifications.length,
+      notifications,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * 2d. Mark single notification as read
+ * PUT /api/admin/notifications/:id/read
+ */
+router.put("/notifications/:id/read", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    await Notification.findByIdAndUpdate(id, { isRead: true });
+    const unreadCount = await Notification.countDocuments({ isRead: false });
+    return res.status(200).json({ success: true, unreadCount });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * 2e. Mark all notifications as read
+ * PUT /api/admin/notifications/mark-all-read
+ */
+router.put("/notifications/mark-all-read", async (req: Request, res: Response) => {
+  try {
+    await Notification.updateMany({ isRead: false }, { isRead: true });
+    return res.status(200).json({ success: true, unreadCount: 0 });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * 2f. All Marketplace Orders for Admin
+ * GET /api/admin/orders
+ */
+router.get("/orders", async (req: Request, res: Response) => {
+  try {
+    const orders = await Order.find().sort({ createdAt: -1 });
+    return res.status(200).json({
+      success: true,
+      count: orders.length,
+      orders,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * 2g. Admin Approve/Reject Order
+ * PUT /api/admin/orders/:id/approve
+ */
+router.put("/orders/:id/approve", approveOrder);
+
+/**
+ * 2h. Admin Assign Delivery Partner to Order
+ * POST /api/admin/orders/:id/assign-partner
+ */
+router.post("/orders/:id/assign-partner", assignDeliveryPartner);
+
+/**
+ * 2i. All Bookings for Admin
+ * GET /api/admin/bookings
+ */
+router.get("/bookings", async (req: Request, res: Response) => {
+  try {
+    const bookings = await Booking.find().sort({ createdAt: -1 });
+    return res.status(200).json({
+      success: true,
+      count: bookings.length,
+      bookings,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * 2j. Admin Approve/Reject Booking
+ * PUT /api/admin/bookings/:id/approve
+ */
+router.put("/bookings/:id/approve", approveBooking);
+
+/**
+ * 2k. Admin Assign Partner to Booking
+ * POST /api/admin/bookings/:id/assign-partner
+ */
+router.post("/bookings/:id/assign-partner", assignPartnerToBooking);
 
 /**
  * 3. Live Operations & Dispatch Feed
@@ -1203,6 +1403,7 @@ router.get("/delivery-partners", async (req: Request, res: Response) => {
     return res.status(200).json({
       success: true,
       count: partners.length,
+      partners: partners,
       deliveryPartners: partners,
       users: partners.map((p) => ({
         _id: p._id,
@@ -1479,6 +1680,7 @@ router.delete("/delivery-partners/:id", async (req: Request, res: Response) => {
       { email: cleanId.toLowerCase() },
     ];
     if (cleanId.match(/^[0-9a-fA-F]{24}$/)) {
+      orConditions.push({ _id: new mongoose.Types.ObjectId(cleanId) });
       orConditions.push({ _id: cleanId });
     }
 

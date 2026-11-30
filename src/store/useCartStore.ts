@@ -218,7 +218,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
       discountAmount: discount,
       giftWrapFee: giftWrap,
       totalAmount: total,
-      status: "PLACED",
+      status: (backendOrder?.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
       otp: backendOrder?.deliveryInfo?.deliveryOtp || randomOtp,
       pickupOtp: backendOrder?.deliveryInfo?.pickupOtp,
       deliveryOtp: backendOrder?.deliveryInfo?.deliveryOtp || randomOtp,
@@ -228,15 +228,17 @@ export const useCartStore = create<CartStore>((set, get) => ({
       deliveryAddress: deliveryAddress || "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
       paymentMethod,
       paymentStatus: paymentMethod.includes("COD") ? "PENDING_COD" : "PAID",
-      deliveryPartner: {
-        name: "Vikash Sharma (Inisha Express)",
-        phone: "+91 91234 56789",
-        vehicleNumber: "BR 01 EV 9081",
-        photoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
-        rating: 4.95,
-      },
+      deliveryPartner: backendOrder?.assignedPartner
+        ? {
+            name: backendOrder.assignedPartner.name,
+            phone: backendOrder.assignedPartner.phone,
+            vehicleNumber: backendOrder.assignedPartner.vehicleNumber || "",
+            photoUrl: backendOrder.assignedPartner.photoUrl || backendOrder.assignedPartner.photo || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
+            rating: backendOrder.assignedPartner.rating || 4.9,
+          }
+        : null,
       placedAt: "Just now",
-      estimatedDeliveryTime: "15-20 mins",
+      estimatedDeliveryTime: "Awaiting dispatch",
     };
 
     set((s) => ({

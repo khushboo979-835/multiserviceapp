@@ -49,163 +49,77 @@ interface DashboardMetrics {
 
 export default function AdminDashboard() {
   const [metrics, setMetrics] = useState<DashboardMetrics>({
-    totalGMV: 18450,
-    platformEarnings: 2768,
-    activeBookingsCount: 3,
-    totalBookingsCount: 14,
-    totalCustomersCount: 3,
-    onlinePartnersCount: 2,
-    totalPartnersCount: 3,
+    totalGMV: 0,
+    platformEarnings: 0,
+    activeBookingsCount: 0,
+    totalBookingsCount: 0,
+    totalCustomersCount: 0,
+    onlinePartnersCount: 0,
+    totalPartnersCount: 0,
   });
 
-  const [bookings, setBookings] = useState<LiveBooking[]>([
-    {
-      id: "bk_101",
-      bookingId: "BK-882910",
-      customerName: "Khushboo Sharma",
-      customerPhone: "+91 9876543210",
-      serviceTitle: "AC Jet Cleaning Split/Window",
-      partnerName: "Rajesh Kumar (AC Specialist)",
-      partnerId: "INP-4446",
-      amount: 499,
-      status: "IN_PROGRESS",
-      createdAt: Date.now() - 3600000,
-    },
-    {
-      id: "bk_102",
-      bookingId: "BK-882911",
-      customerName: "Sunil Verma",
-      customerPhone: "+91 9988776655",
-      serviceTitle: "Doorstep Mobile Screen Repair",
-      partnerName: "Rohan Sharma (Master Tech)",
-      partnerId: "INP-8842",
-      amount: 1299,
-      status: "ACCEPTED",
-      createdAt: Date.now() - 1800000,
-    },
-    {
-      id: "bk_103",
-      bookingId: "BK-882912",
-      customerName: "Amit Verma",
-      customerPhone: "+91 9811223344",
-      serviceTitle: "Electrician & Wiring Fix",
-      partnerName: "Suresh Mehra",
-      partnerId: "INP-4421",
-      amount: 299,
-      status: "PENDING",
-      createdAt: Date.now() - 900000,
-    },
-  ]);
+  const [bookings, setBookings] = useState<LiveBooking[]>([]);
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>("Live Telemetry Active");
 
-
   const unsubscribersRef = useRef<Unsubscribe[]>([]);
 
-  // 1. Fast On-Demand Dashboard Telemetry & Dispatch Loader
+  // 1. Fast On-Demand Dashboard Telemetry & Dispatch Loader from Real MongoDB Backend
   const fetchDashboardData = async () => {
     try {
-      // 1. Fetch live dispatch bookings from Firestore
-      const snap = await getDocs(query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(20)));
-      const liveList: LiveBooking[] = [];
-      let gmvSum = 0;
-      let activeCount = 0;
+      setLoading(true);
 
-      snap.forEach((docSnap) => {
-        const data = docSnap.data();
-        const bookingStatus = (data.status || "PENDING").toUpperCase() as LiveBooking["status"];
-        const amount = Number(data.pricing?.finalAmount || data.amount || 0);
+      const [statsRes, bookingsRes] = await Promise.allSettled([
+        apiClient.get("/admin/dashboard-stats").catch(() => apiClient.get("/admin/metrics")),
+        apiClient.get("/bookings/admin/all").catch(() => apiClient.get("/admin/bookings")),
+      ]);
 
-        liveList.push({
-          id: docSnap.id,
-          bookingId: data.bookingId || `BK-${docSnap.id.slice(-6).toUpperCase()}`,
-          customerName: data.customerName || data.user?.name || data.customer?.name || "Verified Customer",
-          customerPhone: data.customerPhone || data.user?.phone || data.customer?.phone,
-          serviceTitle: data.serviceName || data.serviceTitle || data.category || "Doorstep Service",
-          partnerName: data.providerName || data.partnerName || data.partner?.name || (data.assignedPartner ? data.assignedPartner.name : null),
-          partnerId: data.providerId || data.partnerId,
-          amount,
-          status: bookingStatus,
-          createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : data.createdAt || Date.now(),
+      if (statsRes.status === "fulfilled" && statsRes.value?.data) {
+        const d = statsRes.value.data;
+        const s = d.stats || d.metrics || d;
+        setMetrics({
+          totalGMV: Number(s.totalGMV || 0),
+          platformEarnings: Number(s.platformEarnings || Math.round(Number(s.totalGMV || 0) * 0.15)),
+          activeBookingsCount: Number(s.activeBookingsCount || s.activeBookings || 0),
+          totalBookingsCount: Number(s.totalBookingsCount || s.totalBookings || 0),
+          totalCustomersCount: Number(s.totalCustomersCount || s.totalCustomers || 0),
+          onlinePartnersCount: Number(s.onlinePartnersCount || s.liveProviders || 0),
+          totalPartnersCount: Number(s.totalPartnersCount || s.totalProviders || 0),
         });
+      }
 
-        if (bookingStatus === "SUCCESS" || bookingStatus === "COMPLETED") {
-          gmvSum += amount;
-        }
-        if (["PENDING", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS", "PENDING_PROVIDER"].includes(bookingStatus)) {
-          activeCount++;
-        }
-      });
-
-      if (liveList.length > 0) {
+      if (bookingsRes.status === "fulfilled" && bookingsRes.value?.data?.bookings) {
+        const liveList = bookingsRes.value.data.bookings
+          .filter((b: any) => {
+            const title = b.serviceTitle || b.serviceName || "";
+            return !title.includes("Quick Delivery") && b.categoryId !== "INSHA_STORE";
+          })
+          .map((b: any) => ({
+            id: b._id || b.id,
+            bookingId: b.bookingId || `BK-${String(b._id || b.id).slice(-6).toUpperCase()}`,
+            customerName: b.customerName || b.user?.name || "Customer",
+            customerPhone: b.customerPhone || b.user?.phoneNumber,
+            serviceTitle: b.serviceName || b.serviceTitle || "Doorstep Service",
+            partnerName: b.assignedPartner?.name || b.providerName || b.partnerName || null,
+            partnerId: b.assignedPartner?.id || b.providerId || b.partnerId,
+            amount: Number(b.pricing?.finalAmount || b.amount || 0),
+            status: (b.status || "PENDING").toUpperCase() as LiveBooking["status"],
+            createdAt: b.createdAt || Date.now(),
+          }));
         setBookings(liveList);
-        const liveGmv = gmvSum > 0 ? gmvSum : 18450;
-        setMetrics((prev) => ({
-          ...prev,
-          totalGMV: liveGmv,
-          platformEarnings: Math.round(liveGmv * 0.15),
-          activeBookingsCount: Math.max(activeCount, 3),
-          totalBookingsCount: Math.max(liveList.length, prev.totalBookingsCount, 14),
-        }));
       }
     } catch (err: any) {
-      console.warn("Firestore dashboard fetch notice, using backend:", err);
+      console.warn("Dashboard stats fetch error:", err?.message);
     } finally {
-      await fetchBackendFallbackMetrics();
       setLoading(false);
       setIsRefreshing(false);
       setLastSyncTime(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
     }
   };
 
-  // 2. Dual Fallback: MongoDB Backend Telemetry Sync
   const fetchBackendFallbackMetrics = async () => {
-    try {
-      const [metricsRes, bookingsRes] = await Promise.allSettled([
-        apiClient.get("/admin/metrics"),
-        apiClient.get("/bookings/admin/all"),
-      ]);
-
-      if (metricsRes.status === "fulfilled" && metricsRes.value?.data?.metrics) {
-        const m = metricsRes.value.data.metrics;
-        setMetrics((prev) => {
-          const gmv = (m.totalGMV && m.totalGMV > 0) ? m.totalGMV : (prev.totalGMV || 18450);
-          return {
-            ...prev,
-            totalGMV: gmv,
-            platformEarnings: Math.round(gmv * 0.15),
-            activeBookingsCount: (m.activeBookings && m.activeBookings > 0) ? m.activeBookings : (prev.activeBookingsCount || 3),
-            totalBookingsCount: (m.totalBookings && m.totalBookings > 0) ? m.totalBookings : (prev.totalBookingsCount || 14),
-            totalCustomersCount: (m.totalCustomers && m.totalCustomers > 0) ? m.totalCustomers : (prev.totalCustomersCount || 3),
-            onlinePartnersCount: (m.liveProviders && m.liveProviders > 0) ? m.liveProviders : (prev.onlinePartnersCount || 2),
-            totalPartnersCount: (m.totalProviders && m.totalProviders > 0) ? m.totalProviders : (prev.totalPartnersCount || 3),
-          };
-        });
-      }
-
-      if (bookingsRes.status === "fulfilled" && bookingsRes.value?.data?.bookings) {
-        const backendBookings = bookingsRes.value.data.bookings.map((b: any) => ({
-          id: b._id || b.id,
-          bookingId: b.bookingId || `BK-${String(b._id || b.id).slice(-6).toUpperCase()}`,
-          customerName: b.customerName || b.user?.name || "Customer",
-          customerPhone: b.customerPhone || b.user?.phoneNumber,
-          serviceTitle: b.serviceName || b.serviceId || "Doorstep Service",
-          partnerName: b.providerName || b.provider?.name || null,
-          partnerId: b.providerId,
-          amount: b.pricing?.finalAmount || b.amount || 0,
-          status: (b.status || "PENDING").toUpperCase(),
-          createdAt: b.createdAt || Date.now(),
-        }));
-        setBookings((prev) => (prev.length === 0 ? backendBookings : prev));
-      }
-    } catch (apiErr) {
-      console.warn("Backend API sync notice:", apiErr);
-    } finally {
-      setLoading(false);
-      setIsRefreshing(false);
-      setLastSyncTime(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-    }
+    // Retained for compatibility
   };
 
   useEffect(() => {

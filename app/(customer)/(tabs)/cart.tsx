@@ -224,105 +224,40 @@ export default function CartScreen() {
         ? "Inisha Wallet (Debited)"
         : "Cash on Delivery (COD)";
 
-    const order = placeOrder(deliveryAddress, paymentLabel);
-    setIsPlacingOrder(false);
+    const targetShopId = useCartStore.getState().currentShopId || "shop_bihar_sweets_101";
 
-    // 1. Instantly navigate to Blinkit-style Live Order Tracking screen
-    router.push(`/(customer)/track-order/${order.id}` as any);
-
-    // 1.5 Atomic Marketplace Multi-Vendor Checkout Dispatch
-    try {
-      apiClient.post("/orders/checkout", {
-        shopId: useCartStore.getState().currentShopId || "shop_bihar_sweets_101",
-        items: order.items.map((i) => ({
-          productId: i.product.id,
-          name: i.product.name,
-          price: i.product.price,
-          quantity: i.quantity,
-          imageUrl: i.product.imageUrl,
-          foodType: i.product.foodAttributes?.isVeg !== undefined ? (i.product.foodAttributes.isVeg ? "VEG" : "NON_VEG") : undefined,
-        })),
-        deliveryAddress: {
-          street: deliveryAddress,
-          city: user.city || "Bhagalpur",
-          pincode: "813213",
-          phone: user.phoneNumber,
-        },
-        paymentMethod: paymentMethod === "COD" ? "COD" : paymentMethod === "WALLET" ? "WALLET" : "ONLINE",
-      }).catch((err) => console.warn("Marketplace order sync notice:", err.message));
-    } catch {}
-
-    // 2. Dispatch to backend MongoDB Atlas for Admin Order Management
-    const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-    fetch(`${API_URL}/bookings`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        customerId: user.id,
-        customerName: user.name || `Customer ${user.phoneNumber.slice(-4)}`,
-        customerPhone: user.phoneNumber,
-        categoryId: "INSHA_STORE",
-        subcategoryId: "PRODUCT_ORDER",
-        formValues: {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          itemCount: order.items.length,
-          items: order.items.map((i) => ({
-            id: i.product.id,
+    (async () => {
+      try {
+        const res = await apiClient.post("/orders/checkout", {
+          shopId: targetShopId,
+          items: items.map((i) => ({
+            productId: i.product.id,
             name: i.product.name,
             price: i.product.price,
             quantity: i.quantity,
+            imageUrl: i.product.imageUrl,
+            foodType: i.product.foodAttributes?.isVeg !== undefined ? (i.product.foodAttributes.isVeg ? "VEG" : "NON_VEG") : undefined,
           })),
-          deliveryAddress: deliveryAddress,
-          isGift: isGift,
-          giftRecipient: giftRecipientName,
-          giftMessage: giftMessage,
-        },
-        selectedAddress: {
-          formattedAddress: deliveryAddress,
-          latitude: 25.6127,
-          longitude: 85.1376,
-        },
-        pricing: {
-          basePrice: order.itemTotal,
-          tax: 0,
-          commission: 0,
-          couponDiscount: order.discountAmount,
-          addOnPrice: order.giftWrapFee,
-          providerEarnings: order.totalAmount,
-          finalAmount: order.totalAmount,
-        },
-        paymentMethod: paymentMethod === "COD" ? "CASH_AFTER_SERVICE" : paymentMethod,
-        paymentStatus: paymentMethod === "COD" ? "PENDING" : "SUCCESS",
-        scheduledDate: new Date().toISOString().split("T")[0],
-        scheduledTime: "15-20 Min Express Delivery",
-      }),
-    }).catch((err) => console.warn("Backend order sync notice:", err));
+          deliveryAddress: {
+            street: deliveryAddress,
+            city: user.city || "Bhagalpur",
+            pincode: "813213",
+            phone: user.phoneNumber,
+          },
+          paymentMethod: paymentMethod === "COD" ? "COD" : paymentMethod === "WALLET" ? "WALLET" : "ONLINE",
+        });
 
-    // 3. Dispatch to Firestore so Admin panel's real-time listener sees it immediately
-    try {
-      setDoc(doc(db, "bookings", order.id), {
-        id: order.id,
-        bookingId: order.orderNumber,
-        customerId: user.id,
-        customerName: user.name || `Customer ${user.phoneNumber.slice(-4)}`,
-        customerPhone: user.phoneNumber,
-        serviceName: "Inisha Store Express Order",
-        serviceTitle: `Order #${order.orderNumber} (${order.items.length} items)`,
-        amount: order.totalAmount,
-        address: deliveryAddress,
-        paymentMethod: paymentLabel,
-        paymentStatus: paymentMethod === "COD" ? "PENDING_COD" : "PAID",
-        status: "PENDING",
-        otp: order.otp,
-        createdAt: Date.now(),
-        items: order.items.map((i) => ({
-          name: i.product.name,
-          quantity: i.quantity,
-          price: i.product.price,
-        })),
-      }).catch((fsErr) => console.warn("Firestore order sync notice:", fsErr));
-    } catch {}
+        const backendOrder = res.data?.order;
+        const order = placeOrder(deliveryAddress, paymentLabel, backendOrder);
+        setIsPlacingOrder(false);
+        router.push(`/(customer)/track-order/${order.id}` as any);
+      } catch (checkoutErr: any) {
+        console.warn("Backend checkout API notice, using resilient fallback:", checkoutErr?.message);
+        const order = placeOrder(deliveryAddress, paymentLabel);
+        setIsPlacingOrder(false);
+        router.push(`/(customer)/track-order/${order.id}` as any);
+      }
+    })();
   };
 
   if (items.length === 0) {
@@ -722,7 +657,7 @@ export default function CartScreen() {
         onRequestClose={() => setIsAddressModalOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.addressModalOverlay}
         >
           <View style={styles.addressModalCard}>
@@ -748,7 +683,8 @@ export default function CartScreen() {
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 24 }}
+              automaticallyAdjustKeyboardInsets={true}
+              contentContainerStyle={{ paddingBottom: 40 }}
             >
               {/* GPS Live Detect Button */}
               <TouchableOpacity

@@ -5,6 +5,7 @@ import { Booking } from "../models/Booking";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { User } from "../models/User";
+import { Notification } from "../models/Notification";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
 
 // In-memory fallback map for active bookings telemetry when running offline or testing
@@ -116,7 +117,7 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
         latitude: Number(selectedAddress.latitude) || 25.2425,
         longitude: Number(selectedAddress.longitude) || 86.7381,
       },
-      status: "PLACED",
+      status: "PENDING_ADMIN_APPROVAL",
       startServiceOtp,
       paymentMethod: paymentMethod || "CASH_AFTER_SERVICE",
       paymentStatus: paymentStatus || "PENDING",
@@ -131,14 +132,29 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       },
       timeline: [
         {
-          status: "PLACED",
+          status: "PENDING_ADMIN_APPROVAL",
           timestamp: new Date(),
-          note: "Doorstep service request placed. Awaiting partner assignment.",
+          note: "Doorstep service request placed. Awaiting admin approval.",
         },
       ],
       scheduledDate: scheduledDate || new Date().toISOString().split("T")[0],
       scheduledTime: scheduledTime || "Within 30 Minutes",
     });
+
+    // Save notification record to database
+    try {
+      await Notification.create({
+        type: "NEW_BOOKING",
+        referenceId: newBooking.bookingId || newBooking._id.toString(),
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
+        amount: newBooking.pricing?.finalAmount || 0,
+        message: `${resolvedCustomerName} placed a new booking for ${resolvedServiceName} (₹${newBooking.pricing?.finalAmount || 0})`,
+        isRead: false,
+      });
+    } catch (notifErr) {
+      console.warn("Notification creation error in createBooking:", notifErr);
+    }
 
     // Phase 2: Instant Real-Time Admin Notification via Socket.io
     try {
@@ -285,7 +301,7 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
         latitude,
         longitude,
       },
-      status: "PLACED",
+      status: "PENDING_ADMIN_APPROVAL",
       startServiceOtp,
       paymentMethod: paymentMethod || "CASH_AFTER_SERVICE",
       paymentStatus: "PENDING",
@@ -300,14 +316,29 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       },
       timeline: [
         {
-          status: "PLACED",
+          status: "PENDING_ADMIN_APPROVAL",
           timestamp: new Date(),
-          note: `Mobile repair request placed for ${repairTitle}. Awaiting technician assignment.`,
+          note: `Mobile repair request placed for ${repairTitle}. Awaiting admin approval.`,
         },
       ],
       scheduledDate: scheduledDate || new Date().toISOString().split("T")[0],
       scheduledTime: scheduledTime || "Within 60 Minutes",
     });
+
+    // Save notification record to database
+    try {
+      await Notification.create({
+        type: "NEW_BOOKING",
+        referenceId: newBooking.bookingId || newBooking._id.toString(),
+        customerName: customerName || "Customer",
+        customerPhone: customerPhone || "",
+        amount: newBooking.pricing?.finalAmount || 0,
+        message: `${customerName || "Customer"} booked mobile repair: ${repairTitle} (₹${newBooking.pricing?.finalAmount || 0})`,
+        isRead: false,
+      });
+    } catch (notifErr) {
+      console.warn("Notification creation error in createRepairBooking:", notifErr);
+    }
 
     // Phase 2: Instant Real-Time Admin Notification via Socket.io
     try {
@@ -539,6 +570,15 @@ export const assignPartnerToBooking = async (req: Request, res: Response) => {
     booking.providerPhone = resolvedPartnerPhone;
     booking.providerVehicle = resolvedVehicle;
     booking.status = "ASSIGNED";
+    booking.assignedPartner = {
+      partnerId: partner?.partnerId || partnerId,
+      name: resolvedPartnerName,
+      phone: resolvedPartnerPhone,
+      vehicleType: partner?.vehicleType || "BIKE",
+      vehicleNumber: resolvedVehicle,
+      photoUrl: partner?.profilePhoto || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
+      rating: partner?.rating || 4.9,
+    };
     booking.timeline.push({
       status: "ASSIGNED",
       timestamp: new Date(),
@@ -583,6 +623,68 @@ export const assignPartnerToBooking = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error("assignPartnerToBooking error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * 4b. Admin Approve or Reject Booking
+ * PUT /api/bookings/:id/approve
+ */
+export const approveBooking = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { action, reason } = req.body; // action: "APPROVE" | "REJECT"
+
+    const query = id.match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: id }, { bookingId: id }] }
+      : { bookingId: id };
+
+    const booking = await Booking.findOne(query);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found." });
+    }
+
+    if (action === "REJECT") {
+      booking.status = "CANCELLED";
+      booking.timeline.push({
+        status: "CANCELLED",
+        timestamp: new Date(),
+        note: reason ? `Booking rejected by Super Admin: ${reason}` : "Booking rejected by Super Admin dispatch.",
+      });
+    } else {
+      booking.status = "APPROVED";
+      booking.timeline.push({
+        status: "APPROVED",
+        timestamp: new Date(),
+        note: "Booking confirmed & approved by Super Admin. Ready for partner dispatch.",
+      });
+    }
+
+    await booking.save();
+
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        io.emit(`booking:${booking.bookingId || booking._id}:status`, {
+          bookingId: booking.bookingId || booking._id,
+          status: booking.status,
+          timeline: booking.timeline,
+        });
+        io.emit("admin:booking:status", {
+          bookingId: booking.bookingId || booking._id,
+          status: booking.status,
+        });
+      }
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: `Booking ${booking.status === "APPROVED" ? "approved" : "rejected"} successfully.`,
+      booking,
+    });
+  } catch (error: any) {
+    console.error("approveBooking error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -845,6 +947,12 @@ export const getMyBookings = async (req: AuthenticatedRequest, res: Response) =>
     if (mongoose.Types.ObjectId.isValid(rawUserId)) {
       userConditions.push({ userId: new mongoose.Types.ObjectId(rawUserId) });
       userConditions.push({ userId: rawUserId });
+    }
+    if (cleanPhone) {
+      userConditions.push({ customerPhone: `+91${cleanPhone}` });
+      userConditions.push({ customerPhone: `+91 ${cleanPhone}` });
+      userConditions.push({ customerPhone: cleanPhone });
+      userConditions.push({ customerPhone: new RegExp(cleanPhone + "$") });
     }
 
     const bookings = await Booking.find({ $or: userConditions }).sort({ createdAt: -1 });

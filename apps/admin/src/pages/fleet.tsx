@@ -39,50 +39,6 @@ interface RiderData {
   createdAt?: string;
 }
 
-const DEFAULT_RIDERS: RiderData[] = [
-  {
-    userId: "rider_101",
-    assignedPartnerId: "INP-7001",
-    name: "Ramesh Kumar",
-    phoneNumber: "+91 98123 45678",
-    role: "INISHA_DELIVERY",
-    deliveryVehicleType: "BIKE",
-    deliveryVehicleNumber: "BR-01-AB-4819",
-    isOnline: true,
-    walletBalance: 1450,
-    totalTrips: 84,
-    rating: 4.9,
-  },
-  {
-    userId: "rider_102",
-    assignedPartnerId: "SHP-3021",
-    name: "Amit Sharma",
-    phoneNumber: "+91 98765 12345",
-    role: "SHOP_DELIVERY",
-    shopId: "shop_royal_biryani_102",
-    shopName: "Royal Darbar Restaurant",
-    deliveryVehicleType: "SCOOTER",
-    deliveryVehicleNumber: "BR-01-EF-9214",
-    isOnline: true,
-    walletBalance: 820,
-    totalTrips: 42,
-    rating: 4.8,
-  },
-  {
-    userId: "rider_103",
-    assignedPartnerId: "INP-7002",
-    name: "Vikash Singh",
-    phoneNumber: "+91 91234 56789",
-    role: "INISHA_DELIVERY",
-    deliveryVehicleType: "BIKE",
-    deliveryVehicleNumber: "BR-01-CD-1192",
-    isOnline: false,
-    walletBalance: 2100,
-    totalTrips: 112,
-    rating: 5.0,
-  },
-];
-
 export default function DeliveryFleetPage() {
   const [riders, setRiders] = useState<RiderData[]>([]);
   const [loading, setLoading] = useState(false);
@@ -112,22 +68,20 @@ export default function DeliveryFleetPage() {
       setLoading(true);
       const res = await apiClient.get("/admin/delivery-partners").catch(() => null);
       if (res?.data?.success) {
-        if (Array.isArray(res.data.users)) {
-          setRiders(res.data.users);
-          return;
-        } else if (Array.isArray(res.data.deliveryPartners)) {
-          const mapped = res.data.deliveryPartners.map((p: any) => ({
-            _id: p._id,
-            userId: p._id,
-            assignedPartnerId: p.partnerId,
+        const partnersList = res.data.deliveryPartners || res.data.partners || res.data.users || [];
+        if (Array.isArray(partnersList)) {
+          const mapped = partnersList.map((p: any) => ({
+            _id: p._id || p.id,
+            userId: p.userId || p._id || p.partnerId,
+            assignedPartnerId: p.partnerId || p.assignedPartnerId || `INP-${String(p._id).slice(-4)}`,
             name: p.name,
-            phoneNumber: p.phone,
+            phoneNumber: p.phone || p.phoneNumber,
             role: p.role || "INISHA_DELIVERY",
-            deliveryVehicleType: p.vehicleType || "BIKE",
-            deliveryVehicleNumber: p.vehicleNumber || "BR-01-XX-0000",
-            isOnline: p.isAvailable !== false,
+            deliveryVehicleType: p.vehicleType || p.deliveryVehicleType || "BIKE",
+            deliveryVehicleNumber: p.vehicleNumber || p.deliveryVehicleNumber || "BR-01-XX-0000",
+            isOnline: p.isAvailable !== false && p.isOnline !== false,
             walletBalance: p.walletBalance || 500,
-            totalTrips: p.totalDeliveries || 0,
+            totalTrips: p.totalDeliveries || p.totalTrips || 0,
             rating: p.rating || 4.9,
           }));
           setRiders(mapped);
@@ -135,14 +89,9 @@ export default function DeliveryFleetPage() {
         }
       }
 
-      const fallbackRes = await apiClient.get("/admin/users?role=DELIVERY").catch(() => null);
-      if (fallbackRes?.data?.success && Array.isArray(fallbackRes.data.users) && fallbackRes.data.users.length > 0) {
-        setRiders(fallbackRes.data.users);
-      } else {
-        setRiders([]);
-      }
+      setRiders([]);
     } catch {
-      // Keep state
+      setRiders([]);
     } finally {
       setLoading(false);
     }

@@ -52,6 +52,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isInitialized: true,
           isLoading: false,
         });
+        try {
+          const { useAddressStore } = require("./useAddressStore");
+          useAddressStore.getState().initAddresses(parsedUser);
+        } catch {}
 
         // Hydrate latest user profile from backend MongoDB in background
         try {
@@ -171,6 +175,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const { useBookingStore } = require("./useBookingStore");
       useBookingStore.getState().resetBookingStore();
+    } catch {}
+
+    try {
+      const { useAddressStore } = require("./useAddressStore");
+      useAddressStore.getState().clearAddressStore();
     } catch {}
 
     set({

@@ -45,7 +45,8 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       scheduledTime,
     } = req.body;
 
-    const startServiceOtp = crypto.randomInt(1000, 10000).toString();
+    // OTP is generated ONLY when Admin assigns a real specialist
+    const startServiceOtp = "";
 
     let userObjectId: mongoose.Types.ObjectId;
     let existingUser: any = null;
@@ -117,8 +118,10 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
         latitude: Number(selectedAddress.latitude) || 25.2425,
         longitude: Number(selectedAddress.longitude) || 86.7381,
       },
-      status: "PENDING_ADMIN_APPROVAL",
-      startServiceOtp,
+      status: "AWAITING_APPROVAL",
+      assignedPartner: null,
+      otp: "",
+      startServiceOtp: "",
       paymentMethod: paymentMethod || "CASH_AFTER_SERVICE",
       paymentStatus: paymentStatus || "PENDING",
       pricing: {
@@ -132,7 +135,7 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       },
       timeline: [
         {
-          status: "PENDING_ADMIN_APPROVAL",
+          status: "AWAITING_APPROVAL",
           timestamp: new Date(),
           note: "Doorstep service request placed. Awaiting admin approval.",
         },
@@ -224,13 +227,8 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       paymentMethod,
     } = req.body;
 
-    const startServiceOtp = crypto.randomInt(1000, 10000).toString();
-
-    // Look for available online provider
-    const availableProvider = await ProviderProfile.findOne({
-      isOnline: true,
-      isApproved: true,
-    }).catch(() => null);
+    // OTP is generated ONLY when Admin assigns a real specialist
+    const startServiceOtp = "";
 
     let formattedAddress = "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar 813213";
     let latitude = 25.2425;
@@ -301,8 +299,10 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
         latitude,
         longitude,
       },
-      status: "PENDING_ADMIN_APPROVAL",
-      startServiceOtp,
+      status: "AWAITING_APPROVAL",
+      assignedPartner: null,
+      otp: "",
+      startServiceOtp: "",
       paymentMethod: paymentMethod || "CASH_AFTER_SERVICE",
       paymentStatus: "PENDING",
       pricing: {
@@ -316,7 +316,7 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       },
       timeline: [
         {
-          status: "PENDING_ADMIN_APPROVAL",
+          status: "AWAITING_APPROVAL",
           timestamp: new Date(),
           note: `Mobile repair request placed for ${repairTitle}. Awaiting admin approval.`,
         },
@@ -548,41 +548,63 @@ export const assignPartnerToBooking = async (req: Request, res: Response) => {
       ? { $or: [{ _id: id }, { bookingId: id }] }
       : { bookingId: id };
 
-    let partner = await DeliveryPartner.findOne({
+    let partner: any = await DeliveryPartner.findOne({
       $or: [
         { partnerId },
-        { phone: partnerPhone },
+        ...(partnerPhone ? [{ phone: partnerPhone }] : []),
         ...(mongoose.Types.ObjectId.isValid(partnerId) ? [{ _id: partnerId }] : []),
       ],
     }).catch(() => null);
 
+    if (!partner) {
+      partner = await ProviderProfile.findOne({
+        $or: [
+          { partnerId },
+          ...(partnerPhone ? [{ phone: partnerPhone }] : []),
+          ...(mongoose.Types.ObjectId.isValid(partnerId) ? [{ _id: partnerId }] : []),
+        ],
+      }).catch(() => null);
+    }
+
     const resolvedPartnerName = partnerName || partner?.name || "Service Partner";
     const resolvedPartnerPhone = partnerPhone || partner?.phone || "";
-    const resolvedVehicle = partnerVehicle || partner?.vehicleNumber || partner?.vehicleType || "Service Bike";
+    const resolvedVehicle = partnerVehicle || partner?.vehicleNumber || partner?.vehicleType || "Service Vehicle";
+    const resolvedPhoto = partner?.profilePhoto || partner?.photoUrl || "";
+    const resolvedRating = Number(partner?.rating || 4.9);
 
     const booking = await Booking.findOne(query);
     if (!booking) {
       return res.status(404).json({ success: false, message: "Booking not found." });
     }
 
+    const generatedOtp =
+      (booking.startServiceOtp && booking.startServiceOtp.length === 4 ? booking.startServiceOtp : "") ||
+      (booking.otp && booking.otp.length === 4 ? booking.otp : "") ||
+      crypto.randomInt(1000, 10000).toString();
+
     booking.providerId = partnerId;
     booking.providerName = resolvedPartnerName;
     booking.providerPhone = resolvedPartnerPhone;
     booking.providerVehicle = resolvedVehicle;
+    booking.providerRating = resolvedRating;
+    booking.otp = generatedOtp;
+    booking.startServiceOtp = generatedOtp;
     booking.status = "ASSIGNED";
     booking.assignedPartner = {
+      id: partnerId,
       partnerId: partner?.partnerId || partnerId,
       name: resolvedPartnerName,
       phone: resolvedPartnerPhone,
       vehicleType: partner?.vehicleType || "BIKE",
       vehicleNumber: resolvedVehicle,
-      photoUrl: partner?.profilePhoto || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
-      rating: partner?.rating || 4.9,
+      photo: resolvedPhoto,
+      photoUrl: resolvedPhoto || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
+      rating: resolvedRating,
     };
     booking.timeline.push({
       status: "ASSIGNED",
       timestamp: new Date(),
-      note: `Partner ${resolvedPartnerName} assigned by Super Admin dispatch. Awaiting partner acceptance.`,
+      note: `Partner ${resolvedPartnerName} assigned by Super Admin dispatch.`,
     });
 
     await booking.save();
@@ -591,14 +613,21 @@ export const assignPartnerToBooking = async (req: Request, res: Response) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit(`booking:${booking.bookingId || booking._id}:status`, {
+        const statusPayload = {
           bookingId: booking.bookingId || booking._id,
           status: "ASSIGNED",
           providerId: partnerId,
           providerName: resolvedPartnerName,
           providerPhone: resolvedPartnerPhone,
+          providerVehicle: resolvedVehicle,
+          assignedPartner: booking.assignedPartner,
+          otp: generatedOtp,
+          startServiceOtp: generatedOtp,
           timeline: booking.timeline,
-        });
+        };
+        io.emit(`booking:${booking.bookingId || booking._id}:status`, statusPayload);
+        io.emit("booking:status_update", statusPayload);
+        io.emit("booking:status-changed", statusPayload);
         io.emit(`partner:${partnerId}:job-assigned`, {
           bookingId: booking.bookingId || booking._id,
           serviceName: booking.serviceName || booking.serviceTitle,
@@ -619,10 +648,94 @@ export const assignPartnerToBooking = async (req: Request, res: Response) => {
     return res.status(200).json({
       success: true,
       message: `Partner ${resolvedPartnerName} successfully assigned to booking`,
+      otp: generatedOtp,
       booking,
     });
   } catch (error: any) {
     console.error("assignPartnerToBooking error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * 4d. Customer/Admin Cancel Booking (allowed while AWAITING_APPROVAL or APPROVED)
+ * PUT /api/bookings/:id/cancel
+ */
+export const cancelBooking = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const reason = req.body?.reason || "Cancelled by customer";
+
+    const query = id.match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: id }, { bookingId: id }] }
+      : { bookingId: id };
+
+    const booking = await Booking.findOne(query);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found." });
+    }
+
+    const rawUserId = String(req.user?.id || req.user?.userId || "");
+    const cleanPhone = String(req.user?.phoneNumber || req.user?.phone || "").replace(/\D/g, "").slice(-10);
+    const bookingPhone = String(booking.customerPhone || "").replace(/\D/g, "").slice(-10);
+    const isAdmin = req.user?.role === "ADMIN";
+    const isOwner =
+      (rawUserId && (booking.customerId === rawUserId || String(booking.userId) === rawUserId)) ||
+      (cleanPhone && bookingPhone === cleanPhone);
+
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({ success: false, message: "Unauthorized to cancel this booking." });
+    }
+
+    const cancellable = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "APPROVED"];
+    if (!isAdmin && !cancellable.includes(booking.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Booking cannot be cancelled once it is ${booking.status}.`,
+      });
+    }
+
+    booking.status = "CANCELLED";
+    booking.timeline.push({
+      status: "CANCELLED",
+      timestamp: new Date(),
+      note: reason,
+    });
+    await booking.save();
+
+    try {
+      await Notification.create({
+        type: "BOOKING_CANCELLED",
+        referenceId: booking.bookingId || booking._id.toString(),
+        customerName: booking.customerName || "Customer",
+        customerPhone: booking.customerPhone || "",
+        amount: booking.pricing?.finalAmount || 0,
+        message: `Booking #${booking.bookingId || booking._id.toString().slice(-6)} was cancelled (${reason})`,
+        isRead: false,
+      });
+    } catch {}
+
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        const payload = {
+          bookingId: booking.bookingId || booking._id,
+          status: "CANCELLED",
+          timeline: booking.timeline,
+        };
+        io.emit(`booking:${booking.bookingId || booking._id}:status`, payload);
+        io.emit("booking:status_update", payload);
+        io.emit("booking:status-changed", payload);
+      }
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: "Booking cancelled successfully.",
+      booking,
+    });
+  } catch (error: any) {
+    console.error("cancelBooking error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };

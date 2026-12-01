@@ -1,7 +1,7 @@
 import { Schema, model, Document } from "mongoose";
 
 export interface INotification extends Document {
-  type: "NEW_ORDER" | "NEW_BOOKING" | "STATUS_UPDATE" | "SYSTEM";
+  type: "NEW_ORDER" | "NEW_BOOKING" | "STATUS_UPDATE" | "ORDER_CANCELLED" | "BOOKING_CANCELLED" | "SYSTEM";
   referenceId: string; // Order Number or Booking ID
   customerName: string;
   customerPhone?: string;
@@ -16,7 +16,7 @@ const NotificationSchema = new Schema<INotification>(
   {
     type: {
       type: String,
-      enum: ["NEW_ORDER", "NEW_BOOKING", "STATUS_UPDATE", "SYSTEM"],
+      enum: ["NEW_ORDER", "NEW_BOOKING", "STATUS_UPDATE", "ORDER_CANCELLED", "BOOKING_CANCELLED", "SYSTEM"],
       required: true,
       default: "NEW_ORDER",
     },

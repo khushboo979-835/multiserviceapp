@@ -20,6 +20,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
+import ImageUploadPicker from "../components/ImageUploadPicker";
 
 interface RiderData {
   _id?: string;
@@ -32,6 +33,8 @@ interface RiderData {
   shopName?: string;
   deliveryVehicleType: string;
   deliveryVehicleNumber: string;
+  profilePhoto?: string;
+  kycDocument?: string;
   isOnline: boolean;
   walletBalance: number;
   totalTrips?: number;
@@ -55,6 +58,8 @@ export default function DeliveryFleetPage() {
     shopId: "",
     deliveryVehicleType: "BIKE",
     deliveryVehicleNumber: "",
+    profilePhoto: "",
+    aadhaarDocumentUrl: "",
     password: "InishaRider@2026",
     initialBalance: 500,
   });
@@ -130,6 +135,8 @@ export default function DeliveryFleetPage() {
         deliveryVehicleType: newRider.deliveryVehicleType,
         vehicleNumber: rawReg,
         deliveryVehicleNumber: rawReg,
+        profilePhoto: newRider.profilePhoto,
+        aadhaarNumber: newRider.aadhaarDocumentUrl,
         password: newRider.password || "InishaRider@2026",
         initialBalance: newRider.initialBalance,
       });
@@ -144,6 +151,8 @@ export default function DeliveryFleetPage() {
           shopId: "",
           deliveryVehicleType: "BIKE",
           deliveryVehicleNumber: "",
+          profilePhoto: "",
+          aadhaarDocumentUrl: "",
           password: "InishaRider@2026",
           initialBalance: 500,
         });
@@ -301,9 +310,17 @@ export default function DeliveryFleetPage() {
                   <tr key={rider.assignedPartnerId} className="hover:bg-slate-50 transition">
                     <td className="py-4 px-6">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center font-bold text-slate-700 border border-slate-200">
-                          {rider.name.charAt(0)}
-                        </div>
+                        {rider.profilePhoto ? (
+                          <img
+                            src={rider.profilePhoto}
+                            alt={rider.name}
+                            className="w-10 h-10 rounded-xl object-cover border border-slate-200"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center font-bold text-slate-700 border border-slate-200">
+                            {rider.name.charAt(0)}
+                          </div>
+                        )}
                         <div>
                           <div className="font-bold text-slate-900">{rider.name}</div>
                           <div className="text-xs font-mono text-red-600 font-bold">
@@ -515,6 +532,22 @@ export default function DeliveryFleetPage() {
                     />
                   </div>
                 </div>
+
+                <ImageUploadPicker
+                  label="Rider Profile Photo"
+                  value={newRider.profilePhoto}
+                  onChange={(url) => setNewRider({ ...newRider, profilePhoto: url })}
+                  placeholderText="Upload Rider Photo from Gallery / Camera"
+                  accept="image/*"
+                />
+
+                <ImageUploadPicker
+                  label="Driving License / Aadhaar KYC Document (Image or PDF)"
+                  value={newRider.aadhaarDocumentUrl}
+                  onChange={(url) => setNewRider({ ...newRider, aadhaarDocumentUrl: url })}
+                  placeholderText="Upload DL / Aadhaar Document"
+                  accept="image/*,.pdf"
+                />
 
                 <div className="pt-2 flex justify-end gap-3">
                   <button

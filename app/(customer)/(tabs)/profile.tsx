@@ -31,8 +31,11 @@ import {
   Check,
   Store,
   Plus,
+  Package,
+  MapPin,
+  Wallet,
 } from "lucide-react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import {
@@ -46,6 +49,11 @@ import LanguageCitySelectorModal from "../../../src/components/common/LanguageCi
 import InAppAdminPortalModal from "../../../src/components/admin/InAppAdminPortalModal";
 import MerchantHubModal from "../../../src/components/merchant/MerchantHubModal";
 import ShopRegistrationModal from "../../../src/components/shop/ShopRegistrationModal";
+import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
+import { useCartStore } from "../../../src/store/useCartStore";
+import { useBookingStore } from "../../../src/store/useBookingStore";
+import { useAddressStore } from "../../../src/store/useAddressStore";
+import { apiClient } from "../../../src/api/apiClient";
 
 export default function ProfileScreen() {
   const { user, logout } = useAuthStore();
@@ -62,10 +70,59 @@ export default function ProfileScreen() {
   const [adminVisible, setAdminVisible] = useState(false);
   const [merchantVisible, setMerchantVisible] = useState(false);
   const [shopRegisterVisible, setShopRegisterVisible] = useState(false);
+  const [addressModalVisible, setAddressModalVisible] = useState(false);
 
   const [selectedCity, setSelectedCity] = useState("Bhagalpur");
   const [selectedLanguage, setSelectedLanguage] = useState<"en" | "hi" | "hinglish">("en");
   const [copied, setCopied] = useState(false);
+
+  const { orders, setOrders } = useCartStore();
+  const { bookingHistory, setBookingHistory } = useBookingStore();
+  const { savedAddresses, initAddresses, getActiveAddress } = useAddressStore();
+  const activeSavedAddr = getActiveAddress();
+
+  useFocusEffect(
+    React.useCallback(() => {
+      initAddresses(user);
+      if (!user) return;
+      apiClient
+        .get("/orders/my-orders")
+        .then((res) => {
+          if (res.data?.success && Array.isArray(res.data.orders)) {
+            setOrders(
+              res.data.orders.map((o: any) => ({
+                id: o.orderId || o._id,
+                orderNumber: o.orderNumber || `IN-${o.orderId?.slice(-6) || "ORD"}`,
+                items: o.items || [],
+                itemTotal: o.pricing?.subtotal || 0,
+                deliveryFee: o.pricing?.deliveryFee || 0,
+                discountAmount: o.pricing?.discount || 0,
+                giftWrapFee: o.pricing?.packagingFee || 0,
+                totalAmount: o.pricing?.total || 0,
+                status: o.status || "AWAITING_APPROVAL",
+                otp: o.deliveryInfo?.deliveryOtp || "",
+                isGift: false,
+                deliveryAddress: "",
+                paymentMethod: o.paymentMethod || "COD",
+                paymentStatus: o.paymentStatus || "PENDING",
+                placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Recent",
+                estimatedDeliveryTime: o.estimatedDeliveryTime || "Waiting",
+              }))
+            );
+          }
+        })
+        .catch(() => {});
+
+      apiClient
+        .get("/bookings/my-bookings")
+        .then((res) => {
+          if (res.data?.success && Array.isArray(res.data.bookings)) {
+            setBookingHistory(res.data.bookings);
+          }
+        })
+        .catch(() => {});
+    }, [user?.id])
+  );
 
   useEffect(() => {
     async function loadCityAndLang() {
@@ -210,6 +267,53 @@ export default function ProfileScreen() {
         </View>
       </View>
 
+      {/* Blinkit-Style Quick Hub Cards (My Orders & Bookings, Saved Addresses, Wallet) */}
+      <View style={styles.blinkitHubGrid}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => router.push("/(customer)/(tabs)/orders")}
+          style={styles.blinkitHubCard}
+        >
+          <View style={[styles.hubIconWrap, { backgroundColor: "#fee2e2" }]}>
+            <Package size={18} color="#ef4444" />
+          </View>
+          <Text style={styles.hubCardTitle}>My Orders & Bookings</Text>
+          <Text style={styles.hubCardSub} numberOfLines={1}>
+            {orders.length} Orders • {bookingHistory.length} Bookings
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => setAddressModalVisible(true)}
+          style={styles.blinkitHubCard}
+        >
+          <View style={[styles.hubIconWrap, { backgroundColor: "#dcfce7" }]}>
+            <MapPin size={18} color="#16a34a" />
+          </View>
+          <Text style={styles.hubCardTitle}>Saved Addresses</Text>
+          <Text style={styles.hubCardSub} numberOfLines={1}>
+            {savedAddresses.length > 0
+              ? `${savedAddresses.length} Saved (${activeSavedAddr?.tag || "Home"})`
+              : "Add Home / Work"}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => router.push("/(customer)/(tabs)/wallet")}
+          style={styles.blinkitHubCard}
+        >
+          <View style={[styles.hubIconWrap, { backgroundColor: "#fef3c7" }]}>
+            <Wallet size={18} color="#d97706" />
+          </View>
+          <Text style={styles.hubCardTitle}>Wallet</Text>
+          <Text style={styles.hubCardSub} numberOfLines={1}>
+            ₹{user?.walletBalance ?? 250} Balance
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {/* Refer & Earn Banner */}
       <TouchableOpacity
         activeOpacity={0.85}
@@ -230,6 +334,44 @@ export default function ProfileScreen() {
 
       {/* Menu Settings Card */}
       <View style={styles.menuCard}>
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => router.push("/(customer)/(tabs)/orders")}
+          style={styles.menuRow}
+        >
+          <View style={styles.menuRowLeft}>
+            <View style={[styles.menuIconCircle, { backgroundColor: "#fff1f2" }]}>
+              <Package size={18} color="#ef4444" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.menuTitle}>My Orders & Bookings</Text>
+              <Text style={styles.menuSub}>
+                {orders.length} Store Orders • {bookingHistory.length} Service Bookings
+              </Text>
+            </View>
+          </View>
+          <ChevronRight size={18} color="#94a3b8" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => setAddressModalVisible(true)}
+          style={styles.menuRow}
+        >
+          <View style={styles.menuRowLeft}>
+            <View style={[styles.menuIconCircle, { backgroundColor: "#f0fdf4" }]}>
+              <MapPin size={18} color="#16a34a" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.menuTitle}>Saved Addresses</Text>
+              <Text style={styles.menuSub} numberOfLines={1}>
+                {activeSavedAddr?.formattedAddress || user?.address || "Manage Home, Work & GPS addresses"}
+              </Text>
+            </View>
+          </View>
+          <ChevronRight size={18} color="#94a3b8" />
+        </TouchableOpacity>
+
         <TouchableOpacity activeOpacity={0.7} onPress={() => setLangCityVisible(true)} style={styles.menuRow}>
           <View style={styles.menuRowLeft}>
             <View style={[styles.menuIconCircle, { backgroundColor: "#fef2f2" }]}>
@@ -369,6 +511,29 @@ export default function ProfileScreen() {
         visible={adminVisible}
         onClose={() => setAdminVisible(false)}
       />
+
+      <LocationPickerModal
+        visible={addressModalVisible}
+        onClose={() => setAddressModalVisible(false)}
+        currentLocation={{
+          formattedAddress: activeSavedAddr?.formattedAddress || user?.address || selectedCity,
+          city: activeSavedAddr?.city || selectedCity,
+          latitude: activeSavedAddr?.latitude || 25.2425,
+          longitude: activeSavedAddr?.longitude || 86.7381,
+        }}
+        onSelectLocation={(loc) => {
+          if (loc.city) {
+            setSelectedCity(loc.city);
+          }
+          if (loc.formattedAddress) {
+            AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});
+            useAuthStore.getState().updateUser({
+              address: loc.formattedAddress,
+              city: loc.city || selectedCity,
+            });
+          }
+        }}
+      />
     </ScrollView>
   );
 }
@@ -385,6 +550,43 @@ const styles = StyleSheet.create({
   brandHeader: {
     alignItems: "center",
     marginBottom: 20,
+  },
+  blinkitHubGrid: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 14,
+  },
+  blinkitHubCard: {
+    flex: 1,
+    backgroundColor: "#ffffff",
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#f1f5f9",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  hubIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 8,
+  },
+  hubCardTitle: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#0f172a",
+  },
+  hubCardSub: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#64748b",
+    marginTop: 2,
   },
   userCard: {
     backgroundColor: "#ffffff",

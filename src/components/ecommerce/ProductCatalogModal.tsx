@@ -62,6 +62,7 @@ export default function ProductCatalogModal({
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
+  const authToken = useAuthStore((state) => state.token);
   const { addItem, updateQuantity: updateStoreQty, getItemQuantity } = useCartStore();
 
   const productsQuery = useQuery<Product[]>({
@@ -189,8 +190,8 @@ export default function ProductCatalogModal({
       items: cartItems,
       totalAmount: finalTotal,
       discount,
-      status: "CONFIRMED",
-      deliveryTime: "30 Mins",
+      status: "AWAITING_APPROVAL",
+      deliveryTime: "Waiting for approval",
       createdAt: new Date().toISOString(),
     };
 
@@ -214,17 +215,17 @@ export default function ProductCatalogModal({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(user.token ? { Authorization: `Bearer ${user.token}` } : {}),
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       },
       body: JSON.stringify({
         shopId: "INSHA_STORE",
         items: cartItems.map((it) => ({
-          productId: it.id,
-          name: it.name,
+          productId: it.product.id,
+          name: it.product.name,
           quantity: it.quantity,
-          unitPrice: it.price,
-          totalPrice: it.price * it.quantity,
-          image: it.image,
+          unitPrice: it.product.price,
+          totalPrice: it.product.price * it.quantity,
+          image: it.product.images?.[0] || "",
         })),
         deliveryAddress: {
           name: user.name || "Customer",

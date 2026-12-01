@@ -81,14 +81,14 @@ router.get("/metrics", async (req: Request, res: Response) => {
     const totalBookings = await Booking.countDocuments();
     const activeBookings = await Booking.countDocuments({
       status: {
-        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
+        $in: ["PENDING", "AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
       },
     });
 
     const totalOrders = await Order.countDocuments();
     const activeOrders = await Order.countDocuments({
       status: {
-        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PACKED", "OUT_FOR_DELIVERY"],
+        $in: ["PENDING", "AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PREPARING", "PACKED", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY"],
       },
     });
 
@@ -150,14 +150,14 @@ router.get("/dashboard-stats", async (req: Request, res: Response) => {
     const totalBookings = await Booking.countDocuments();
     const activeBookings = await Booking.countDocuments({
       status: {
-        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
+        $in: ["PENDING", "AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PENDING_PROVIDER", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"],
       },
     });
 
     const totalOrders = await Order.countDocuments();
     const activeOrders = await Order.countDocuments({
       status: {
-        $in: ["PENDING", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PACKED", "OUT_FOR_DELIVERY"],
+        $in: ["PENDING", "AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "APPROVED", "ASSIGNED", "PREPARING", "PACKED", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY"],
       },
     });
 
@@ -198,6 +198,179 @@ router.get("/dashboard-stats", async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, message: error.message });
   }
 });
+
+/**
+ * 2b-2. Full Real-Time Analytics & Category Aggregations
+ * GET /api/admin/analytics
+ */
+router.get("/analytics", async (req: Request, res: Response) => {
+  try {
+    const [allUsers, allOrders, allBookings, allShops, totalProviders, liveProviders, totalDeliveryPartners, liveDeliveryPartners] =
+      await Promise.all([
+        User.find({}, { role: 1, isVerified: 1, city: 1 }),
+        Order.find({}, { status: 1, shopId: 1, shopName: 1, pricing: 1, deliveryAddress: 1, createdAt: 1 }),
+        Booking.find({}, { status: 1, categoryId: 1, subcategoryId: 1, serviceName: 1, serviceTitle: 1, pricing: 1, selectedAddress: 1, createdAt: 1 }),
+        Shop.find({}, { shopId: 1, category: 1, name: 1 }),
+        ProviderProfile.countDocuments(),
+        ProviderProfile.countDocuments({ isOnline: true }),
+        DeliveryPartner.countDocuments(),
+        DeliveryPartner.countDocuments({ isAvailable: true }),
+      ]);
+
+    const customerUsers = allUsers.filter((u) => u.role === "CUSTOMER");
+    const verifiedUsersCount = allUsers.filter((u) => u.isVerified !== false).length;
+
+    // Shop category map for Order classification
+    const shopCategoryMap = new Map<string, string>();
+    allShops.forEach((s) => {
+      shopCategoryMap.set(s.shopId, s.category);
+    });
+
+    const isAwaiting = (st: string) =>
+      ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(String(st || "").toUpperCase());
+    const isApprovedActive = (st: string) =>
+      ["APPROVED", "ASSIGNED", "ACCEPTED", "PREPARING", "PACKED", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"].includes(String(st || "").toUpperCase());
+    const isDeliveredOrDone = (st: string) =>
+      ["DELIVERED", "COMPLETED", "SUCCESS"].includes(String(st || "").toUpperCase());
+    const isCancelled = (st: string) =>
+      ["CANCELLED", "REJECTED"].includes(String(st || "").toUpperCase());
+
+    let ordersAwaiting = 0;
+    let ordersApprovedActive = 0;
+    let ordersDelivered = 0;
+    let ordersCancelled = 0;
+    let orderGmv = 0;
+    let foodOrdersCount = 0;
+    let foodRevenue = 0;
+    let groceryOrdersCount = 0;
+    let groceryRevenue = 0;
+    let storeOrdersCount = 0;
+    let storeRevenue = 0;
+    const cityCounts = new Map<string, number>();
+
+    allOrders.forEach((o) => {
+      const st = String(o.status || "");
+      const amt = Number(o.pricing?.total || 0);
+      if (isAwaiting(st)) ordersAwaiting++;
+      else if (isApprovedActive(st)) ordersApprovedActive++;
+      else if (isDeliveredOrDone(st)) ordersDelivered++;
+      else if (isCancelled(st)) ordersCancelled++;
+
+      if (!isCancelled(st)) {
+        orderGmv += amt;
+      }
+
+      const shopCat = shopCategoryMap.get(o.shopId) || "";
+      if (shopCat === "RESTAURANT" || shopCat === "SWEETS_BAKERY" || /sweet|biryani|restaurant|food|chaat/i.test(o.shopName || "")) {
+        foodOrdersCount++;
+        if (!isCancelled(st)) foodRevenue += amt;
+      } else if (shopCat === "GROCERY" || /grocery|mart/i.test(o.shopName || "")) {
+        groceryOrdersCount++;
+        if (!isCancelled(st)) groceryRevenue += amt;
+      } else {
+        storeOrdersCount++;
+        if (!isCancelled(st)) storeRevenue += amt;
+      }
+
+      const city = o.deliveryAddress?.city || "Bhagalpur";
+      cityCounts.set(city, (cityCounts.get(city) || 0) + 1);
+    });
+
+    let bookingsAwaiting = 0;
+    let bookingsApprovedActive = 0;
+    let bookingsCompleted = 0;
+    let bookingsCancelled = 0;
+    let bookingGmv = 0;
+    let beautyParlourCount = 0;
+    let beautyRevenue = 0;
+    let mobileRepairCount = 0;
+    let mobileRevenue = 0;
+    let homeServiceCount = 0;
+    let homeRevenue = 0;
+
+    allBookings.forEach((b) => {
+      const st = String(b.status || "");
+      const amt = Number(b.pricing?.finalAmount || 0);
+      if (isAwaiting(st)) bookingsAwaiting++;
+      else if (isApprovedActive(st)) bookingsApprovedActive++;
+      else if (isDeliveredOrDone(st)) bookingsCompleted++;
+      else if (isCancelled(st)) bookingsCancelled++;
+
+      if (!isCancelled(st)) {
+        bookingGmv += amt;
+      }
+
+      const label = `${b.categoryId || ""} ${b.subcategoryId || ""} ${b.serviceName || ""} ${b.serviceTitle || ""}`.toLowerCase();
+      if (/beauty|parlour|salon|groom|facial|wax|hair|mehndi|makeup|bridal/.test(label)) {
+        beautyParlourCount++;
+        if (!isCancelled(st)) beautyRevenue += amt;
+      } else if (/mobile|phone|screen|battery|repair/.test(label)) {
+        mobileRepairCount++;
+        if (!isCancelled(st)) mobileRevenue += amt;
+      } else {
+        homeServiceCount++;
+        if (!isCancelled(st)) homeRevenue += amt;
+      }
+    });
+
+    const totalGMV = orderGmv + bookingGmv;
+    const platformEarnings = Math.round(totalGMV * 0.15);
+    const totalCombinedOrders = allOrders.length + allBookings.length;
+
+    const cityDistribution = Array.from(cityCounts.entries()).map(([city, orders]) => ({
+      city,
+      orders,
+      share: totalOrdersShare(orders, allOrders.length),
+    }));
+
+    return res.status(200).json({
+      success: true,
+      analytics: {
+        totalUsers: allUsers.length,
+        totalCustomers: customerUsers.length,
+        verifiedUsers: verifiedUsersCount,
+        totalRevenue: totalGMV,
+        totalGMV,
+        platformEarnings,
+        activePartnersCount: liveProviders + liveDeliveryPartners,
+        totalPartnersCount: totalProviders + totalDeliveryPartners,
+        ordersBreakdown: {
+          total: totalCombinedOrders,
+          storeTotal: allOrders.length,
+          bookingsTotal: allBookings.length,
+          awaitingApproval: ordersAwaiting + bookingsAwaiting,
+          approvedActive: ordersApprovedActive + bookingsApprovedActive,
+          delivered: ordersDelivered + bookingsCompleted,
+          cancelled: ordersCancelled + bookingsCancelled,
+        },
+        categoryBreakdown: {
+          foodOrders: foodOrdersCount,
+          groceryOrders: groceryOrdersCount,
+          storeOrders: storeOrdersCount,
+          beautyParlourBookings: beautyParlourCount,
+          mobileRepairBookings: mobileRepairCount,
+          homeServiceBookings: homeServiceCount,
+        },
+        categoryPerformance: [
+          { name: "Food & Sweets Orders", orders: foodOrdersCount, revenue: foodRevenue },
+          { name: "Grocery & Essentials", orders: groceryOrdersCount, revenue: groceryRevenue },
+          { name: "Inisha Store & Electronics", orders: storeOrdersCount, revenue: storeRevenue },
+          { name: "Beauty Parlour & Salon", orders: beautyParlourCount, revenue: beautyRevenue },
+          { name: "Mobile Doorstep Repair", orders: mobileRepairCount, revenue: mobileRevenue },
+          { name: "Home & Appliance Services", orders: homeServiceCount, revenue: homeRevenue },
+        ],
+        cityDistribution,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+function totalOrdersShare(count: number, total: number): string {
+  if (!total) return "0%";
+  return `${Math.round((count / total) * 100)}%`;
+}
 
 /**
  * 2c. Real-Time Admin Notifications List
@@ -437,43 +610,7 @@ router.post("/providers", handleProviderOnboarding);
  */
 router.get("/providers", async (req: Request, res: Response) => {
   try {
-    let providers = await ProviderProfile.find().sort({ createdAt: -1 });
-
-    if (providers.length === 0) {
-      // Return default master providers if none seeded
-      providers = [
-        {
-          _id: "prov_1",
-          userId: "usr_partner_8842",
-          partnerId: "INP-8842",
-          name: "Rohan Sharma",
-          phone: "+91 98123 45678",
-          email: "rohan.partner@inishacityservice.com",
-          skills: ["Doorstep Screen Repair", "Battery Replacement"],
-          rating: 4.9,
-          reviewCount: 28,
-          isOnline: true,
-          isApproved: true,
-          walletBalance: 3450,
-          createdAt: new Date(),
-        } as any,
-        {
-          _id: "prov_2",
-          userId: "usr_partner_9912",
-          partnerId: "INP-9912",
-          name: "Amit Kumar Verma",
-          phone: "+91 98765 12345",
-          email: "amit.ac@inishacityservice.com",
-          skills: ["AC Jet Cleaning", "Plumbing & Electricals"],
-          rating: 4.85,
-          reviewCount: 16,
-          isOnline: true,
-          isApproved: true,
-          walletBalance: 1850,
-          createdAt: new Date(),
-        } as any,
-      ];
-    }
+    const providers = await ProviderProfile.find().sort({ createdAt: -1 });
 
     return res.status(200).json({
       success: true,

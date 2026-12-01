@@ -390,24 +390,15 @@ export default function MobileRepairsAdminPage() {
                 </div>
               </div>
 
-              {/* Brand Logo URL */}
+              {/* Brand Logo Upload */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Brand Logo URL *</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="https://res.cloudinary.com/... or image URL"
-                    value={formLogoUrl}
-                    onChange={(e) => setFormLogoUrl(e.target.value)}
-                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
-                  />
-                  {formLogoUrl && (
-                    <div className="w-10 h-10 rounded-xl border border-slate-200 bg-slate-50 p-1 flex items-center justify-center shrink-0">
-                      <img src={formLogoUrl} alt="Logo" className="w-full h-full object-contain" />
-                    </div>
-                  )}
-                </div>
+                <ImageUploadPicker
+                  label="Brand Logo *"
+                  value={formLogoUrl}
+                  onChange={(url) => setFormLogoUrl(url)}
+                  placeholderText="Upload Brand Logo from Gallery / File Manager"
+                  accept="image/*"
+                />
               </div>
 
               {/* Popular Models Input */}

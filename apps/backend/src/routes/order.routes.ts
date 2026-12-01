@@ -8,6 +8,7 @@ import {
   verifyDeliveryOtp,
   assignDeliveryPartner,
   approveOrder,
+  cancelOrder,
 } from "../controllers/order.controller";
 import { requireAuth } from "../middleware/auth.middleware";
 
@@ -25,6 +26,8 @@ router.get("/shop/:shopId", requireAuth, getShopOrders);
 router.get("/:id", getOrderById);
 router.put("/:id/approve", approveOrder);
 router.put("/:id/status", requireAuth, updateOrderStatus);
+router.put("/:id/cancel", requireAuth, cancelOrder);
+router.delete("/:id", requireAuth, cancelOrder);
 
 // OTP Verification & Rider Assignment
 router.post("/:id/verify-otp", requireAuth, verifyDeliveryOtp);

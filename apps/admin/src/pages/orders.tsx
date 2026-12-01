@@ -56,12 +56,14 @@ interface OrderData {
     phone: string;
   };
   status:
+    | "AWAITING_APPROVAL"
     | "PENDING_ADMIN_APPROVAL"
     | "APPROVED"
     | "ASSIGNED"
     | "PENDING"
     | "ACCEPTED"
     | "PREPARING"
+    | "PACKED"
     | "READY_FOR_PICKUP"
     | "OUT_FOR_DELIVERY"
     | "DELIVERED"
@@ -83,11 +85,9 @@ interface OrderData {
 
 const STATUS_TABS = [
   { id: "ALL", label: "All Orders" },
-  { id: "PENDING_ADMIN_APPROVAL", label: "Awaiting Approval" },
+  { id: "AWAITING_APPROVAL", label: "Awaiting Approval" },
   { id: "APPROVED", label: "Approved" },
   { id: "ASSIGNED", label: "Assigned" },
-  { id: "PENDING", label: "Pending" },
-  { id: "ACCEPTED", label: "Accepted" },
   { id: "PREPARING", label: "Preparing" },
   { id: "READY_FOR_PICKUP", label: "Ready" },
   { id: "OUT_FOR_DELIVERY", label: "Out For Delivery" },
@@ -107,13 +107,13 @@ export default function MarketplaceOrdersPage() {
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
 
-  const fetchOrders = async () => {
+  const fetchOrders = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       // Fetch recent marketplace orders and delivery fleet
       const [res, fleetRes] = await Promise.all([
-        apiClient.get("/orders/shop/all?status=ALL").catch(() => {
-          return apiClient.get("/admin/orders").catch(() => ({ data: { success: true, orders: [] } }));
+        apiClient.get("/admin/orders").catch(() => {
+          return apiClient.get("/orders/shop/all?status=ALL").catch(() => ({ data: { success: true, orders: [] } }));
         }),
         apiClient.get("/admin/delivery-partners").catch(() => ({ data: { success: true, partners: [] } })),
       ]);
@@ -128,7 +128,7 @@ export default function MarketplaceOrdersPage() {
     } catch (err: any) {
       console.error("Failed to fetch orders:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -236,7 +236,23 @@ export default function MarketplaceOrdersPage() {
   };
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
+    const interval = setInterval(() => fetchOrders(true), 5000);
+
+    let socket: any = null;
+    try {
+      const ioClient = require("socket.io-client");
+      const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+      socket = ioClient.io(socketUrl, { transports: ["websocket", "polling"] });
+      socket.on("admin:order:new", () => fetchOrders(true));
+      socket.on("order:status_update", () => fetchOrders(true));
+      socket.on("order:status-changed", () => fetchOrders(true));
+    } catch {}
+
+    return () => {
+      clearInterval(interval);
+      socket?.disconnect();
+    };
   }, []);
 
   const handleStatusChange = async (orderId: string, newStatus: string) => {
@@ -260,8 +276,13 @@ export default function MarketplaceOrdersPage() {
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
+      const awaitingGroup = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"];
       const matchesStatus =
-        selectedStatus === "ALL" || o.status === selectedStatus;
+        selectedStatus === "ALL"
+          ? true
+          : selectedStatus === "AWAITING_APPROVAL"
+          ? awaitingGroup.includes(o.status)
+          : o.status === selectedStatus;
 
       const q = searchQuery.toLowerCase();
       const matchesSearch =
@@ -278,6 +299,7 @@ export default function MarketplaceOrdersPage() {
 
   const getStatusBadge = (status: string) => {
     switch (status) {
+      case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
         return "bg-amber-100 text-amber-800 border-amber-300 font-bold";
       case "APPROVED":
@@ -327,7 +349,7 @@ export default function MarketplaceOrdersPage() {
           </div>
 
           <button
-            onClick={fetchOrders}
+            onClick={() => fetchOrders(false)}
             disabled={loading}
             className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl flex items-center gap-2 transition w-fit"
           >
@@ -471,7 +493,7 @@ export default function MarketplaceOrdersPage() {
                 </div>
 
                 {/* Admin Approval Decision Box */}
-                {selectedOrder.status === "PENDING_ADMIN_APPROVAL" && (
+                {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING"].includes(selectedOrder.status) && (
                   <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 space-y-3">
                     <div className="flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 text-amber-600" />

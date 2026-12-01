@@ -47,6 +47,7 @@ import { MOCK_COUPONS } from "../../../src/constants/mockData";
 import { Coupon } from "../../../src/types";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
+import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
 import { apiClient } from "../../../src/api/apiClient";
 
 const { width } = Dimensions.get("window");
@@ -649,115 +650,31 @@ export default function CartScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* 📍 Interactive Delivery Address Modal */}
-      <Modal
+      {/* 📍 Blinkit-Style Saved Addresses & GPS Location Bottom Sheet */}
+      <LocationPickerModal
         visible={isAddressModalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setIsAddressModalOpen(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.addressModalOverlay}
-        >
-          <View style={styles.addressModalCard}>
-            {/* Header */}
-            <View style={styles.addressModalHeader}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <View style={styles.addressModalIconCircle}>
-                  <MapPin size={20} color="#ef4444" />
-                </View>
-                <View>
-                  <Text style={styles.addressModalTitle}>Change Delivery Address</Text>
-                  <Text style={styles.addressModalSub}>Enter your exact doorstep location</Text>
-                </View>
-              </View>
-              <TouchableOpacity
-                onPress={() => setIsAddressModalOpen(false)}
-                style={styles.addressModalCloseBtn}
-              >
-                <X size={18} color="#0f172a" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              automaticallyAdjustKeyboardInsets={true}
-              contentContainerStyle={{ paddingBottom: 40 }}
-            >
-              {/* GPS Live Detect Button */}
-              <TouchableOpacity
-                onPress={handleDetectGps}
-                style={styles.gpsDetectBtn}
-                activeOpacity={0.8}
-                disabled={detectingGps}
-              >
-                {detectingGps ? (
-                  <ActivityIndicator size="small" color="#ef4444" />
-                ) : (
-                  <Crosshair size={18} color="#ef4444" />
-                )}
-                <View style={{ flex: 1, marginLeft: 10 }}>
-                  <Text style={styles.gpsDetectTitle}>
-                    {detectingGps ? "Detecting Live Location..." : "Use Current GPS Location"}
-                  </Text>
-                  <Text style={styles.gpsDetectSub}>
-                    Auto-detect address via device GPS
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Quick Area Suggestions */}
-              <Text style={styles.quickAreaHeading}>QUICK AREA SELECT (SULTANGANJ / BHAGALPUR)</Text>
-              <View style={styles.quickAreaContainer}>
-                {[
-                  "Rahmatnagar, Dilgouri, Sultanganj (813213)",
-                  "Station Road, Sultanganj, Bhagalpur",
-                  "Tilka Manjhi Chowk, Bhagalpur",
-                  "Zero Mile, Barari, Bhagalpur",
-                  "Adampur, Bhagalpur (812001)",
-                  "Aliganj, Bhagalpur",
-                ].map((area) => (
-                  <TouchableOpacity
-                    key={area}
-                    style={styles.quickAreaChip}
-                    onPress={() => setAddressInput(area)}
-                    activeOpacity={0.7}
-                  >
-                    <MapPin size={12} color="#64748b" style={{ marginRight: 4 }} />
-                    <Text style={styles.quickAreaChipText}>{area}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Address Input Box */}
-              <Text style={styles.addressInputLabel}>COMPLETE DELIVERY ADDRESS</Text>
-              <View style={styles.addressInputBox}>
-                <TextInput
-                  value={addressInput}
-                  onChangeText={setAddressInput}
-                  placeholder="House / Flat No., Landmark, Street, Sultanganj / Bhagalpur..."
-                  placeholderTextColor="#94a3b8"
-                  multiline
-                  numberOfLines={3}
-                  style={styles.addressTextInput}
-                />
-              </View>
-
-              {/* Confirm / Deliver Here Button */}
-              <TouchableOpacity
-                onPress={handleSaveDeliveryAddress}
-                style={styles.saveAddressBtn}
-                activeOpacity={0.85}
-              >
-                <Check size={18} color="#ffffff" style={{ marginRight: 8 }} />
-                <Text style={styles.saveAddressBtnText}>Deliver to this Address</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => setIsAddressModalOpen(false)}
+        currentLocation={{
+          formattedAddress: deliveryAddress,
+          city: user?.city || "Bhagalpur",
+          latitude: 25.2425,
+          longitude: 86.7381,
+        }}
+        onSelectLocation={(loc) => {
+          if (loc.formattedAddress) {
+            setDeliveryAddress(loc.formattedAddress);
+            setAddressInput(loc.formattedAddress);
+            AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});
+            if (loc.city) {
+              AsyncStorage.setItem("@user_selected_city", loc.city).catch(() => {});
+            }
+            useAuthStore.getState().updateUser({
+              address: loc.formattedAddress,
+              city: loc.city || user?.city || "Bhagalpur",
+            });
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }

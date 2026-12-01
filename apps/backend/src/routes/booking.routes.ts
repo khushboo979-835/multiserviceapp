@@ -11,6 +11,7 @@ import {
   assignPartnerToBooking,
   partnerResponse,
   approveBooking,
+  cancelBooking,
 } from "../controllers/booking.controller";
 import { requireAuth, requireRole } from "../middleware/auth.middleware";
 
@@ -28,5 +29,7 @@ router.put("/:id/approve", approveBooking);
 router.post("/:id/assign-partner", requireAuth, assignPartnerToBooking);
 router.put("/:id/partner-response", requireAuth, partnerResponse);
 router.put("/:id/status", requireAuth, updateStatus);
+router.put("/:id/cancel", requireAuth, cancelBooking);
+router.delete("/:id", requireAuth, cancelBooking);
 
 export default router;

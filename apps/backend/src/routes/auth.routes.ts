@@ -353,6 +353,7 @@ const handleVerifyCustomerOtp = async (req: Request, res: Response) => {
         email: user.email || `user_${cleanPhone}@inishacityservice.com`,
         address: user.address || "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
         city: user.city || "Bhagalpur",
+        savedAddresses: user.savedAddresses || [],
         walletBalance: user.walletBalance ?? 250,
       },
     });
@@ -803,6 +804,7 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
         email: user.email,
         address: user.address || "",
         city: user.city || "Bhagalpur",
+        savedAddresses: user.savedAddresses || [],
         walletBalance: user.walletBalance,
         isVerified: user.isVerified,
         shopId: user.shopId,
@@ -851,12 +853,15 @@ const handleUpdateProfile = async (req: AuthenticatedRequest, res: Response) => 
       });
     }
 
-    const { name, email, address, city, currentLocation } = req.body;
+    const { name, email, address, city, currentLocation, savedAddresses } = req.body;
 
     if (name !== undefined) user.name = String(name).trim();
     if (email !== undefined) user.email = String(email).trim().toLowerCase();
     if (address !== undefined) user.address = String(address).trim();
     if (city !== undefined) user.city = String(city).trim();
+    if (Array.isArray(savedAddresses)) {
+      user.savedAddresses = savedAddresses;
+    }
     if (currentLocation && Array.isArray(currentLocation.coordinates)) {
       user.currentLocation = currentLocation;
     }
@@ -874,6 +879,7 @@ const handleUpdateProfile = async (req: AuthenticatedRequest, res: Response) => 
         email: user.email,
         address: user.address,
         city: user.city,
+        savedAddresses: user.savedAddresses || [],
         walletBalance: user.walletBalance,
         isVerified: user.isVerified,
         shopId: user.shopId,

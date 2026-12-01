@@ -9,6 +9,21 @@ export type AppUserRole =
   | "INISHA_DELIVERY"
   | "TECHNICIAN";
 
+export interface ISavedAddress {
+  id: string;
+  tag: "Home" | "Work" | "Other";
+  houseNo?: string;
+  street: string;
+  landmark?: string;
+  city: string;
+  pincode?: string;
+  receiverPhone?: string;
+  formattedAddress: string;
+  latitude?: number;
+  longitude?: number;
+  isDefault?: boolean;
+}
+
 export interface IUser extends Document {
   phoneNumber: string;
   role: AppUserRole;
@@ -17,6 +32,7 @@ export interface IUser extends Document {
   avatarUrl?: string;
   address?: string;
   city?: string;
+  savedAddresses?: ISavedAddress[];
   isVerified: boolean;
   isBlocked: boolean;
   walletBalance: number;
@@ -79,6 +95,22 @@ const UserSchema = new Schema<IUser>(
       default: "Bhagalpur",
       trim: true,
     },
+    savedAddresses: [
+      {
+        id: { type: String, required: true },
+        tag: { type: String, enum: ["Home", "Work", "Other"], default: "Home" },
+        houseNo: { type: String, default: "" },
+        street: { type: String, default: "" },
+        landmark: { type: String, default: "" },
+        city: { type: String, default: "Bhagalpur" },
+        pincode: { type: String, default: "" },
+        receiverPhone: { type: String, default: "" },
+        formattedAddress: { type: String, required: true },
+        latitude: { type: Number },
+        longitude: { type: Number },
+        isDefault: { type: Boolean, default: false },
+      },
+    ],
     isVerified: {
       type: Boolean,
       default: true,

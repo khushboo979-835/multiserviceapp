@@ -178,7 +178,7 @@ export async function sendOrderAcceptedNotification(
 
 export async function sendOrderOutForDeliveryNotification(
   orderNumber: string,
-  riderName: string = "Raju Paswan"
+  riderName: string = "Delivery Partner"
 ) {
   await triggerLocalNotification(
     "Out for Delivery 🛵",

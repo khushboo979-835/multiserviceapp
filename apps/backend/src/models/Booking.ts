@@ -24,6 +24,7 @@ export interface IBooking extends Document {
     longitude: number;
   };
   status:
+    | "AWAITING_APPROVAL"
     | "PENDING_ADMIN_APPROVAL"
     | "APPROVED"
     | "PLACED"
@@ -158,6 +159,7 @@ const BookingSchema = new Schema<IBooking>(
     status: {
       type: String,
       enum: [
+        "AWAITING_APPROVAL",
         "PENDING_ADMIN_APPROVAL",
         "APPROVED",
         "PLACED",
@@ -174,7 +176,7 @@ const BookingSchema = new Schema<IBooking>(
         "REJECTED",
       ],
       required: true,
-      default: "PENDING_ADMIN_APPROVAL",
+      default: "AWAITING_APPROVAL",
       index: true,
     },
     assignedPartner: {
@@ -188,10 +190,10 @@ const BookingSchema = new Schema<IBooking>(
       photoUrl: { type: String, default: null },
       rating: { type: Number, default: 5.0 },
     },
-    otp: String,
+    otp: { type: String, default: "" },
     startServiceOtp: {
       type: String,
-      default: () => crypto.randomInt(1000, 10000).toString(),
+      default: "",
     },
     providerCoords: {
       latitude: Number,

@@ -18,6 +18,21 @@ export interface GeoLocation {
   timestamp: number;
 }
 
+export interface SavedAddress {
+  id: string;
+  tag: "Home" | "Work" | "Other";
+  houseNo?: string;
+  street: string;
+  landmark?: string;
+  city: string;
+  pincode?: string;
+  receiverPhone?: string;
+  formattedAddress: string;
+  latitude?: number;
+  longitude?: number;
+  isDefault?: boolean;
+}
+
 export interface User {
   id: string;
   phoneNumber: string;
@@ -28,6 +43,7 @@ export interface User {
   avatarUrl?: string;
   address?: string;
   city?: string;
+  savedAddresses?: SavedAddress[];
   walletBalance?: number;
   kycStatus?: KycStatus;
   shopId?: string;
@@ -123,13 +139,18 @@ export interface BookingFormConfig {
 
 export type BookingStatus =
   | "DRAFT"
+  | "AWAITING_APPROVAL"
+  | "PENDING_ADMIN_APPROVAL"
+  | "APPROVED"
+  | "ASSIGNED"
   | "PENDING_PROVIDER"
   | "ACCEPTED"
   | "EN_ROUTE"
   | "ARRIVED"
   | "IN_PROGRESS"
   | "COMPLETED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "REJECTED";
 
 export type PaymentMethod = "UPI" | "WALLET" | "CASH_AFTER_SERVICE";
 
@@ -153,6 +174,7 @@ export interface BookingTimelineEvent {
 
 export interface Booking {
   id: string;
+  bookingId?: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
@@ -160,6 +182,17 @@ export interface Booking {
   providerName?: string | null;
   providerPhone?: string | null;
   providerVehicle?: string | null;
+  assignedPartner?: {
+    id?: string;
+    partnerId?: string;
+    name: string;
+    phone: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
+    photo?: string;
+    photoUrl?: string;
+    rating?: number;
+  } | null;
   serviceTitle?: string;
   serviceName?: string;
   categoryId: string;
@@ -418,6 +451,10 @@ export interface Shop {
 }
 
 export type StoreOrderStatus =
+  | "AWAITING_APPROVAL"
+  | "PENDING_ADMIN_APPROVAL"
+  | "APPROVED"
+  | "ASSIGNED"
   | "PENDING"
   | "PLACED"
   | "ACCEPTED"
@@ -450,12 +487,13 @@ export interface StoreOrder {
   paymentMethod: string;
   paymentStatus: "PAID" | "PENDING_COD";
   deliveryPartner?: {
+    id?: string;
     name: string;
     phone: string;
     vehicleNumber: string;
     photoUrl?: string;
     rating: number;
-  };
+  } | null;
   placedAt: string;
   estimatedDeliveryTime: string;
 }

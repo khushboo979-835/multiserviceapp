@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Linking, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Linking, StyleSheet, Alert } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBookingStore } from "../../../src/store/useBookingStore";
@@ -7,7 +7,7 @@ import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import { io, Socket } from "socket.io-client";
 import { Booking, BookingStatus, GeoLocation } from "../../../src/types";
-import { ArrowLeft, Phone, MessageSquare, ShieldCheck, Star, CheckCircle2, Bike, CreditCard, Sparkles, QrCode } from "lucide-react-native";
+import { ArrowLeft, Phone, MessageSquare, ShieldCheck, Star, CheckCircle2, Bike, CreditCard, Sparkles, QrCode, Clock, XCircle } from "lucide-react-native";
 import { LocationService } from "../../../src/services/location.service";
 import PaymentModal from "../../../src/components/payment/PaymentModal";
 import { apiClient } from "../../../src/api/apiClient";
@@ -31,85 +31,60 @@ export default function TrackBookingScreen() {
   const [chatVisible, setChatVisible] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
 
-  // Restore booking from MongoDB backend, store history or create safe fallback
+  // Restore & poll booking from MongoDB backend (5-second real-time sync)
   useEffect(() => {
     const fetchBookingFromApi = async () => {
       if (!id) return;
+      // Seed from local store if available
+      const found = bookingHistory.find((b) => b.id === id || (b as any).bookingId === id);
+      if (found && !activeBooking) {
+        setActiveBooking(found);
+      }
+
       try {
         const res = await apiClient.get(`/bookings/${id}`);
         if (res.data?.success && res.data.booking) {
           const b = res.data.booking;
           const prev = useBookingStore.getState().activeBooking;
+          const pName = b.assignedPartner?.name || b.providerName || null;
+          const pPhone = b.assignedPartner?.phone || b.providerPhone || "";
+          const pVehicle = b.assignedPartner?.vehicleNumber || b.providerVehicle || "";
+          const otpVal = b.startServiceOtp || b.otp || "";
+
           setActiveBooking({
             ...(prev || ({} as any)),
             ...b,
             id: b.bookingId || b._id || id,
-            providerName: b.providerName || "Rajesh Kumar (Inisha Certified Pro)",
-            providerPhone: b.providerPhone || "+91 73520 82614",
-            providerVehicle: b.providerVehicle || "DL 07 IN 8842",
-            serviceTitle: b.serviceTitle || b.serviceName || "Doorstep Complete Service",
-            serviceName: b.serviceName || b.serviceTitle || "Doorstep Complete Service",
-            status: (b.status as BookingStatus) || "ACCEPTED",
-            otp: b.otp || b.startServiceOtp || "4821",
+            bookingId: b.bookingId || b._id || id,
+            providerId: b.assignedPartner?.id || b.providerId || null,
+            providerName: pName,
+            providerPhone: pPhone,
+            providerVehicle: pVehicle,
+            assignedPartner: b.assignedPartner || null,
+            serviceTitle: b.serviceTitle || b.serviceName || "Doorstep Service",
+            serviceName: b.serviceName || b.serviceTitle || "Doorstep Service",
+            status: (b.status as BookingStatus) || "AWAITING_APPROVAL",
+            otp: otpVal,
           } as Booking);
-          return;
         }
-      } catch {}
-
-      if (!activeBooking || activeBooking.id !== id) {
-        const found = bookingHistory.find((b) => b.id === id);
-        if (found) {
-          setActiveBooking(found);
-        } else if (id) {
-          const fallbackBooking: Booking = {
-            id: id,
-            customerId: "usr_customer_live",
-            customerName: "Customer",
-            customerPhone: "+91 95078 60048",
-            categoryId: "cat_repair",
-            subcategoryId: "sub_doorstep",
-            serviceTitle: "Split & Window AC Complete Service",
-            serviceName: "Split & Window AC Complete Service",
-            formValues: {},
-            selectedAddress: LocationService.getFallbackLocation(),
-            status: "ACCEPTED",
-            otp: "4821",
-            paymentMethod: "CASH_AFTER_SERVICE",
-            paymentStatus: "PENDING",
-            providerId: "INP-8842",
-            providerName: "Rajesh Kumar (Inisha Certified Pro)",
-            providerPhone: "+91 73520 82614",
-            providerVehicle: "DL 07 IN 8842",
-            pricing: {
-              basePrice: 499,
-              tax: 90,
-              commission: 75,
-              couponDiscount: 0,
-              addOnPrice: 0,
-              providerEarnings: 424,
-              finalAmount: 589,
-            },
-            timeline: [
-              { status: "DRAFT", timestamp: new Date().toISOString(), note: "Booking Created" },
-              { status: "ACCEPTED", timestamp: new Date().toISOString(), note: "Rajesh Kumar (Inisha Pro Verified) assigned" },
-            ],
-            scheduledDate: "Today",
-            scheduledTime: "Immediate Doorstep Visit",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-          setActiveBooking(fallbackBooking);
-        }
+      } catch (err) {
+        console.warn("Booking fetch notice:", err);
+      } finally {
+        setLoading(false);
       }
     };
 
     fetchBookingFromApi();
-  }, [id, activeBooking, bookingHistory]);
+    const pollInterval = setInterval(fetchBookingFromApi, 5000);
+    return () => clearInterval(pollInterval);
+  }, [id]);
 
-  const vehicleNo = (activeBooking as any)?.providerVehicle || "DL 07 " + (activeBooking?.id?.slice(-4) || "8842");
-  const partnerRating = "4.9 ★";
+  const partnerName = activeBooking?.assignedPartner?.name || activeBooking?.providerName || null;
+  const partnerPhone = activeBooking?.assignedPartner?.phone || activeBooking?.providerPhone || "";
+  const vehicleNo = activeBooking?.assignedPartner?.vehicleNumber || activeBooking?.providerVehicle || "Verified Vehicle";
+  const partnerRating = `${Number(activeBooking?.assignedPartner?.rating || 4.9).toFixed(1)} ★`;
 
-  // 1. Real-time Firestore Booking Sync
+  // 1. Real-time Firestore Booking Sync (only updates real fields, no dummy fallback)
   useEffect(() => {
     if (!id) return;
 
@@ -126,13 +101,13 @@ export default function TrackBookingScreen() {
             ...(prev || ({} as any)),
             ...d,
             id: id,
-            providerName: d.providerName || d.partnerName || prev?.providerName || "Rajesh Kumar (Inisha Certified Pro)",
-            providerPhone: d.providerPhone || d.partnerPhone || prev?.providerPhone || "+91 73520 82614",
-            providerVehicle: d.providerVehicle || prev?.providerVehicle || "DL 07 IN 8842",
-            serviceTitle: d.serviceTitle || d.serviceName || prev?.serviceTitle || "Doorstep Complete Service",
-            serviceName: d.serviceName || d.serviceTitle || prev?.serviceName || "Doorstep Complete Service",
-            status: (d.status as BookingStatus) || prev?.status || "ACCEPTED",
-            otp: d.otp || prev?.otp || "4821",
+            providerName: d.assignedPartner?.name || d.providerName || d.partnerName || prev?.providerName || null,
+            providerPhone: d.assignedPartner?.phone || d.providerPhone || d.partnerPhone || prev?.providerPhone || "",
+            providerVehicle: d.assignedPartner?.vehicleNumber || d.providerVehicle || prev?.providerVehicle || "",
+            serviceTitle: d.serviceTitle || d.serviceName || prev?.serviceTitle || "Doorstep Service",
+            serviceName: d.serviceName || d.serviceTitle || prev?.serviceName || "Doorstep Service",
+            status: (d.status as BookingStatus) || prev?.status || "AWAITING_APPROVAL",
+            otp: d.startServiceOtp || d.otp || prev?.otp || "",
           } as Booking);
         }
       });
@@ -151,24 +126,28 @@ export default function TrackBookingScreen() {
 
     setLoading(false);
 
-    const startLoc: GeoLocation = {
-      latitude: activeBooking.selectedAddress.latitude - 0.008,
-      longitude: activeBooking.selectedAddress.longitude - 0.006,
-      heading: LocationService.calculateBearing(
-        activeBooking.selectedAddress.latitude - 0.008,
-        activeBooking.selectedAddress.longitude - 0.006,
-        activeBooking.selectedAddress.latitude,
-        activeBooking.selectedAddress.longitude
-      ),
-      timestamp: Date.now(),
-    };
-    setProviderLoc(startLoc);
+    // Show partner pin ONLY when a real partner is assigned
+    if (partnerName && activeBooking.selectedAddress) {
+      setProviderLoc({
+        latitude: activeBooking.selectedAddress.latitude - 0.006,
+        longitude: activeBooking.selectedAddress.longitude - 0.005,
+        heading: LocationService.calculateBearing(
+          activeBooking.selectedAddress.latitude - 0.006,
+          activeBooking.selectedAddress.longitude - 0.005,
+          activeBooking.selectedAddress.latitude,
+          activeBooking.selectedAddress.longitude
+        ),
+        timestamp: Date.now(),
+      });
+    } else {
+      setProviderLoc(null);
+    }
 
     let socketClient: Socket | null = null;
     try {
       const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
       socketClient = io(socketUrl, {
-        transports: ["websocket"],
+        transports: ["websocket", "polling"],
         autoConnect: true,
       });
 
@@ -180,10 +159,24 @@ export default function TrackBookingScreen() {
         setProviderLoc(data.location);
       });
 
-      const handleStatusUpdate = (status: BookingStatus, timeline: any[] = []) => {
-        updateActiveBookingStatus(status, timeline);
-        if (status === "ACCEPTED") {
-          sendProviderAssignedNotification(id, activeBooking?.providerName || "Rajesh Kumar");
+      const handleStatusUpdate = (data: any) => {
+        if (!data?.status) return;
+        const status = data.status as BookingStatus;
+        updateActiveBookingStatus(status, data.timeline || []);
+        const prev = useBookingStore.getState().activeBooking;
+        if (prev) {
+          setActiveBooking({
+            ...prev,
+            status,
+            providerName: data.assignedPartner?.name || data.providerName || prev.providerName,
+            providerPhone: data.assignedPartner?.phone || data.providerPhone || prev.providerPhone,
+            providerVehicle: data.assignedPartner?.vehicleNumber || data.providerVehicle || prev.providerVehicle,
+            assignedPartner: data.assignedPartner || prev.assignedPartner,
+            otp: data.startServiceOtp || data.otp || prev.otp,
+          });
+        }
+        if (status === "ASSIGNED" || status === "ACCEPTED") {
+          sendProviderAssignedNotification(id, data.providerName || partnerName || "Service Specialist");
         } else if (status === "EN_ROUTE") {
           triggerLocalNotification(
             "Technician En-Route 🛵",
@@ -192,21 +185,13 @@ export default function TrackBookingScreen() {
         } else if (status === "ARRIVED") {
           sendProviderArrivedNotification(id);
         } else if (status === "COMPLETED") {
-          sendServiceCompletedNotification(id, activeBooking?.pricing?.finalAmount || 589);
+          sendServiceCompletedNotification(id, activeBooking?.pricing?.finalAmount || 499);
         }
       };
 
-      socketClient.on("booking:status-changed", (data: any) => {
-        if (data.status) handleStatusUpdate(data.status, data.timeline);
-      });
-
-      socketClient.on("booking:status_update", (data: any) => {
-        if (data.status) handleStatusUpdate(data.status, data.timeline);
-      });
-
-      socketClient.on(`booking:${id}:status`, (data: any) => {
-        if (data.status) handleStatusUpdate(data.status, data.timeline);
-      });
+      socketClient.on("booking:status-changed", handleStatusUpdate);
+      socketClient.on("booking:status_update", handleStatusUpdate);
+      socketClient.on(`booking:${id}:status`, handleStatusUpdate);
     } catch {
       // Offline fallback
     }
@@ -214,55 +199,7 @@ export default function TrackBookingScreen() {
     return () => {
       socketClient?.disconnect();
     };
-  }, [id, activeBooking]);
-
-  // Smooth Movement Simulation
-  useEffect(() => {
-    if (!activeBooking || !providerLoc) return;
-
-    const interval = setInterval(() => {
-      if (activeBooking.status !== "ACCEPTED" && activeBooking.status !== "EN_ROUTE") return;
-
-      setProviderLoc((prev) => {
-        if (!prev) return null;
-
-        const destLat = activeBooking.selectedAddress.latitude;
-        const destLon = activeBooking.selectedAddress.longitude;
-
-        const diffLat = destLat - prev.latitude;
-        const diffLon = destLon - prev.longitude;
-
-        const distKm = LocationService.calculateDistanceKm(prev.latitude, prev.longitude, destLat, destLon);
-
-        if (distKm < 0.05) {
-          clearInterval(interval);
-          if (activeBooking.status !== "ARRIVED") {
-            updateActiveBookingStatus("ARRIVED", [
-              ...activeBooking.timeline,
-              { status: "ARRIVED", timestamp: new Date().toISOString(), note: "Professional has arrived at doorstep." },
-            ]);
-          }
-          return {
-            latitude: destLat,
-            longitude: destLon,
-            heading: prev.heading,
-            timestamp: Date.now(),
-          };
-        }
-
-        const bearing = LocationService.calculateBearing(prev.latitude, prev.longitude, destLat, destLon);
-
-        return {
-          latitude: prev.latitude + diffLat * 0.18,
-          longitude: prev.longitude + diffLon * 0.18,
-          heading: bearing,
-          timestamp: Date.now(),
-        };
-      });
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, [activeBooking, providerLoc]);
+  }, [id, partnerName]);
 
   if (loading) {
     return (
@@ -288,6 +225,13 @@ export default function TrackBookingScreen() {
 
   const getStatusDescription = () => {
     switch (activeBooking.status) {
+      case "AWAITING_APPROVAL":
+      case "PENDING_ADMIN_APPROVAL":
+      case "PENDING_PROVIDER":
+        return "Waiting for Admin Approval";
+      case "APPROVED":
+        return "Approved • Assigning Verified Technician";
+      case "ASSIGNED":
       case "ACCEPTED":
         return "Partner assigned • En route soon";
       case "EN_ROUTE":
@@ -298,25 +242,81 @@ export default function TrackBookingScreen() {
         return "Doorstep service in progress";
       case "COMPLETED":
         return "Service completed successfully";
+      case "CANCELLED":
+        return "Booking cancelled";
       default:
-        return "Tracking live partner location";
+        return "Awaiting confirmation";
     }
   };
 
   const steps: { label: string; status: BookingStatus }[] = [
-    { label: "Assigned", status: "ACCEPTED" },
-    { label: "En-Route", status: "EN_ROUTE" },
-    { label: "Arrived", status: "ARRIVED" },
+    { label: "Booking Placed", status: "AWAITING_APPROVAL" },
+    { label: "Approved", status: "APPROVED" },
+    { label: "Partner Assigned", status: "ASSIGNED" },
     { label: "In Progress", status: "IN_PROGRESS" },
     { label: "Completed", status: "COMPLETED" },
   ];
 
-  const getStepIndex = (status: BookingStatus) => steps.findIndex((s) => s.status === status);
-  const currentStepIdx = Math.max(0, getStepIndex(activeBooking.status));
+  const getStepIndex = (status: string) => {
+    switch (status) {
+      case "AWAITING_APPROVAL":
+      case "PENDING_ADMIN_APPROVAL":
+      case "PENDING_PROVIDER":
+      case "DRAFT":
+        return 0;
+      case "APPROVED":
+        return 1;
+      case "ASSIGNED":
+      case "ACCEPTED":
+      case "EN_ROUTE":
+      case "ARRIVED":
+        return 2;
+      case "IN_PROGRESS":
+        return 3;
+      case "COMPLETED":
+        return 4;
+      default:
+        return 0;
+    }
+  };
+  const currentStepIdx = getStepIndex(activeBooking.status);
+  const isAwaitingOrApproved = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING_PROVIDER", "APPROVED"].includes(activeBooking.status);
+  const canCancel = isAwaitingOrApproved;
+
+  const handleCancelBooking = () => {
+    Alert.alert(
+      "Cancel Booking?",
+      "Are you sure you want to cancel this doorstep service booking?",
+      [
+        { text: "Keep Booking", style: "cancel" },
+        {
+          text: "Yes, Cancel",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await apiClient.put(`/bookings/${activeBooking.id}/cancel`, {
+                reason: "Cancelled by customer",
+              });
+              if (res.data?.success) {
+                updateActiveBookingStatus("CANCELLED", [
+                  ...(activeBooking.timeline || []),
+                  { status: "CANCELLED", timestamp: new Date().toISOString(), note: "Cancelled by customer" },
+                ]);
+                Alert.alert("Booking Cancelled", "Your service booking has been cancelled.");
+              }
+            } catch (err: any) {
+              Alert.alert("Notice", err?.response?.data?.message || "Failed to cancel booking.");
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleCallProvider = () => {
-    const phone = activeBooking.providerPhone || "+917352082614";
-    Linking.openURL(`tel:${phone}`);
+    if (partnerPhone) {
+      Linking.openURL(`tel:${partnerPhone}`);
+    }
   };
 
   return (
@@ -331,7 +331,7 @@ export default function TrackBookingScreen() {
           <ArrowLeft size={20} color="#0f172a" />
         </TouchableOpacity>
         <View style={styles.orderBadge}>
-          <Text style={styles.orderBadgeText}>Order #{activeBooking.id.slice(-6)}</Text>
+          <Text style={styles.orderBadgeText}>#{String(activeBooking.id).slice(-6)}</Text>
         </View>
         <View style={{ width: 44 }} />
       </View>
@@ -340,8 +340,8 @@ export default function TrackBookingScreen() {
       <View style={styles.mapContainer}>
         <LiveTrackingMap
           customerCoords={{
-            latitude: activeBooking.selectedAddress.latitude,
-            longitude: activeBooking.selectedAddress.longitude,
+            latitude: activeBooking.selectedAddress?.latitude || 25.2425,
+            longitude: activeBooking.selectedAddress?.longitude || 86.7381,
           }}
           providerCoords={providerLoc}
           statusText={getStatusDescription()}
@@ -352,20 +352,40 @@ export default function TrackBookingScreen() {
       {/* Driver/Technician Bottom Sheet Card */}
       <View style={[styles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
-          {/* Urban Company Confirmed Card */}
+          {/* Status Header Card */}
           <View style={styles.ucConfirmedCard}>
             <View style={styles.ucConfirmedHeader}>
-              <View style={styles.ucCheckCircle}>
-                <CheckCircle2 size={16} color="#ffffff" />
+              <View style={[styles.ucCheckCircle, isAwaitingOrApproved && { backgroundColor: "#d97706" }]}>
+                {isAwaitingOrApproved ? (
+                  <Clock size={16} color="#ffffff" />
+                ) : (
+                  <CheckCircle2 size={16} color="#ffffff" />
+                )}
               </View>
               <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={styles.ucConfirmedBadge}>BOOKING CONFIRMED</Text>
-                <Text style={styles.ucConfirmedSubtitle}>Inisha Verified Technician is on the way</Text>
+                <Text style={[styles.ucConfirmedBadge, isAwaitingOrApproved && { color: "#b45309" }]}>
+                  {activeBooking.status === "CANCELLED"
+                    ? "BOOKING CANCELLED"
+                    : activeBooking.status === "APPROVED"
+                    ? "APPROVED — ASSIGNING PARTNER"
+                    : isAwaitingOrApproved
+                    ? "WAITING FOR ADMIN APPROVAL"
+                    : "SPECIALIST ASSIGNED"}
+                </Text>
+                <Text style={[styles.ucConfirmedSubtitle, isAwaitingOrApproved && { color: "#92400e" }]}>
+                  {activeBooking.status === "CANCELLED"
+                    ? "This service request has been cancelled"
+                    : isAwaitingOrApproved
+                    ? "Admin will confirm & assign a verified specialist shortly"
+                    : `${partnerName || "Verified Technician"} is on the way`}
+                </Text>
               </View>
-              <View style={styles.ucEtaPill}>
-                <Sparkles size={11} color="#dc2626" />
-                <Text style={styles.ucEtaText}>15-20 min</Text>
-              </View>
+              {!isAwaitingOrApproved && activeBooking.status !== "CANCELLED" && (
+                <View style={styles.ucEtaPill}>
+                  <Sparkles size={11} color="#dc2626" />
+                  <Text style={styles.ucEtaText}>25-30 mins</Text>
+                </View>
+              )}
             </View>
             <View style={styles.ucDivider} />
             <View style={styles.ucServiceRow}>
@@ -376,61 +396,86 @@ export default function TrackBookingScreen() {
                 📅 {activeBooking.scheduledDate || "Today"} • {activeBooking.scheduledTime || "Immediate Visit"}
               </Text>
             </View>
+            {canCancel && (
+              <TouchableOpacity
+                onPress={handleCancelBooking}
+                style={{
+                  marginTop: 10,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  alignSelf: "flex-start",
+                  backgroundColor: "#ffffff",
+                  borderWidth: 1,
+                  borderColor: "#fca5a5",
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  borderRadius: 10,
+                  gap: 5,
+                }}
+              >
+                <XCircle size={13} color="#dc2626" />
+                <Text style={{ color: "#dc2626", fontWeight: "800", fontSize: 12 }}>Cancel Booking</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
-          {/* OTP Verification Box */}
-          {activeBooking.status !== "COMPLETED" && (
+          {/* OTP Verification Box - ONLY when real partner assigned */}
+          {partnerName && activeBooking.status !== "COMPLETED" && activeBooking.status !== "CANCELLED" && activeBooking.otp && (
             <View style={styles.otpCard}>
               <View style={styles.otpLeft}>
-                <ShieldCheck size={22} color="#ef4444" />
+                <ShieldCheck size={22} color="#16a34a" />
                 <View style={styles.otpTexts}>
                   <Text style={styles.otpTitle}>Start-Service Verification OTP</Text>
                   <Text style={styles.otpSubtitle}>Share with partner upon doorstep arrival</Text>
                 </View>
               </View>
-              <Text style={styles.otpCode}>{activeBooking.otp || "Pending"}</Text>
+              <Text style={[styles.otpCode, { color: "#15803d" }]}>{activeBooking.otp}</Text>
             </View>
           )}
 
-          {/* Driver Name, Vehicle No, Rating (4.9 ⭐), and Call Button */}
-          <View style={styles.driverProfileCard}>
-            <View style={styles.driverInfoRow}>
-              <View style={styles.driverAvatar}>
-                <Bike size={22} color="#ef4444" />
-              </View>
-              <View style={{ marginLeft: 12, flex: 1 }}>
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Text style={styles.driverName}>{activeBooking.providerName || "Verified Service Professional"}</Text>
-                  <View style={styles.ratingBadge}>
-                    <Star size={11} color="#f59e0b" fill="#f59e0b" />
-                    <Text style={styles.ratingText}>{partnerRating}</Text>
-                  </View>
+          {/* Real Driver/Technician Card - strictly hidden until Admin assigns */}
+          {partnerName && activeBooking.status !== "CANCELLED" && (
+            <View style={styles.driverProfileCard}>
+              <View style={styles.driverInfoRow}>
+                <View style={styles.driverAvatar}>
+                  <Bike size={22} color="#ef4444" />
                 </View>
-                <Text style={styles.vehicleNoText}>Vehicle: {vehicleNo} • Verified</Text>
-                <Text style={styles.phoneSubtext}>{activeBooking.providerPhone || "+91 73520 82614"}</Text>
+                <View style={{ marginLeft: 12, flex: 1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <Text style={styles.driverName}>{partnerName}</Text>
+                    <View style={styles.ratingBadge}>
+                      <Star size={11} color="#f59e0b" fill="#f59e0b" />
+                      <Text style={styles.ratingText}>{partnerRating}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.vehicleNoText}>Vehicle: {vehicleNo} • Verified</Text>
+                  {partnerPhone ? <Text style={styles.phoneSubtext}>{partnerPhone}</Text> : null}
+                </View>
+              </View>
+
+              {/* Contact Action Buttons */}
+              <View style={styles.contactButtonsRow}>
+                {partnerPhone ? (
+                  <TouchableOpacity
+                    onPress={handleCallProvider}
+                    style={styles.callPartnerBtn}
+                    activeOpacity={0.85}
+                  >
+                    <Phone size={18} color="#ffffff" style={{ marginRight: 6 }} />
+                    <Text style={styles.callPartnerText}>Call Partner</Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                <TouchableOpacity
+                  onPress={() => setChatVisible(true)}
+                  style={styles.chatPartnerBtn}
+                  activeOpacity={0.85}
+                >
+                  <MessageSquare size={18} color="#ef4444" />
+                </TouchableOpacity>
               </View>
             </View>
-
-            {/* Contact Action Buttons */}
-            <View style={styles.contactButtonsRow}>
-              <TouchableOpacity
-                onPress={handleCallProvider}
-                style={styles.callPartnerBtn}
-                activeOpacity={0.85}
-              >
-                <Phone size={18} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.callPartnerText}>Call Partner</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setChatVisible(true)}
-                style={styles.chatPartnerBtn}
-                activeOpacity={0.85}
-              >
-                <MessageSquare size={18} color="#ef4444" />
-              </TouchableOpacity>
-            </View>
-          </View>
+          )}
 
           {/* Doorstep Direct UPI Payment Card */}
           <View style={styles.paymentTriggerCard}>

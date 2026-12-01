@@ -1,12 +1,14 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export type OrderStatus =
+  | "AWAITING_APPROVAL"
   | "PENDING_ADMIN_APPROVAL"
   | "APPROVED"
   | "ASSIGNED"
   | "PENDING"
   | "ACCEPTED"
   | "PREPARING"
+  | "PACKED"
   | "READY_FOR_PICKUP"
   | "OUT_FOR_DELIVERY"
   | "DELIVERED"
@@ -133,18 +135,20 @@ const OrderSchema: Schema = new Schema(
     status: {
       type: String,
       enum: [
+        "AWAITING_APPROVAL",
         "PENDING_ADMIN_APPROVAL",
         "APPROVED",
         "ASSIGNED",
         "PENDING",
         "ACCEPTED",
         "PREPARING",
+        "PACKED",
         "READY_FOR_PICKUP",
         "OUT_FOR_DELIVERY",
         "DELIVERED",
         "CANCELLED",
       ],
-      default: "PENDING_ADMIN_APPROVAL",
+      default: "AWAITING_APPROVAL",
       index: true,
     },
     assignedPartner: {

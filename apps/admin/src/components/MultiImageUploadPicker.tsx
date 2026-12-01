@@ -3,10 +3,8 @@ import {
   UploadCloud,
   Image as ImageIcon,
   X,
-  Link as LinkIcon,
   Check,
   Star,
-  Plus,
   Trash2,
   ChevronLeft,
   ChevronRight,
@@ -89,12 +87,10 @@ export default function MultiImageUploadPicker({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
   const [uploadError, setUploadError] = useState("");
-  const [urlInput, setUrlInput] = useState("");
-  const [activeTab, setActiveTab] = useState<"UPLOAD" | "URL">("UPLOAD");
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+  const processFiles = async (files: File[]) => {
     if (files.length === 0) return;
 
     if (images.length + files.length > maxImages) {
@@ -115,7 +111,6 @@ export default function MultiImageUploadPicker({
     setUploadProgress(`Compressing & Uploading ${files.length} photo(s)...`);
 
     try {
-      // 1. Fetch signature or unsigned preset configuration
       let signatureData: any = null;
       try {
         const { data } = await apiClient.post("/media/cloudinary-signature");
@@ -129,20 +124,17 @@ export default function MultiImageUploadPicker({
       const activeCloud = signatureData?.cloudName || CLOUD_NAME;
       const activePreset = signatureData?.uploadPreset || UPLOAD_PRESET;
 
-      // 2. Upload all images concurrently via Promise.all
-      const uploadPromises = files.map(async (file, index) => {
+      const uploadPromises = files.map(async (file) => {
         const compressedBlob = await compressImageFile(file);
         const formData = new FormData();
         formData.append("file", compressedBlob, file.name);
 
         if (signatureData?.signature) {
-          // Signed upload
           formData.append("api_key", signatureData.apiKey || API_KEY);
           formData.append("timestamp", String(signatureData.timestamp));
           formData.append("folder", signatureData.folder || "inisha/catalog");
           formData.append("signature", signatureData.signature);
         } else {
-          // Unsigned preset upload
           formData.append("upload_preset", activePreset);
           formData.append("folder", "inisha/catalog");
         }
@@ -160,7 +152,6 @@ export default function MultiImageUploadPicker({
           return result.secure_url as string;
         }
 
-        // Fallback: Read as optimized Base64 data URL
         return new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
@@ -185,15 +176,18 @@ export default function MultiImageUploadPicker({
     }
   };
 
-  const handleAddUrl = () => {
-    const trimmed = urlInput.trim();
-    if (!trimmed) return;
-    if (images.length >= maxImages) {
-      alert(`Maximum of ${maxImages} images allowed.`);
-      return;
-    }
-    onChange([...images, trimmed]);
-    setUrlInput("");
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    await processFiles(files);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (uploading) return;
+    const files = Array.from(e.dataTransfer.files || []);
+    await processFiles(files);
   };
 
   const handleRemoveImage = async (indexToRemove: number) => {
@@ -248,31 +242,6 @@ export default function MultiImageUploadPicker({
             {images.length}/{maxImages} Photos uploaded • First image is the Main Cover
           </span>
         </div>
-
-        <div className="flex bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">
-          <button
-            type="button"
-            onClick={() => setActiveTab("UPLOAD")}
-            className={`px-2.5 py-1 rounded-md transition ${
-              activeTab === "UPLOAD"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            📁 Device Files
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("URL")}
-            className={`px-2.5 py-1 rounded-md transition ${
-              activeTab === "URL"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            🔗 Web URL
-          </button>
-        </div>
       </div>
 
       <input
@@ -286,51 +255,45 @@ export default function MultiImageUploadPicker({
 
       {/* Upload Box if under limit */}
       {images.length < maxImages && (
-        <>
-          {activeTab === "UPLOAD" ? (
-            <div
-              onClick={() => !uploading && fileInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-2xl p-4 flex flex-col items-center justify-center cursor-pointer transition ${
-                uploading
-                  ? "bg-red-50/40 border-red-300 cursor-not-allowed"
-                  : "border-slate-300 hover:border-red-500 bg-slate-50 hover:bg-red-50/20"
-              }`}
-            >
-              <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center mb-1.5">
-                {uploading ? (
-                  <Loader2 size={20} className="animate-spin" />
-                ) : (
-                  <UploadCloud size={20} />
-                )}
-              </div>
-              <span className="text-xs font-black text-slate-800">
-                {uploading
-                  ? uploadProgress || "Uploading images to Cloudinary..."
-                  : "Click to select 3–5 high-res product photos"}
-              </span>
-              <span className="text-[10px] text-slate-500 mt-0.5">
-                High-Speed Cloudinary Upload Preset (PNG, JPG, WebP)
-              </span>
-            </div>
-          ) : (
-            <div className="flex gap-2">
-              <input
-                type="url"
-                placeholder="https://images.unsplash.com/photo-..."
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-red-500"
-              />
-              <button
-                type="button"
-                onClick={handleAddUrl}
-                className="bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1"
-              >
-                <Plus size={14} /> Add
-              </button>
-            </div>
-          )}
-        </>
+        <div
+          onClick={() => !uploading && fileInputRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!uploading) setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+          }}
+          onDrop={handleDrop}
+          className={`border-2 border-dashed rounded-2xl p-4 flex flex-col items-center justify-center cursor-pointer transition ${
+            uploading
+              ? "bg-red-50/40 border-red-300 cursor-not-allowed"
+              : isDragging
+              ? "bg-red-50 border-red-500 scale-[1.01]"
+              : "border-slate-300 hover:border-red-500 bg-slate-50 hover:bg-red-50/20"
+          }`}
+        >
+          <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center mb-1.5">
+            {uploading ? (
+              <Loader2 size={20} className="animate-spin" />
+            ) : (
+              <UploadCloud size={20} />
+            )}
+          </div>
+          <span className="text-xs font-black text-slate-800">
+            {uploading
+              ? uploadProgress || "Uploading images to Cloudinary..."
+              : isDragging
+              ? "Drop photos here to upload"
+              : "Click or drag & drop product photos from your device"}
+          </span>
+          <span className="text-[10px] text-slate-500 mt-0.5">
+            Direct Cloudinary Upload (PNG, JPG, WebP)
+          </span>
+        </div>
       )}
 
       {/* Uploaded Gallery Grid */}

@@ -33,6 +33,7 @@ import {
   Building2,
 } from "lucide-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
+import { apiClient } from "../../api/apiClient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // ==========================================

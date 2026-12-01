@@ -23,6 +23,7 @@ import {
   Star,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
+import ImageUploadPicker from "../components/ImageUploadPicker";
 
 interface ShopItem {
   _id?: string;
@@ -999,16 +1000,20 @@ export default function ShopsManagementPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Logo Image URL
-                  </label>
-                  <input
-                    type="text"
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <ImageUploadPicker
+                    label="Shop Logo *"
                     value={formData.logoUrl || ""}
-                    onChange={(e) => setFormData({ ...formData, logoUrl: e.target.value })}
-                    placeholder="https://..."
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    onChange={(url) => setFormData({ ...formData, logoUrl: url })}
+                    placeholderText="Upload Shop Logo from Gallery / File Manager"
+                    accept="image/*"
+                  />
+                  <ImageUploadPicker
+                    label="Shop Cover Banner"
+                    value={formData.coverImageUrl || ""}
+                    onChange={(url) => setFormData({ ...formData, coverImageUrl: url })}
+                    placeholderText="Upload Cover Banner Photo"
+                    accept="image/*"
                   />
                 </div>
 
@@ -1111,18 +1116,13 @@ export default function ShopsManagementPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      License / KYC Document Link (PDF or Image URL)
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.licenseDocumentUrl || ""}
-                      onChange={(e) => setFormData({ ...formData, licenseDocumentUrl: e.target.value })}
-                      placeholder="https://..."
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm"
-                    />
-                  </div>
+                  <ImageUploadPicker
+                    label="License / KYC Document (Image or PDF)"
+                    value={formData.licenseDocumentUrl || ""}
+                    onChange={(url) => setFormData({ ...formData, licenseDocumentUrl: url })}
+                    placeholderText="Upload FSSAI / GST / Shop License (JPG, PNG, PDF)"
+                    accept="image/*,.pdf"
+                  />
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">

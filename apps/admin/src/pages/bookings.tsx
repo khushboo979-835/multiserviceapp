@@ -73,69 +73,12 @@ export default function BookingsManagementPage() {
 
   const unsubRef = useRef<Unsubscribe | null>(null);
 
-  // 1. Fast On-Demand Bookings Loader (Eliminates continuous channel ping loops)
-  const fetchBookings = async () => {
+  // 1. Primary Single Source of Truth Loader (MongoDB + Firestore fallback)
+  const fetchBookings = async (silent = false) => {
     try {
-      const snap = await getDocs(query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(50)));
-      const list: BookingItem[] = [];
-      snap.forEach((docSnap) => {
-        const data = docSnap.data();
-        const svcTitle = data.serviceName || data.serviceTitle || data.category || "Doorstep Service";
-        // Exclude physical store orders that accidentally leaked into bookings
-        if (svcTitle.includes("Quick Delivery") || data.categoryId === "INSHA_STORE" || data.shopId) {
-          return;
-        }
-
-        const resolvedAddr =
-          data.selectedAddress?.formattedAddress ||
-          data.address ||
-          data.serviceAddress ||
-          data.location?.address ||
-          "Sultanganj, Bhagalpur";
-
-        list.push({
-          id: docSnap.id,
-          bookingId: data.bookingId || `BK-${docSnap.id.slice(-6).toUpperCase()}`,
-          customerName: data.customerName || data.user?.name || data.customer?.name || "Customer",
-          customerPhone: data.customerPhone || data.user?.phone || data.customer?.phone || "+91 9876543210",
-          customerAddress: resolvedAddr,
-          serviceTitle: svcTitle,
-          category: data.category || "Home Services",
-          scheduledDate: data.scheduledDate || data.date || "",
-          scheduledTime: data.scheduledTime || data.timeSlot || data.slot || "",
-          partnerName: data.providerName || data.partnerName || (data.assignedPartner ? data.assignedPartner.name : null),
-          partnerPhone: data.providerPhone || data.partnerPhone || null,
-          partnerId: data.providerId || data.partnerId || null,
-          amount: Number(data.pricing?.finalAmount || data.amount || 499),
-          convenienceFee: Number(data.convenienceFee || 29),
-          discount: Number(data.discount || 0),
-          paymentMethod: data.paymentMethod || "CASH_AFTER_SERVICE",
-          paymentStatus: data.paymentStatus || "PENDING",
-          status: (data.status || "PLACED").toUpperCase(),
-          otp: data.otp || data.startServiceOtp || "4821",
-          createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : data.createdAt || Date.now(),
-          notes: data.notes || data.specialInstructions || "",
-        });
-      });
-
-      if (list.length > 0) {
-        setBookings(list);
-        setLoading(false);
-      } else {
-        await fetchBackendBookings();
-      }
-    } catch (err) {
-      console.warn("Firestore fetch notice, using backend:", err);
-      await fetchBackendBookings();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchBackendBookings = async () => {
-    try {
-      const res = await apiClient.get("/bookings/admin/all");
-      if (res.data?.bookings && res.data.bookings.length > 0) {
+      if (!silent) setLoading(true);
+      const res = await apiClient.get("/admin/bookings").catch(() => apiClient.get("/bookings/admin/all"));
+      if (res.data?.bookings && Array.isArray(res.data.bookings)) {
         const backendList: BookingItem[] = res.data.bookings
           .filter((b: any) => {
             const title = b.serviceTitle || b.serviceName || "";
@@ -145,56 +88,109 @@ export default function BookingsManagementPage() {
             id: b._id || b.id,
             bookingId: b.bookingId || `BK-${String(b._id || b.id).slice(-6).toUpperCase()}`,
             customerName: b.customerName || "Customer",
-            customerPhone: b.customerPhone || "+91 9876543210",
-            customerAddress: b.selectedAddress?.formattedAddress || b.address || "Sultanganj, Bhagalpur",
+            customerPhone: b.customerPhone || "",
+            customerAddress: b.selectedAddress?.formattedAddress || b.address || "Bhagalpur",
             serviceTitle: b.serviceTitle || b.serviceName || "Doorstep Service",
-            category: b.category || "Home Services",
+            category: b.categoryId || b.category || "Home Services",
             scheduledDate: b.scheduledDate || b.date || "",
             scheduledTime: b.scheduledTime || b.timeSlot || b.slot || "",
-            partnerName: b.providerName || b.partnerName || null,
-            partnerPhone: b.providerPhone || b.partnerPhone || null,
-            partnerId: b.providerId || b.partnerId || null,
+            partnerName: b.assignedPartner?.name || b.providerName || b.partnerName || null,
+            partnerPhone: b.assignedPartner?.phone || b.providerPhone || b.partnerPhone || null,
+            partnerId: b.assignedPartner?.id || b.providerId || b.partnerId || null,
             amount: Number(b.amount || b.pricing?.finalAmount || 499),
             convenienceFee: Number(b.convenienceFee || 29),
             discount: Number(b.discount || 0),
             paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
             paymentStatus: b.paymentStatus || "PENDING",
-            status: (b.status || "PLACED").toUpperCase(),
-            otp: b.startServiceOtp || b.otp || "4821",
+            status: (b.status || "AWAITING_APPROVAL").toUpperCase(),
+            otp: b.startServiceOtp || b.otp || "",
             createdAt: typeof b.createdAt === "string" ? new Date(b.createdAt).getTime() : b.createdAt || Date.now(),
             notes: b.notes || "",
           }));
         setBookings(backendList);
+        return;
       }
-    } catch (e) {
-      console.warn("Backend bookings fallback:", e);
+
+      const snap = await getDocs(query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(50)));
+      const list: BookingItem[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data();
+        const svcTitle = data.serviceName || data.serviceTitle || data.category || "Doorstep Service";
+        if (svcTitle.includes("Quick Delivery") || data.categoryId === "INSHA_STORE" || data.shopId) {
+          return;
+        }
+        const resolvedAddr =
+          data.selectedAddress?.formattedAddress ||
+          data.address ||
+          data.serviceAddress ||
+          data.location?.address ||
+          "Bhagalpur";
+
+        list.push({
+          id: docSnap.id,
+          bookingId: data.bookingId || `BK-${docSnap.id.slice(-6).toUpperCase()}`,
+          customerName: data.customerName || data.user?.name || "Customer",
+          customerPhone: data.customerPhone || data.user?.phone || "",
+          customerAddress: resolvedAddr,
+          serviceTitle: svcTitle,
+          category: data.category || "Home Services",
+          scheduledDate: data.scheduledDate || data.date || "",
+          scheduledTime: data.scheduledTime || data.timeSlot || data.slot || "",
+          partnerName: data.assignedPartner?.name || data.providerName || data.partnerName || null,
+          partnerPhone: data.assignedPartner?.phone || data.providerPhone || data.partnerPhone || null,
+          partnerId: data.assignedPartner?.id || data.providerId || data.partnerId || null,
+          amount: Number(data.pricing?.finalAmount || data.amount || 499),
+          convenienceFee: Number(data.convenienceFee || 29),
+          discount: Number(data.discount || 0),
+          paymentMethod: data.paymentMethod || "CASH_AFTER_SERVICE",
+          paymentStatus: data.paymentStatus || "PENDING",
+          status: (data.status || "AWAITING_APPROVAL").toUpperCase(),
+          otp: data.otp || data.startServiceOtp || "",
+          createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : data.createdAt || Date.now(),
+          notes: data.notes || data.specialInstructions || "",
+        });
+      });
+      setBookings(list);
+    } catch (err) {
+      console.warn("Bookings fetch notice:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
-  useEffect(() => {
-    fetchBookings();
-    fetchProviders();
-  }, []);
-
-
   const fetchProviders = async () => {
     try {
-      // Fetch available registered technicians & delivery partners from Admin API
-      const res = await apiClient.get("/admin/delivery-partners").catch(() => null);
-      const partnersList = res?.data?.deliveryPartners || res?.data?.partners || [];
-      if (Array.isArray(partnersList) && partnersList.length > 0) {
-        const list = partnersList.map((p: any) => ({
-          id: p.partnerId || p._id || p.id,
-          name: p.name || "Technician",
-          phone: p.phone || "",
-        }));
-        setProviders(list);
-        return;
-      }
-      setProviders([]);
-    } catch (err) {
+      const [dpRes, provRes] = await Promise.all([
+        apiClient.get("/admin/delivery-partners").catch(() => null),
+        apiClient.get("/admin/providers").catch(() => null),
+      ]);
+      const dpList = dpRes?.data?.deliveryPartners || dpRes?.data?.partners || [];
+      const provList = provRes?.data?.providers || [];
+
+      const combined = [
+        ...(Array.isArray(provList)
+          ? provList.map((p: any) => ({
+              id: p.partnerId || p._id || p.id,
+              name: p.name || "Technician",
+              phone: p.phone || "",
+            }))
+          : []),
+        ...(Array.isArray(dpList)
+          ? dpList.map((p: any) => ({
+              id: p.partnerId || p._id || p.id,
+              name: `${p.name} (${p.vehicleType || "Rider"})`,
+              phone: p.phone || "",
+            }))
+          : []),
+      ];
+
+      // Deduplicate by id
+      const uniqueMap = new Map<string, { id: string; name: string; phone: string }>();
+      combined.forEach((item) => {
+        if (item.id && !uniqueMap.has(item.id)) uniqueMap.set(item.id, item);
+      });
+      setProviders(Array.from(uniqueMap.values()));
+    } catch {
       setProviders([]);
     }
   };
@@ -235,8 +231,27 @@ export default function BookingsManagementPage() {
   };
 
   useEffect(() => {
-    fetchBookings();
+    fetchBookings(false);
     fetchProviders();
+
+    const interval = setInterval(() => {
+      fetchBookings(true);
+    }, 5000);
+
+    let socket: any = null;
+    try {
+      const ioClient = require("socket.io-client");
+      const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+      socket = ioClient.io(socketUrl, { transports: ["websocket", "polling"] });
+      socket.on("admin:booking:new", () => fetchBookings(true));
+      socket.on("booking:status_update", () => fetchBookings(true));
+      socket.on("booking:status-changed", () => fetchBookings(true));
+    } catch {}
+
+    return () => {
+      clearInterval(interval);
+      socket?.disconnect();
+    };
   }, []);
 
   // Update Status with full backend audit & timeline persistence
@@ -283,13 +298,17 @@ export default function BookingsManagementPage() {
     if (!partner) return;
 
     try {
-      // 1. Call Backend REST API for dispatch & push trigger
+      // 1. Call Backend REST API for dispatch & OTP generation
+      let assignedOtp = selectedBooking.otp || "";
       try {
-        await apiClient.post(`/bookings/${selectedBooking.id}/assign-partner`, {
+        const res = await apiClient.post(`/bookings/${selectedBooking.id}/assign-partner`, {
           partnerId: partner.id,
           partnerName: partner.name,
           partnerPhone: partner.phone,
         });
+        if (res.data?.otp || res.data?.booking?.startServiceOtp) {
+          assignedOtp = res.data.otp || res.data.booking.startServiceOtp;
+        }
       } catch (apiErr) {
         console.warn("Backend assign notice:", apiErr);
       }
@@ -303,6 +322,7 @@ export default function BookingsManagementPage() {
           partnerId: partner.id,
           partnerName: partner.name,
           partnerPhone: partner.phone,
+          otp: assignedOtp,
           status: "ASSIGNED",
           assignedAt: Date.now(),
         });
@@ -318,6 +338,7 @@ export default function BookingsManagementPage() {
                 partnerId: partner.id,
                 partnerName: partner.name,
                 partnerPhone: partner.phone,
+                otp: assignedOtp,
                 status: "ASSIGNED",
               }
             : b
@@ -332,6 +353,7 @@ export default function BookingsManagementPage() {
                 partnerId: partner.id,
                 partnerName: partner.name,
                 partnerPhone: partner.phone,
+                otp: assignedOtp,
                 status: "ASSIGNED",
               }
             : null
@@ -348,11 +370,14 @@ export default function BookingsManagementPage() {
   const getStatusBadge = (status: string) => {
     const s = (status || "").toUpperCase();
     switch (s) {
+      case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
+      case "PENDING":
+      case "PLACED":
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-300">
             <Clock size={10} />
-            PENDING APPROVAL
+            AWAITING APPROVAL
           </span>
         );
       case "APPROVED":
@@ -583,11 +608,11 @@ export default function BookingsManagementPage() {
                         <span className="font-mono text-red-600 font-black bg-red-50 px-2 py-1 rounded-lg border border-red-200 whitespace-nowrap">
                           {b.bookingId}
                         </span>
-                        {b.otp && (
+                        {b.otp ? (
                           <div className="text-[10px] text-slate-400 font-mono mt-1">
                             OTP: <span className="font-bold text-slate-700">{b.otp}</span>
                           </div>
-                        )}
+                        ) : null}
                       </td>
                       <td className="py-3.5 px-3 max-w-xs">
                         <div className="text-slate-900 font-bold">{b.customerName}</div>
@@ -652,7 +677,7 @@ export default function BookingsManagementPage() {
                       </td>
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         {getStatusBadge(b.status)}
-                        {b.status === "PENDING_ADMIN_APPROVAL" && (
+                        {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes((b.status || "").toUpperCase()) && (
                           <div className="flex gap-1.5 mt-1.5">
                             <button
                               onClick={() => handleApproveBooking(b.id || b.bookingId)}
@@ -709,7 +734,7 @@ export default function BookingsManagementPage() {
             </div>
 
             {/* Admin Approval Decision Box */}
-            {selectedBooking.status === "PENDING_ADMIN_APPROVAL" && (
+            {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes((selectedBooking.status || "").toUpperCase()) && (
               <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 space-y-2.5 text-xs">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-amber-600" />

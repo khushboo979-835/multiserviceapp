@@ -239,77 +239,7 @@ export const getAdminTransactions = async (req: Request, res: Response) => {
       ];
     }
 
-    let transactions = await Transaction.find(query).sort({ createdAt: -1 }).catch(() => []);
-
-    // If no transactions yet, provide seeded master ledger records
-    if (!transactions || transactions.length === 0) {
-      transactions = [
-        {
-          _id: "tx_1",
-          transactionId: "txn_1740998412",
-          bookingId: "bk_98234",
-          customerId: "usr_9812",
-          customerName: "Amrita Sen",
-          customerPhone: "+91 98765 43210",
-          providerId: "INP-8842",
-          providerName: "Rohan Sharma",
-          amount: 1599,
-          upiId: "7352082614-3@ybl",
-          merchantName: "Inisha City Service",
-          utrNumber: "402891827364",
-          status: "VERIFIED",
-          paymentMethod: "UPI",
-          commissionRate: 15,
-          commissionAmount: 240,
-          providerPayout: 1359,
-          verifiedAt: new Date(Date.now() - 3600000),
-          verifiedBy: "Admin",
-          createdAt: new Date(Date.now() - 7200000),
-        } as any,
-        {
-          _id: "tx_2",
-          transactionId: "txn_1740997109",
-          bookingId: "bk_10923",
-          customerId: "usr_3312",
-          customerName: "Vivek Sharma",
-          customerPhone: "+91 98111 22334",
-          providerId: "INP-8842",
-          providerName: "Rohan Sharma",
-          amount: 2359,
-          upiId: "7352082614-3@ybl",
-          merchantName: "Inisha City Service",
-          utrNumber: "402899120934",
-          status: "VERIFIED",
-          paymentMethod: "UPI",
-          commissionRate: 15,
-          commissionAmount: 354,
-          providerPayout: 2005,
-          verifiedAt: new Date(Date.now() - 14400000),
-          verifiedBy: "Admin",
-          createdAt: new Date(Date.now() - 18000000),
-        } as any,
-        {
-          _id: "tx_3",
-          transactionId: "txn_1740999551",
-          bookingId: "bk_84712",
-          customerId: "usr_7721",
-          customerName: "Megha Rao",
-          customerPhone: "+91 99887 66554",
-          providerId: "INP-9912",
-          providerName: "Amit Kumar Verma",
-          amount: 1299,
-          upiId: "7352082614-3@ybl",
-          merchantName: "Inisha City Service",
-          utrNumber: "402878192301",
-          status: "PENDING",
-          paymentMethod: "UPI",
-          commissionRate: 15,
-          commissionAmount: 195,
-          providerPayout: 1104,
-          createdAt: new Date(Date.now() - 900000),
-        } as any,
-      ];
-    }
+    const transactions = await Transaction.find(query).sort({ createdAt: -1 }).catch(() => []);
 
     // Calculate Summary KPIs
     const totalGmv = transactions.reduce((sum, t) => sum + (t.amount || 0), 0);

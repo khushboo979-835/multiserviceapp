@@ -336,7 +336,6 @@ export default function CustomerHomeScreen() {
   const handleFormSubmit = async (formValues: Record<string, any>) => {
     setBookingLoading(true);
     const newBookingId = `bk_${Math.floor(100000 + Math.random() * 900000)}`;
-    const generatedOtp = `${Math.floor(1000 + Math.random() * 9000)}`;
     const defaultAddr = liveLocation || LocationService.getFallbackLocation();
     const chosenServiceName =
       selectedSubcategory?.name ||
@@ -367,12 +366,13 @@ export default function CustomerHomeScreen() {
       serviceTitle: chosenServiceName,
       formValues: formValues,
       selectedAddress: resolvedAddress,
-      status: "PLACED" as any,
+      status: "AWAITING_APPROVAL",
       providerId: undefined,
       providerName: undefined,
       providerPhone: undefined,
       providerVehicle: undefined,
-      otp: generatedOtp,
+      assignedPartner: null,
+      otp: "",
       paymentMethod: chosenPaymentMethod,
       paymentStatus: "PENDING",
       pricing: {
@@ -386,9 +386,9 @@ export default function CustomerHomeScreen() {
       },
       timeline: [
         {
-          status: "PLACED",
+          status: "AWAITING_APPROVAL",
           timestamp: new Date().toISOString(),
-          note: "Doorstep Booking Placed & Confirmed. Awaiting technician assignment.",
+          note: "Doorstep Booking Placed. Waiting for Admin Approval.",
         },
       ],
       scheduledDate: formValues.preferred_date || new Date().toISOString().split("T")[0],
@@ -398,72 +398,69 @@ export default function CustomerHomeScreen() {
     };
 
     try {
-      // 1. Instantly save booking in local store so tracking screen renders immediately
+      // 1. Save to MongoDB Atlas via authenticated apiClient
+      let persistedBookingId = newBookingId;
+      try {
+        const res = await apiClient.post("/bookings", newBooking);
+        if (res.data?.success && res.data.booking) {
+          const b = res.data.booking;
+          persistedBookingId = b.bookingId || b._id || newBookingId;
+          newBooking.id = persistedBookingId;
+          (newBooking as any).bookingId = persistedBookingId;
+        }
+      } catch (apiErr) {
+        console.warn("Backend booking dispatch sync:", apiErr);
+      }
+
+      // 2. Save booking in local store
       setActiveBooking(newBooking);
       addBookingToHistory(newBooking);
 
-      // 2. Immediately close modal and stop loading so button NEVER stays stuck spinning
+      // 3. Close modal & stop loading
       setIsFormOpen(false);
       setSelectedSubcategory(null);
       setSelectedCategory(null);
       setBookingLoading(false);
 
-      // 3. Guaranteed immediate navigation to Live Tracking screen
+      // 4. Navigate to Live Tracking screen
       setTimeout(() => {
         try {
-          router.push(`/(customer)/track-booking/${newBookingId}` as any);
+          router.push(`/(customer)/track-booking/${persistedBookingId}` as any);
         } catch {
-          try {
-            router.push(`/track-booking/${newBookingId}` as any);
-          } catch {
-            router.push({
-              pathname: "/(customer)/track-booking/[id]",
-              params: { id: newBookingId },
-            } as any);
-          }
+          router.push({
+            pathname: "/(customer)/track-booking/[id]",
+            params: { id: persistedBookingId },
+          } as any);
         }
       }, 50);
 
-      // 4. Non-blocking background Firestore sync for Admin Live Dashboard
+      // 5. Non-blocking Firestore mirror for real-time listeners
       try {
-        setDoc(doc(db, "bookings", newBookingId), {
+        setDoc(doc(db, "bookings", persistedBookingId), {
           ...newBooking,
-          bookingId: `BK-${newBookingId.replace("bk_", "").toUpperCase()}`,
+          bookingId: persistedBookingId,
           serviceName: chosenServiceName,
           serviceTitle: chosenServiceName,
           amount: newBooking.pricing.finalAmount,
           customerName: newBooking.customerName,
           customerPhone: newBooking.customerPhone,
           address: resolvedAddress.formattedAddress,
-          status: "PLACED",
+          status: "AWAITING_APPROVAL",
           providerId: null,
           providerName: null,
+          assignedPartner: null,
+          otp: "",
           paymentMethod: chosenPaymentMethod,
           paymentStatus: "PENDING",
           createdAt: Date.now(),
-        }).catch((fsErr) => {
-          console.warn("Firestore booking sync notice:", fsErr);
-        });
-      } catch (fsErr) {
-        console.warn("Firestore booking sync notice:", fsErr);
-      }
+        }).catch(() => {});
+      } catch {}
 
-      // 5. Asynchronous background persistence to MongoDB Atlas
-      const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-      fetch(`${API_URL}/bookings`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(user?.token ? { Authorization: `Bearer ${user.token}` } : {}),
-        },
-        body: JSON.stringify(newBooking),
-      }).catch((apiErr) => console.warn("Backend booking dispatch sync:", apiErr));
-
-      // 6. Dispatch live socket event for real-time admin broadcast
+      // 6. Dispatch live socket event
       try {
         const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
-        const io = require("socket.io-client").io;
-        const socket = io(socketUrl, { transports: ["websocket"], autoConnect: true });
+        const ioClient = require("socket.io-client").io;
+        const socket = ioClient(socketUrl, { transports: ["websocket"], autoConnect: true });
         socket.emit("booking:create", newBooking);
       } catch {}
     } catch (err) {
@@ -1325,7 +1322,19 @@ export default function CustomerHomeScreen() {
         visible={isLocationModalOpen}
         onClose={() => setIsLocationModalOpen(false)}
         currentLocation={liveLocation}
-        onSelectLocation={(loc) => setLiveLocation(loc)}
+        onSelectLocation={(loc) => {
+          setLiveLocation(loc);
+          if (loc.city) setSelectedCity(loc.city);
+          if (loc.formattedAddress) {
+            const AsyncStorage = require("@react-native-async-storage/async-storage").default;
+            AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});
+            AsyncStorage.setItem("@user_selected_city", loc.city || "Bhagalpur").catch(() => {});
+            useAuthStore.getState().updateUser({
+              address: loc.formattedAddress,
+              city: loc.city || selectedCity,
+            });
+          }
+        }}
       />
 
       <AIChatSupportModal

@@ -11,6 +11,8 @@ import {
   Share,
   Platform,
   RefreshControl,
+  Linking,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -27,12 +29,14 @@ import {
   ChevronRight,
   ShieldCheck,
   X,
+  XCircle,
   Share2,
   Sparkles,
   Truck,
   RotateCcw,
 } from "lucide-react-native";
-import { useRouter, useFocusEffect } from "expo-router";
+import { useRouter, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { io } from "socket.io-client";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
@@ -45,14 +49,17 @@ const { width } = Dimensions.get("window");
 
 export default function OrdersScreen() {
   const router = useRouter();
-  const [activeSegment, setActiveSegment] = useState<"STORE" | "SERVICES">("STORE");
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [activeSegment, setActiveSegment] = useState<"STORE" | "SERVICES">(
+    params?.tab === "SERVICES" ? "SERVICES" : "STORE"
+  );
   const { user } = useAuthStore();
   const { orders, setOrders } = useCartStore();
   const { bookingHistory, activeBooking } = useBookingStore();
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<StoreOrder | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
 
-  const fetchMyData = useCallback(async () => {
+  const fetchMyData = useCallback(async (silent = false) => {
     if (!user) {
       setOrders([]);
       useBookingStore.getState().setBookingHistory([]);
@@ -60,44 +67,72 @@ export default function OrdersScreen() {
       return;
     }
 
-    setLoadingOrders(true);
+    if (!silent) setLoadingOrders(true);
     try {
       // 1. Fetch personal store orders strictly for authenticated customer
       const res = await apiClient.get("/orders/my-orders");
       if (res.data?.success && Array.isArray(res.data.orders)) {
-        const mappedOrders: StoreOrder[] = res.data.orders.map((o: any) => ({
-          id: o.orderId || o._id,
-          orderNumber: o.orderNumber || `IN-${o.orderId?.slice(-6) || "ORD"}`,
-          items: (o.items || []).map((it: any) => ({
-            product: {
-              id: it.productId,
-              name: it.name,
-              price: it.price,
-              originalPrice: it.originalPrice || it.price,
-              imageUrl: it.imageUrl || "",
-              category: "GENERAL",
-              categoryName: "Store",
-              unit: it.variant || "1 Unit",
-            },
-            quantity: it.quantity || 1,
-          })),
-          itemTotal: o.pricing?.subtotal || 0,
-          deliveryFee: o.pricing?.deliveryFee || 0,
-          discountAmount: o.pricing?.discount || 0,
-          giftWrapFee: o.pricing?.packagingFee || 0,
-          totalAmount: o.pricing?.total || 0,
-          status: o.status || "PLACED",
-          otp: o.deliveryInfo?.deliveryOtp || "---",
-          isGift: false,
-          deliveryAddress:
-            typeof o.deliveryAddress === "string"
-              ? o.deliveryAddress
-              : `${o.deliveryAddress?.street || ""}, ${o.deliveryAddress?.city || ""}`,
-          paymentMethod: o.paymentMethod || "COD",
-          paymentStatus: o.paymentStatus || "PENDING",
-          placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Recent",
-          estimatedDeliveryTime: o.estimatedDeliveryTime || "20-30 mins",
-        }));
+        const mappedOrders: StoreOrder[] = res.data.orders.map((o: any) => {
+          const partnerSrc = o.assignedPartner?.name
+            ? o.assignedPartner
+            : o.deliveryInfo?.partnerName
+            ? {
+                id: o.deliveryInfo.partnerId,
+                name: o.deliveryInfo.partnerName,
+                phone: o.deliveryInfo.partnerPhone || "",
+                vehicleNumber: o.deliveryInfo.partnerVehicle || "Verified Vehicle",
+                photoUrl: "",
+                rating: 4.9,
+              }
+            : null;
+
+          return {
+            id: o.orderId || o._id,
+            orderNumber: o.orderNumber || `IN-${o.orderId?.slice(-6) || "ORD"}`,
+            items: (o.items || []).map((it: any) => ({
+              product: {
+                id: it.productId,
+                name: it.name,
+                price: it.price,
+                originalPrice: it.originalPrice || it.price,
+                imageUrl: it.imageUrl || "",
+                category: "GENERAL",
+                categoryName: "Store",
+                unit: it.variant || "1 Unit",
+              },
+              quantity: it.quantity || 1,
+            })),
+            itemTotal: o.pricing?.subtotal || 0,
+            deliveryFee: o.pricing?.deliveryFee || 0,
+            discountAmount: o.pricing?.discount || 0,
+            giftWrapFee: o.pricing?.packagingFee || 0,
+            totalAmount: o.pricing?.total || 0,
+            status: o.status || "AWAITING_APPROVAL",
+            otp: o.deliveryInfo?.deliveryOtp || "",
+            isGift: false,
+            deliveryAddress:
+              typeof o.deliveryAddress === "string"
+                ? o.deliveryAddress
+                : `${o.deliveryAddress?.street || ""}, ${o.deliveryAddress?.city || ""}`,
+            paymentMethod: o.paymentMethod || "COD",
+            paymentStatus: o.paymentStatus || "PENDING",
+            deliveryPartner: partnerSrc
+              ? {
+                  id: partnerSrc.id || partnerSrc.partnerId,
+                  name: partnerSrc.name,
+                  phone: partnerSrc.phone || "",
+                  vehicleNumber: partnerSrc.vehicleNumber || "Verified Vehicle",
+                  photoUrl:
+                    partnerSrc.photoUrl ||
+                    partnerSrc.photo ||
+                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
+                  rating: Number(partnerSrc.rating) || 4.9,
+                }
+              : null,
+            placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Recent",
+            estimatedDeliveryTime: o.estimatedDeliveryTime || "Waiting for confirmation",
+          };
+        });
         setOrders(mappedOrders);
       } else {
         setOrders([]);
@@ -110,17 +145,93 @@ export default function OrdersScreen() {
       }
     } catch (err) {
       console.warn("Failed to fetch customer orders:", err);
-      setOrders([]);
     } finally {
-      setLoadingOrders(false);
+      if (!silent) setLoadingOrders(false);
     }
   }, [user]);
 
   useFocusEffect(
     useCallback(() => {
-      fetchMyData();
+      fetchMyData(false);
+
+      // 5-second real-time auto-refresh while viewing Orders
+      const poll = setInterval(() => {
+        fetchMyData(true);
+      }, 5000);
+
+      // Socket.io listener for instant status / partner push from Admin Portal
+      let socketClient: any = null;
+      try {
+        const socketUrl =
+          process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+        socketClient = io(socketUrl, { transports: ["websocket", "polling"], autoConnect: true });
+        socketClient.on("order:status_update", () => fetchMyData(true));
+        socketClient.on("order:status-changed", () => fetchMyData(true));
+        socketClient.on("booking:status_update", () => fetchMyData(true));
+        socketClient.on("booking:status-changed", () => fetchMyData(true));
+      } catch {}
+
+      return () => {
+        clearInterval(poll);
+        socketClient?.disconnect();
+      };
     }, [fetchMyData])
   );
+
+  const handleCancelOrder = (orderId: string, orderNumber: string) => {
+    Alert.alert(
+      "Cancel Order?",
+      `Are you sure you want to cancel order #${orderNumber}?`,
+      [
+        { text: "Keep Order", style: "cancel" },
+        {
+          text: "Yes, Cancel",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await apiClient.put(`/orders/${orderId}/cancel`, {
+                reason: "Cancelled by customer from app",
+              });
+              if (res.data?.success) {
+                useCartStore.getState().updateOrderStatus(orderId, "CANCELLED");
+                fetchMyData(true);
+                Alert.alert("Order Cancelled", `Order #${orderNumber} has been cancelled.`);
+              }
+            } catch (err: any) {
+              Alert.alert("Notice", err?.response?.data?.message || "Failed to cancel order.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleCancelBooking = (bookingId: string) => {
+    Alert.alert(
+      "Cancel Booking?",
+      "Are you sure you want to cancel this doorstep service booking?",
+      [
+        { text: "Keep Booking", style: "cancel" },
+        {
+          text: "Yes, Cancel",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await apiClient.put(`/bookings/${bookingId}/cancel`, {
+                reason: "Cancelled by customer from app",
+              });
+              if (res.data?.success) {
+                fetchMyData(true);
+                Alert.alert("Booking Cancelled", "Your service booking has been cancelled.");
+              }
+            } catch (err: any) {
+              Alert.alert("Notice", err?.response?.data?.message || "Failed to cancel booking.");
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleShareInvoice = async (order: StoreOrder) => {
     try {
@@ -223,8 +334,32 @@ export default function OrdersScreen() {
             </View>
           ) : (
             orders.map((order) => {
-              const isDelivered = order.status === "DELIVERED";
-              const isOut = order.status === "OUT_FOR_DELIVERY";
+              const st = String(order.status || "").toUpperCase();
+              const isAwaiting = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(st);
+              const isApprovedOnly = st === "APPROVED" || st === "ACCEPTED";
+              const isAssignedOrPacked = ["ASSIGNED", "PACKED", "PREPARING", "READY_FOR_PICKUP"].includes(st);
+              const isOut = st === "OUT_FOR_DELIVERY";
+              const isDelivered = st === "DELIVERED";
+              const isCancelled = st === "CANCELLED";
+              const canCancel = isAwaiting || st === "APPROVED";
+              const showOtpBanner =
+                !isCancelled &&
+                !isDelivered &&
+                !isAwaiting &&
+                Boolean(order.deliveryPartner) &&
+                Boolean(order.otp) &&
+                order.otp !== "---";
+
+              const getFriendlyStatus = () => {
+                if (isAwaiting) return "Waiting for Admin Approval";
+                if (st === "APPROVED") return "Approved by Admin";
+                if (st === "ASSIGNED") return "Partner Assigned";
+                if (st === "PACKED" || st === "PREPARING" || st === "READY_FOR_PICKUP") return "Packed & Ready";
+                if (isOut) return "Out for Delivery";
+                if (isDelivered) return "Delivered";
+                if (isCancelled) return "Cancelled";
+                return st.replace(/_/g, " ");
+              };
 
               return (
                 <View key={order.id} style={styles.orderCard}>
@@ -239,6 +374,8 @@ export default function OrdersScreen() {
                         styles.statusBadge,
                         isDelivered
                           ? styles.statusDelivered
+                          : isCancelled
+                          ? styles.statusCancelled
                           : styles.statusInProgress,
                       ]}
                     >
@@ -247,20 +384,18 @@ export default function OrdersScreen() {
                           styles.statusBadgeText,
                           isDelivered
                             ? styles.statusDeliveredText
+                            : isCancelled
+                            ? styles.statusCancelledText
                             : styles.statusInProgressText,
                         ]}
                       >
-                        {order.status === "OUT_FOR_DELIVERY"
-                          ? "🚴 Out for Delivery"
-                          : order.status === "PLACED"
-                          ? "🟢 Order Placed"
-                          : order.status}
+                        {getFriendlyStatus()}
                       </Text>
                     </View>
                   </View>
 
-                  {/* 🔐 Delivery OTP Banner */}
-                  {!isDelivered && (
+                  {/* 🔐 Delivery OTP Banner — ONLY shown once partner is assigned */}
+                  {showOtpBanner && (
                     <View style={styles.otpBanner}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.otpLabel}>
@@ -270,7 +405,11 @@ export default function OrdersScreen() {
                       </View>
                       <View style={styles.etaBox}>
                         <Clock size={14} color="#16a34a" />
-                        <Text style={styles.etaText}>{order.estimatedDeliveryTime}</Text>
+                        <Text style={styles.etaText}>
+                          {order.estimatedDeliveryTime && order.estimatedDeliveryTime !== "Waiting for confirmation"
+                            ? order.estimatedDeliveryTime
+                            : "25-30 mins"}
+                        </Text>
                       </View>
                     </View>
                   )}
@@ -295,78 +434,77 @@ export default function OrdersScreen() {
                   )}
 
                   {/* Order Timeline Stepper */}
-                  <View style={styles.stepperWrap}>
-                    <View style={styles.stepItem}>
-                      <View
-                        style={[
-                          styles.stepDot,
-                          styles.stepDotActive,
-                        ]}
-                      >
-                        <CheckCircle2 size={12} color="#ffffff" />
+                  {!isCancelled && (
+                    <View style={styles.stepperWrap}>
+                      <View style={styles.stepItem}>
+                        <View style={[styles.stepDot, styles.stepDotActive]}>
+                          <CheckCircle2 size={12} color="#ffffff" />
+                        </View>
+                        <Text style={styles.stepTextActive}>Placed</Text>
                       </View>
-                      <Text style={styles.stepTextActive}>Placed</Text>
-                    </View>
-                    <View style={styles.stepLine} />
+                      <View style={styles.stepLine} />
 
-                    <View style={styles.stepItem}>
-                      <View
-                        style={[
-                          styles.stepDot,
-                          styles.stepDotActive,
-                        ]}
-                      >
-                        <CheckCircle2 size={12} color="#ffffff" />
+                      <View style={styles.stepItem}>
+                        <View
+                          style={[
+                            styles.stepDot,
+                            isApprovedOnly || isAssignedOrPacked || isOut || isDelivered
+                              ? styles.stepDotActive
+                              : styles.stepDotPending,
+                          ]}
+                        >
+                          <CheckCircle2 size={12} color="#ffffff" />
+                        </View>
+                        <Text
+                          style={
+                            isApprovedOnly || isAssignedOrPacked || isOut || isDelivered
+                              ? styles.stepTextActive
+                              : styles.stepTextPending
+                          }
+                        >
+                          Packed
+                        </Text>
                       </View>
-                      <Text style={styles.stepTextActive}>Packed</Text>
-                    </View>
-                    <View style={styles.stepLine} />
+                      <View style={styles.stepLine} />
 
-                    <View style={styles.stepItem}>
-                      <View
-                        style={[
-                          styles.stepDot,
-                          isOut || isDelivered
-                            ? styles.stepDotActive
-                            : styles.stepDotPending,
-                        ]}
-                      >
-                        <Truck size={11} color="#ffffff" />
+                      <View style={styles.stepItem}>
+                        <View
+                          style={[
+                            styles.stepDot,
+                            isOut || isDelivered ? styles.stepDotActive : styles.stepDotPending,
+                          ]}
+                        >
+                          <Truck size={11} color="#ffffff" />
+                        </View>
+                        <Text
+                          style={
+                            isOut || isDelivered ? styles.stepTextActive : styles.stepTextPending
+                          }
+                        >
+                          On the way
+                        </Text>
                       </View>
-                      <Text
-                        style={
-                          isOut || isDelivered
-                            ? styles.stepTextActive
-                            : styles.stepTextPending
-                        }
-                      >
-                        On the way
-                      </Text>
-                    </View>
-                    <View style={styles.stepLine} />
+                      <View style={styles.stepLine} />
 
-                    <View style={styles.stepItem}>
-                      <View
-                        style={[
-                          styles.stepDot,
-                          isDelivered
-                            ? styles.stepDotActive
-                            : styles.stepDotPending,
-                        ]}
-                      >
-                        <CheckCircle2 size={12} color="#ffffff" />
+                      <View style={styles.stepItem}>
+                        <View
+                          style={[
+                            styles.stepDot,
+                            isDelivered ? styles.stepDotActive : styles.stepDotPending,
+                          ]}
+                        >
+                          <CheckCircle2 size={12} color="#ffffff" />
+                        </View>
+                        <Text
+                          style={
+                            isDelivered ? styles.stepTextActive : styles.stepTextPending
+                          }
+                        >
+                          Delivered
+                        </Text>
                       </View>
-                      <Text
-                        style={
-                          isDelivered
-                            ? styles.stepTextActive
-                            : styles.stepTextPending
-                        }
-                      >
-                        Delivered
-                      </Text>
                     </View>
-                  </View>
+                  )}
 
                   {/* Items in this Order */}
                   <View style={styles.orderItemsList}>
@@ -388,8 +526,8 @@ export default function OrdersScreen() {
                     ))}
                   </View>
 
-                  {/* Delivery Partner Info */}
-                  {order.deliveryPartner && (
+                  {/* Assigned Delivery Partner Info — strictly shown once Admin assigns real partner */}
+                  {order.deliveryPartner && !isCancelled && (
                     <View style={styles.partnerCard}>
                       <SafeImage uri={order.deliveryPartner.photoUrl} style={styles.partnerPhoto} />
                       <View style={{ flex: 1 }}>
@@ -397,32 +535,56 @@ export default function OrdersScreen() {
                           {order.deliveryPartner.name}
                         </Text>
                         <Text style={styles.partnerVehicle}>
-                          {order.deliveryPartner.vehicleNumber} • ⭐ {order.deliveryPartner.rating}
+                          {order.deliveryPartner.vehicleNumber} • ⭐ {order.deliveryPartner.rating} • ETA: {order.estimatedDeliveryTime || "25-30 mins"}
                         </Text>
                       </View>
-                      <TouchableOpacity
-                        style={styles.partnerCallBtn}
-                        onPress={() => router.push("/(customer)/(tabs)/profile")}
-                      >
-                        <Phone size={16} color="#ffffff" />
-                      </TouchableOpacity>
+                      {order.deliveryPartner.phone ? (
+                        <TouchableOpacity
+                          style={styles.partnerCallBtn}
+                          onPress={() => Linking.openURL(`tel:${order.deliveryPartner!.phone}`)}
+                        >
+                          <Phone size={16} color="#ffffff" />
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   )}
 
-                  {/* Card Bottom Actions: Total & Invoice */}
+                  {/* Card Bottom Actions: Total, Track, Cancel, Invoice */}
                   <View style={styles.orderCardFooter}>
                     <View>
-                      <Text style={styles.totalPaidLabel}>Total Amount Paid</Text>
+                      <Text style={styles.totalPaidLabel}>Total Amount</Text>
                       <Text style={styles.totalPaidValue}>₹{order.totalAmount}</Text>
                     </View>
 
-                    <TouchableOpacity
-                      style={styles.invoiceBtn}
-                      onPress={() => setSelectedInvoiceOrder(order)}
-                    >
-                      <FileText size={14} color="#0f172a" />
-                      <Text style={styles.invoiceBtnText}>View GST Invoice</Text>
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      {canCancel && (
+                        <TouchableOpacity
+                          style={styles.cancelOrderBtn}
+                          onPress={() => handleCancelOrder(order.id, order.orderNumber)}
+                        >
+                          <XCircle size={13} color="#dc2626" />
+                          <Text style={styles.cancelOrderBtnText}>Cancel Order</Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {!isCancelled && !isDelivered && (
+                        <TouchableOpacity
+                          style={styles.trackMiniBtn}
+                          onPress={() => router.push(`/(customer)/track-order/${order.id}` as any)}
+                        >
+                          <MapPin size={13} color="#ffffff" />
+                          <Text style={styles.trackMiniBtnText}>Track</Text>
+                        </TouchableOpacity>
+                      )}
+
+                      <TouchableOpacity
+                        style={styles.invoiceBtn}
+                        onPress={() => setSelectedInvoiceOrder(order)}
+                      >
+                        <FileText size={14} color="#0f172a" />
+                        <Text style={styles.invoiceBtnText}>Invoice</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
               );
@@ -446,77 +608,129 @@ export default function OrdersScreen() {
             </View>
           ) : (
             <View style={{ gap: 12 }}>
-              {activeBooking && (
-                <View style={[styles.orderCard, { borderColor: "#ef4444" }]}>
-                  <View style={styles.orderCardHeader}>
-                    <View>
-                      <Text style={styles.orderNumber}>
-                        Active: {activeBooking.subcategoryId || "Doorstep Service"}
-                      </Text>
-                      <Text style={styles.orderTime}>
-                        Scheduled: {activeBooking.scheduledDate} {activeBooking.scheduledTime}
-                      </Text>
+              {bookingHistory.map((b: any) => {
+                const st = String(b.status || "").toUpperCase();
+                const bId = b.bookingId || b._id || b.id;
+                const isAwaiting = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(st);
+                const isCancelled = st === "CANCELLED" || st === "REJECTED";
+                const isDone = st === "COMPLETED" || st === "SUCCESS";
+                const canCancel = isAwaiting || st === "APPROVED";
+                const partnerName = b.assignedPartner?.name || b.providerName || null;
+                const partnerPhone = b.assignedPartner?.phone || b.providerPhone || "";
+                const otpVal = b.startServiceOtp || b.otp || "";
+
+                return (
+                  <View key={bId} style={styles.orderCard}>
+                    <View style={styles.orderCardHeader}>
+                      <View style={{ flex: 1, marginRight: 8 }}>
+                        <Text style={styles.orderNumber} numberOfLines={1}>
+                          {b.serviceName || b.serviceTitle || b.subcategoryId || "Doorstep Service"}
+                        </Text>
+                        <Text style={styles.orderTime}>
+                          {b.scheduledDate || "Today"} • {b.scheduledTime || "Flexible Slot"}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          isDone
+                            ? styles.statusDelivered
+                            : isCancelled
+                            ? styles.statusCancelled
+                            : styles.statusInProgress,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.statusBadgeText,
+                            isDone
+                              ? styles.statusDeliveredText
+                              : isCancelled
+                              ? styles.statusCancelledText
+                              : styles.statusInProgressText,
+                          ]}
+                        >
+                          {isAwaiting
+                            ? "Waiting for Admin Approval"
+                            : st === "APPROVED"
+                            ? "Approved"
+                            : st.replace(/_/g, " ")}
+                        </Text>
+                      </View>
                     </View>
-                    <View style={[styles.statusBadge, styles.statusInProgress]}>
-                      <Text style={[styles.statusBadgeText, styles.statusInProgressText]}>
-                        {activeBooking.status}
+
+                    {!isCancelled && !isDone && partnerName && otpVal ? (
+                      <View style={styles.otpBanner}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.otpLabel}>Share OTP with service partner:</Text>
+                          <Text style={styles.otpCode}>{otpVal}</Text>
+                        </View>
+                        <View style={styles.etaBox}>
+                          <Clock size={14} color="#16a34a" />
+                          <Text style={styles.etaText}>25-30 mins</Text>
+                        </View>
+                      </View>
+                    ) : null}
+
+                    {partnerName && !isCancelled && (
+                      <View style={styles.partnerCard}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.partnerName}>{partnerName}</Text>
+                          <Text style={styles.partnerVehicle}>
+                            {b.assignedPartner?.vehicleNumber || b.providerVehicle || "Verified Specialist"}
+                          </Text>
+                        </View>
+                        {partnerPhone ? (
+                          <TouchableOpacity
+                            style={styles.partnerCallBtn}
+                            onPress={() => Linking.openURL(`tel:${partnerPhone}`)}
+                          >
+                            <Phone size={16} color="#ffffff" />
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    )}
+
+                    <View style={styles.orderCardFooter}>
+                      <Text style={styles.totalPaidValue}>
+                        ₹{b.pricing?.finalAmount || b.pricing?.basePrice || 499}
                       </Text>
+
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        {canCancel && (
+                          <TouchableOpacity
+                            style={styles.cancelOrderBtn}
+                            onPress={() => handleCancelBooking(bId)}
+                          >
+                            <XCircle size={13} color="#dc2626" />
+                            <Text style={styles.cancelOrderBtnText}>Cancel</Text>
+                          </TouchableOpacity>
+                        )}
+
+                        {!isCancelled && !isDone && (
+                          <TouchableOpacity
+                            style={styles.trackMiniBtn}
+                            onPress={() => router.push(`/(customer)/track-booking/${bId}` as any)}
+                          >
+                            <MapPin size={13} color="#ffffff" />
+                            <Text style={styles.trackMiniBtnText}>Track Live</Text>
+                          </TouchableOpacity>
+                        )}
+
+                        {isDone && (
+                          <TouchableOpacity
+                            style={styles.invoiceBtn}
+                            onPress={() => router.push("/(customer)/(tabs)")}
+                          >
+                            <RotateCcw size={14} color="#0f172a" />
+                            <Text style={styles.invoiceBtnText}>Book Again</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
                     </View>
                   </View>
-
-                  <View style={styles.partnerCard}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.partnerName}>
-                        {activeBooking.providerName || "Assigned Certified Expert"}
-                      </Text>
-                      <Text style={styles.partnerVehicle}>
-                        OTP: {activeBooking.otp || "Pending"}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.liveTrackBtn}
-                    onPress={() => router.push(`/(customer)/track-booking/${activeBooking.id}` as any)}
-                  >
-                    <MapPin size={16} color="#ffffff" />
-                    <Text style={styles.liveTrackBtnText}>Track Service Partner Live</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {bookingHistory.map((b: any) => (
-                <View key={b.id} style={styles.orderCard}>
-                  <View style={styles.orderCardHeader}>
-                    <View>
-                      <Text style={styles.orderNumber}>
-                        {b.subcategoryId || b.id}
-                      </Text>
-                      <Text style={styles.orderTime}>
-                        {b.scheduledDate || "Past Booking"}
-                      </Text>
-                    </View>
-                    <View style={[styles.statusBadge, styles.statusDelivered]}>
-                      <Text style={[styles.statusBadgeText, styles.statusDeliveredText]}>
-                        {b.status || "COMPLETED"}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.orderCardFooter}>
-                    <Text style={styles.totalPaidValue}>
-                      ₹{b.pricing?.finalAmount || b.pricing?.basePrice || 499}
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.invoiceBtn}
-                      onPress={() => router.push("/(customer)/(tabs)")}
-                    >
-                      <RotateCcw size={14} color="#0f172a" />
-                      <Text style={styles.invoiceBtnText}>Book Again</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
+                );
+              })}
             </View>
           )
         )}
@@ -766,6 +980,44 @@ const styles = StyleSheet.create({
     color: "#166534",
     fontSize: 11,
     fontWeight: "800",
+  },
+  statusCancelled: {
+    backgroundColor: "#fee2e2",
+  },
+  statusCancelledText: {
+    color: "#b91c1c",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  cancelOrderBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#fef2f2",
+    borderWidth: 1,
+    borderColor: "#fecaca",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    gap: 4,
+  },
+  cancelOrderBtnText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#dc2626",
+  },
+  trackMiniBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#ef4444",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    gap: 4,
+  },
+  trackMiniBtnText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#ffffff",
   },
   otpBanner: {
     backgroundColor: "#f0fdf4",

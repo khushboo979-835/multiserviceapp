@@ -218,18 +218,19 @@ export const useCartStore = create<CartStore>((set, get) => ({
       discountAmount: discount,
       giftWrapFee: giftWrap,
       totalAmount: total,
-      status: (backendOrder?.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
-      otp: backendOrder?.deliveryInfo?.deliveryOtp || randomOtp,
-      pickupOtp: backendOrder?.deliveryInfo?.pickupOtp,
-      deliveryOtp: backendOrder?.deliveryInfo?.deliveryOtp || randomOtp,
+      status: (backendOrder?.status as StoreOrderStatus) || "AWAITING_APPROVAL",
+      otp: backendOrder?.deliveryInfo?.deliveryOtp || "",
+      pickupOtp: backendOrder?.deliveryInfo?.pickupOtp || "",
+      deliveryOtp: backendOrder?.deliveryInfo?.deliveryOtp || "",
       isGift: state.isGift,
       giftRecipientName: state.isGift ? state.giftRecipientName : undefined,
       giftMessage: state.isGift ? state.giftMessage : undefined,
       deliveryAddress: deliveryAddress || "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
       paymentMethod,
       paymentStatus: paymentMethod.includes("COD") ? "PENDING_COD" : "PAID",
-      deliveryPartner: backendOrder?.assignedPartner
+      deliveryPartner: backendOrder?.assignedPartner?.name
         ? {
+            id: backendOrder.assignedPartner.id || backendOrder.assignedPartner.partnerId,
             name: backendOrder.assignedPartner.name,
             phone: backendOrder.assignedPartner.phone,
             vehicleNumber: backendOrder.assignedPartner.vehicleNumber || "",
@@ -238,7 +239,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
           }
         : null,
       placedAt: "Just now",
-      estimatedDeliveryTime: "Awaiting dispatch",
+      estimatedDeliveryTime: backendOrder?.estimatedDeliveryTime || "Waiting for confirmation",
     };
 
     set((s) => ({

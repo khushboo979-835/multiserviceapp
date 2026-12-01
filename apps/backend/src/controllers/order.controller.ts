@@ -115,9 +115,9 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
     const tax = Math.round(subtotal * 0.05); // 5% GST
     const total = subtotal + deliveryFee + packagingFee + tax;
 
-    // Generate security OTPs
-    const pickupOtp = generateOtp4();
-    const deliveryOtp = generateOtp4();
+    // OTPs will ONLY be generated once Admin assigns a real partner
+    const pickupOtp = "";
+    const deliveryOtp = "";
 
     const timestamp = Date.now().toString().slice(-6);
     const orderId = `ord_${Date.now()}`;
@@ -186,7 +186,8 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         coordinates: deliveryAddress.coordinates || [86.7381, 25.2425],
         phone: deliveryAddress.phone,
       },
-      status: "PENDING_ADMIN_APPROVAL",
+      status: "AWAITING_APPROVAL",
+      assignedPartner: null,
       deliveryInfo: {
         deliveryModel: shop.deliverySettings?.deliveryModel === "SHOP_DELIVERY" ? "SHOP_DELIVERY" : "INISHA_DELIVERY",
         pickupOtp,
@@ -195,7 +196,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       paymentMethod,
       paymentStatus: paymentMethod === "COD" ? "PENDING" : "COMPLETED",
       orderNotes,
-      estimatedDeliveryTime: `${(shop.deliverySettings?.estimatedPrepMins || 20) + 15} mins`,
+      estimatedDeliveryTime: "Waiting for confirmation",
     });
 
     // Save notification in database for Admin Portal
@@ -386,12 +387,14 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
     const { status, cancelledReason, deliveryInfo } = req.body;
 
     const validStatuses: OrderStatus[] = [
+      "AWAITING_APPROVAL",
       "PENDING_ADMIN_APPROVAL",
       "APPROVED",
       "ASSIGNED",
       "PENDING",
       "ACCEPTED",
       "PREPARING",
+      "PACKED",
       "READY_FOR_PICKUP",
       "OUT_FOR_DELIVERY",
       "DELIVERED",
@@ -595,7 +598,14 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
       return res.status(404).json({ success: false, message: "Order not found" });
     }
 
-    const generatedDeliveryOtp = order.deliveryInfo?.deliveryOtp || Math.floor(1000 + Math.random() * 9000).toString();
+    const generatedDeliveryOtp =
+      order.deliveryInfo?.deliveryOtp && order.deliveryInfo.deliveryOtp.length === 4
+        ? order.deliveryInfo.deliveryOtp
+        : generateOtp4();
+    const generatedPickupOtp =
+      order.deliveryInfo?.pickupOtp && order.deliveryInfo.pickupOtp.length === 4
+        ? order.deliveryInfo.pickupOtp
+        : generateOtp4();
 
     order.deliveryInfo = {
       ...order.deliveryInfo,
@@ -603,40 +613,41 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
       partnerName,
       partnerPhone,
       partnerVehicle: partnerVehicle || "Service Bike",
+      pickupOtp: generatedPickupOtp,
       deliveryOtp: generatedDeliveryOtp,
       assignedAt: new Date(),
     };
 
     order.assignedPartner = {
       id: partnerId,
+      partnerId,
       name: partnerName,
       phone: partnerPhone,
       vehicleNumber: partnerVehicle || "Service Bike",
       photo: partnerPhoto || "",
+      photoUrl: partnerPhoto || "",
       rating: Number(partnerRating) || 4.9,
     };
 
     order.status = "ASSIGNED";
+    order.estimatedDeliveryTime = "25-30 mins";
     await order.save();
 
     // Broadcast live event to customer app & admin
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit(`order:${order.orderId}:status`, {
+        const payload = {
           orderId: order.orderId,
           orderNumber: order.orderNumber,
           status: "ASSIGNED",
           assignedPartner: order.assignedPartner,
           deliveryOtp: generatedDeliveryOtp,
-        });
-        io.emit("order:status_update", {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: "ASSIGNED",
-          assignedPartner: order.assignedPartner,
-          deliveryOtp: generatedDeliveryOtp,
-        });
+          estimatedDeliveryTime: order.estimatedDeliveryTime,
+        };
+        io.emit(`order:${order.orderId}:status`, payload);
+        io.emit("order:status_update", payload);
+        io.emit("order:status-changed", payload);
         io.emit(`partner:${partnerId}:job-assigned`, {
           orderId: order.orderId,
           customerName: order.customerName,
@@ -661,7 +672,7 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
         status: "ASSIGNED",
         pickupCoords: [85.1376, 25.5941],
         dropCoords: order.deliveryAddress.coordinates || [85.1376, 25.5941],
-        pickupOtp: order.deliveryInfo.pickupOtp,
+        pickupOtp: generatedPickupOtp,
         deliveryOtp: generatedDeliveryOtp,
         distanceKm: 3.2,
         deliveryFeeEarned: 35,
@@ -672,6 +683,7 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
     return res.status(200).json({
       success: true,
       message: "Delivery partner assigned successfully.",
+      deliveryOtp: generatedDeliveryOtp,
       order,
     });
   } catch (error: any) {
@@ -679,6 +691,92 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
     return res.status(500).json({
       success: false,
       message: "Failed to assign delivery partner",
+      error: error?.message,
+    });
+  }
+};
+
+/**
+ * PUT /api/orders/:id/cancel & DELETE /api/orders/:id
+ * Allows authenticated customer (before pickup/dispatch) or Admin to cancel order
+ */
+export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const reason = req.body?.reason || "Cancelled by customer";
+
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    const rawUserId = String(req.user?.id || req.user?.userId || "");
+    const cleanPhone = String(req.user?.phoneNumber || req.user?.phone || "").replace(/\D/g, "").slice(-10);
+    const orderPhone = String(order.customerPhone || "").replace(/\D/g, "").slice(-10);
+    const isAdmin = req.user?.role === "ADMIN";
+    const isOwner =
+      (rawUserId && (order.customerId === rawUserId || String(order.userId) === rawUserId)) ||
+      (cleanPhone && orderPhone === cleanPhone);
+
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to cancel this order.",
+      });
+    }
+
+    const cancellable = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "APPROVED"];
+    if (!isAdmin && !cancellable.includes(order.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Order cannot be cancelled once it is ${order.status}.`,
+      });
+    }
+
+    order.status = "CANCELLED";
+    order.cancelledReason = reason;
+    await order.save();
+
+    try {
+      await Notification.create({
+        type: "ORDER_CANCELLED",
+        referenceId: order.orderNumber,
+        customerName: order.customerName || "Customer",
+        customerPhone: order.customerPhone || "",
+        amount: order.pricing?.total || 0,
+        message: `Order #${order.orderNumber} was cancelled (${reason})`,
+        isRead: false,
+      });
+    } catch {}
+
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        const payload = {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: "CANCELLED",
+          updatedAt: order.updatedAt,
+        };
+        io.emit(`order:${order.orderId}:status`, payload);
+        io.emit("order:status_update", payload);
+        io.emit("order:status-changed", payload);
+      }
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: "Order cancelled successfully.",
+      order,
+    });
+  } catch (error: any) {
+    console.error("cancelOrder error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to cancel order",
       error: error?.message,
     });
   }

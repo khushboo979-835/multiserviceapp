@@ -8,6 +8,7 @@ import {
   Linking,
   StyleSheet,
   Image,
+  Alert,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -49,29 +50,40 @@ export default function TrackOrderScreen() {
 
   useEffect(() => {
     const fetchOrder = async () => {
-      // 1. Check local cartStore orders
+      // 1. Seed initial state from local cartStore for zero-flash display
       const local = orders.find((o) => o.id === id || o.orderNumber === id);
       if (local) {
-        setActiveOrder(local);
-        return;
+        setActiveOrder((prev) => prev || local);
       }
 
-      // 2. Try fetching from MongoDB backend API
+      // 2. Always sync live state from MongoDB backend API
       if (id) {
         try {
           const res = await apiClient.get(`/orders/${id}`);
           if (res.data?.success && res.data.order) {
             const o = res.data.order;
-            const mappedPartner = o.assignedPartner?.name
+            const partnerSrc = o.assignedPartner?.name
+              ? o.assignedPartner
+              : o.deliveryInfo?.partnerName
               ? {
-                  name: o.assignedPartner.name,
-                  phone: o.assignedPartner.phone || "",
-                  vehicleNumber: o.assignedPartner.vehicleNumber || "Verified Delivery Vehicle",
+                  name: o.deliveryInfo.partnerName,
+                  phone: o.deliveryInfo.partnerPhone || "",
+                  vehicleNumber: o.deliveryInfo.partnerVehicle || "Verified Delivery Vehicle",
+                  rating: 4.9,
+                }
+              : null;
+
+            const mappedPartner = partnerSrc
+              ? {
+                  id: partnerSrc.id || partnerSrc.partnerId,
+                  name: partnerSrc.name,
+                  phone: partnerSrc.phone || "",
+                  vehicleNumber: partnerSrc.vehicleNumber || "Verified Delivery Vehicle",
                   photoUrl:
-                    o.assignedPartner.photo ||
-                    o.assignedPartner.photoUrl ||
+                    partnerSrc.photo ||
+                    partnerSrc.photoUrl ||
                     "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
-                  rating: Number(o.assignedPartner.rating) || 4.9,
+                  rating: Number(partnerSrc.rating) || 4.9,
                 }
               : null;
 
@@ -104,8 +116,8 @@ export default function TrackOrderScreen() {
               discountAmount: o.pricing?.discount || 0,
               giftWrapFee: o.pricing?.packagingFee || 0,
               totalAmount: o.pricing?.total || 0,
-              status: (o.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
-              otp: o.deliveryInfo?.deliveryOtp || "---",
+              status: (o.status as StoreOrderStatus) || "AWAITING_APPROVAL",
+              otp: o.deliveryInfo?.deliveryOtp || "",
               isGift: false,
               deliveryAddress: o.deliveryAddress?.street
                 ? `${o.deliveryAddress.street}, ${o.deliveryAddress.city || "Bhagalpur"}`
@@ -114,7 +126,7 @@ export default function TrackOrderScreen() {
               paymentStatus: o.paymentStatus || "PENDING_COD",
               deliveryPartner: mappedPartner,
               placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Just now",
-              estimatedDeliveryTime: o.estimatedDeliveryTime || "Awaiting dispatch",
+              estimatedDeliveryTime: o.estimatedDeliveryTime || "Waiting for confirmation",
             };
             setActiveOrder(mappedOrder);
             return;
@@ -336,6 +348,7 @@ export default function TrackOrderScreen() {
 
   const getStepIndex = (status: string) => {
     switch (status) {
+      case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
       case "PLACED":
       case "PENDING":
@@ -358,6 +371,35 @@ export default function TrackOrderScreen() {
   };
 
   const currentStepIdx = getStepIndex(order.status);
+  const canCancel = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "APPROVED"].includes(order.status);
+
+  const handleCancelOrder = () => {
+    Alert.alert(
+      "Cancel Order?",
+      `Are you sure you want to cancel order #${order.orderNumber}?`,
+      [
+        { text: "Keep Order", style: "cancel" },
+        {
+          text: "Yes, Cancel",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await apiClient.put(`/orders/${order.id}/cancel`, {
+                reason: "Cancelled by customer from tracking screen",
+              });
+              if (res.data?.success) {
+                setActiveOrder((prev) => (prev ? { ...prev, status: "CANCELLED" } : prev));
+                updateOrderStatus(order.id, "CANCELLED");
+                Alert.alert("Order Cancelled", "Your order has been cancelled cleanly.");
+              }
+            } catch (err: any) {
+              Alert.alert("Notice", err?.response?.data?.message || "Could not cancel order.");
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleCallDriver = () => {
     if (order.deliveryPartner?.phone) {
@@ -384,13 +426,15 @@ export default function TrackOrderScreen() {
         <View style={styles.fastPill}>
           <Clock size={12} color="#16a34a" />
           <Text style={styles.fastPillText}>
-            {order.status === "PENDING_ADMIN_APPROVAL"
-              ? "Awaiting Confirmation"
+            {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
+              ? "Waiting Approval"
               : order.status === "APPROVED"
-              ? "Confirmed"
-              : order.status === "ASSIGNED"
-              ? "Partner Assigned"
-              : order.estimatedDeliveryTime || "15-20 Min"}
+              ? "Approved"
+              : order.status === "CANCELLED"
+              ? "Cancelled"
+              : order.status === "DELIVERED"
+              ? "Delivered"
+              : order.estimatedDeliveryTime || "25-30 mins"}
           </Text>
         </View>
       </View>
@@ -403,10 +447,12 @@ export default function TrackOrderScreen() {
           statusText={
             order.status === "DELIVERED"
               ? "Order Delivered"
-              : order.status === "PENDING_ADMIN_APPROVAL"
-              ? "Order Placed — Waiting for Admin Confirmation"
+              : order.status === "CANCELLED"
+              ? "Order Cancelled"
+              : ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
+              ? "Waiting for Admin Approval"
               : order.status === "APPROVED"
-              ? "Order Confirmed — Assigning Partner"
+              ? "Approved — Assigning Delivery Partner"
               : "Driver is on the way"
           }
           vehicleNumber={order.deliveryPartner?.vehicleNumber || "Dispatch Vehicle"}
@@ -425,15 +471,48 @@ export default function TrackOrderScreen() {
           contentContainerStyle={{ paddingBottom: 28 }}
         >
           {/* Status Banner when awaiting admin approval or unassigned */}
-          {(!order.deliveryPartner || order.status === "PENDING_ADMIN_APPROVAL") && (
+          {order.status === "CANCELLED" ? (
+            <View style={[styles.pendingCard, { backgroundColor: "#fef2f2", borderColor: "#fecaca" }]}>
+              <View style={styles.pendingHeader}>
+                <Clock size={20} color="#dc2626" />
+                <Text style={[styles.pendingTitle, { color: "#b91c1c" }]}>Order Cancelled</Text>
+              </View>
+              <Text style={[styles.pendingSubtitle, { color: "#991b1b" }]}>
+                This order has been cancelled. You can place a new order anytime from the store.
+              </Text>
+            </View>
+          ) : (!order.deliveryPartner || ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "APPROVED"].includes(order.status)) && (
             <View style={styles.pendingCard}>
               <View style={styles.pendingHeader}>
                 <Clock size={20} color="#d97706" />
-                <Text style={styles.pendingTitle}>Order Placed — Waiting for Admin Confirmation</Text>
+                <Text style={styles.pendingTitle}>
+                  {order.status === "APPROVED"
+                    ? "Order Approved — Assigning Partner"
+                    : "Waiting for Admin Approval"}
+                </Text>
               </View>
               <Text style={styles.pendingSubtitle}>
-                We have received your request. A delivery rider / service specialist will be assigned shortly.
+                We have received your request. A verified delivery rider will be assigned shortly.
               </Text>
+              {canCancel && (
+                <TouchableOpacity
+                  onPress={handleCancelOrder}
+                  style={{
+                    marginTop: 12,
+                    alignSelf: "flex-start",
+                    backgroundColor: "#ffffff",
+                    borderWidth: 1,
+                    borderColor: "#fca5a5",
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                  }}
+                >
+                  <Text style={{ color: "#dc2626", fontWeight: "800", fontSize: 12 }}>
+                    Cancel Order
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
 

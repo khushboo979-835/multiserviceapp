@@ -28,8 +28,10 @@ import {
 } from "lucide-react-native";
 import SafeImage from "../common/SafeImage";
 import { MOCK_BRANDS } from "../../constants/mockData";
+import { MOBILE_REPAIR_CATALOG } from "../../constants/servicesCatalogData";
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
+import { useBookingStore } from "../../store/useBookingStore";
 
 interface BrandRepairModalProps {
   visible: boolean;
@@ -112,15 +114,35 @@ export default function BrandRepairModal({
     }
   }, [visible, initialBrand, brands, user]);
 
-  const activeBrand =
+  const rawActiveBrand =
     brands.find((b) => (b.name || (b as any).brandName) === selectedBrandName) ||
     brands[0] || {
       id: "brand_generic",
       name: "Smartphone",
       logoUrl: "",
       models: ["All Models"],
-      repairs: [{ name: "Standard Mobile Repair & Inspection", price: 499 }],
+      repairs: [],
     };
+
+  const mergedRepairs = React.useMemo(() => {
+    const base = Array.isArray(rawActiveBrand?.repairs) ? [...rawActiveBrand.repairs] : [];
+    const existingNames = new Set(base.map((r) => r.name.toLowerCase()));
+    MOBILE_REPAIR_CATALOG.forEach((catItem) => {
+      if (!existingNames.has(catItem.serviceName.toLowerCase())) {
+        base.push({
+          name: catItem.serviceName,
+          price: catItem.price,
+          description: catItem.description,
+        } as any);
+      }
+    });
+    return base;
+  }, [rawActiveBrand]);
+
+  const activeBrand = {
+    ...rawActiveBrand,
+    repairs: mergedRepairs,
+  };
 
   const handleBrandSelect = (brandName: string) => {
     setSelectedBrandName(brandName);
@@ -201,57 +223,41 @@ export default function BrandRepairModal({
 
     try {
       const response = await apiClient.post("/bookings/repair", payload, { timeout: 8000 });
+      const createdBooking = response.data?.booking;
+      const bookingId = String(createdBooking?.bookingId || createdBooking?._id || `rep_${Date.now()}`);
+      useBookingStore.getState().setActiveBooking({
+        id: bookingId,
+        bookingId,
+        customerId: String(user.id || (user as any)._id || ""),
+        customerName: payload.customerName,
+        customerPhone: payload.customerPhone,
+        categoryId: "cat_mobile",
+        subcategoryId: "sub_mobile_repair",
+        serviceName: `Mobile Repair (${brandName} ${selectedModel})`,
+        serviceTitle: `Mobile Repair (${brandName} ${selectedModel})`,
+        status: "AWAITING_APPROVAL",
+        otp: "",
+        providerId: null,
+        providerName: null,
+        assignedPartner: null,
+        pricing: { basePrice: totalAmount, addonsTotal: 0, finalAmount: totalAmount },
+        address: { formattedAddress: payload.address, latitude: 25.2425, longitude: 86.7438 },
+        scheduledDate: payload.scheduledDate,
+        scheduledTime: payload.scheduledTime,
+        createdAt: Date.now(),
+      } as any);
+
       setIsSubmitting(false);
       onClose();
-
-      const otp = response.data?.startServiceOtp || "4821";
       setTimeout(() => {
-        Alert.alert(
-          "🎉 Doorstep Repair Booked!",
-          `Your request for ${payload.brand} ${payload.model} is registered.\n\nTechnician arriving within 60 mins.\nStart Service OTP: ${otp}\nWarranty: 15 Days Genuine Spares Guarantee`,
-          [
-            {
-              text: "View Orders / Track",
-              onPress: () => {
-                try {
-                  router.push("/(customer)/(tabs)/bookings" as any);
-                } catch {
-                  router.push("/(customer)/(tabs)/orders" as any);
-                }
-              },
-            },
-            {
-              text: "OK",
-              style: "cancel",
-            },
-          ]
-        );
-      }, 300);
+        router.push(`/(customer)/track-booking/${bookingId}` as any);
+      }, 200);
     } catch (err: any) {
       setIsSubmitting(false);
-      onClose();
-      setTimeout(() => {
-        Alert.alert(
-          "🎉 Doorstep Repair Booked!",
-          `Your request for ${payload.brand} ${payload.model} has been confirmed.\n\nA certified technician is being dispatched to your address.\n15 Days Warranty on all replacement parts.`,
-          [
-            {
-              text: "View Orders",
-              onPress: () => {
-                try {
-                  router.push("/(customer)/(tabs)/bookings" as any);
-                } catch {
-                  router.push("/(customer)/(tabs)/orders" as any);
-                }
-              },
-            },
-            {
-              text: "OK",
-              style: "cancel",
-            },
-          ]
-        );
-      }, 300);
+      Alert.alert(
+        "Booking Failed",
+        err?.response?.data?.message || err?.message || "Could not place repair booking. Please try again."
+      );
     }
   };
 

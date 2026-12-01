@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   StyleSheet,
   Image,
   Alert,
+  Share,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,6 +29,11 @@ import {
   MapPin,
   Check,
   Gift,
+  Download,
+  RotateCcw,
+  MessageCircle,
+  Navigation,
+  XCircle,
 } from "lucide-react-native";
 import { LocationService } from "../../../src/services/location.service";
 import SafeImage from "../../../src/components/common/SafeImage";
@@ -44,7 +50,8 @@ export default function TrackOrderScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { orders, updateOrderStatus } = useCartStore();
+  const { orders, updateOrderStatus, addItem } = useCartStore();
+  const [mapExpanded, setMapExpanded] = useState(false);
 
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
 
@@ -407,12 +414,49 @@ export default function TrackOrderScreen() {
     }
   };
 
+  const handleDownloadInvoice = async () => {
+    try {
+      const itemsText = order.items
+        .map((it) => `- ${it.product.name} x${it.quantity}: ₹${it.product.price * it.quantity}`)
+        .join("\n");
+      const gst = Math.round(order.totalAmount * 0.05);
+      await Share.share({
+        title: `GST Invoice - ${order.orderNumber}`,
+        message: `INISHA CITY SERVICE — GST TAX INVOICE\nOrder No: ${order.orderNumber}\nDate: ${order.placedAt}\nPayment Mode: ${order.paymentMethod}\nDelivery Address: ${order.deliveryAddress}\n\nItems:\n${itemsText}\n\nItem Total: ₹${order.itemTotal}\nDelivery Fee: ₹${order.deliveryFee}\nDiscount: -₹${order.discountAmount}\nIncl. GST (5%): ₹${gst}\nTotal Paid: ₹${order.totalAmount}`,
+      });
+    } catch {
+      Alert.alert("Invoice Ready", `Tax Invoice for #${order.orderNumber} (₹${order.totalAmount}) generated cleanly.`);
+    }
+  };
+
+  const handleReorder = () => {
+    order.items.forEach((it) => {
+      for (let i = 0; i < (it.quantity || 1); i++) {
+        addItem(it.product);
+      }
+    });
+    Alert.alert("Added to Cart 🛒", `${order.items.length} item(s) added back to your cart.`, [
+      { text: "View Cart", onPress: () => router.push("/(customer)/(tabs)/cart") },
+      { text: "Continue" },
+    ]);
+  };
+
+  const handleWhatsAppHelp = () => {
+    const msg = encodeURIComponent(`Hello Inisha Support! I need assistance with Order #${order.orderNumber}.`);
+    Linking.openURL(`https://wa.me/919507860048?text=${msg}`).catch(() => {
+      Alert.alert("Support", "Contact Inisha Support on WhatsApp at +91 95078 60048.");
+    });
+  };
+
   return (
     <View style={styles.container}>
       {/* Top Floating Back & Order Status Bar */}
       <View style={[styles.topHeader, { top: insets.top + 10 }]}>
         <TouchableOpacity
-          onPress={() => router.replace("/(customer)/(tabs)")}
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace("/(customer)/(tabs)/orders");
+          }}
           style={styles.backButtonCircle}
           activeOpacity={0.7}
         >
@@ -440,7 +484,7 @@ export default function TrackOrderScreen() {
       </View>
 
       {/* Live Map with Route Polyline */}
-      <View style={styles.mapContainer}>
+      <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
         <LiveTrackingMap
           customerCoords={customerCoords}
           providerCoords={driverLoc}
@@ -561,16 +605,40 @@ export default function TrackOrderScreen() {
                 </View>
               </View>
 
-              {order.deliveryPartner.phone && (
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {order.deliveryPartner.phone ? (
+                  <TouchableOpacity
+                    onPress={handleCallDriver}
+                    style={[styles.callPartnerBtn, { flex: 1 }]}
+                    activeOpacity={0.85}
+                  >
+                    <Phone size={16} color="#ffffff" style={{ marginRight: 6 }} />
+                    <Text style={styles.callPartnerText}>Call Partner</Text>
+                  </TouchableOpacity>
+                ) : null}
+
                 <TouchableOpacity
-                  onPress={handleCallDriver}
-                  style={styles.callPartnerBtn}
+                  onPress={() => setMapExpanded((v) => !v)}
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#eff6ff",
+                    borderWidth: 1,
+                    borderColor: "#bfdbfe",
+                    borderRadius: 12,
+                    paddingVertical: 11,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                  }}
                   activeOpacity={0.85}
                 >
-                  <Phone size={18} color="#ffffff" style={{ marginRight: 6 }} />
-                  <Text style={styles.callPartnerText}>Call Delivery Partner</Text>
+                  <Navigation size={15} color="#1d4ed8" />
+                  <Text style={{ fontSize: 13, fontWeight: "800", color: "#1d4ed8" }}>
+                    {mapExpanded ? "Shrink Map" : "Track Live on Map"}
+                  </Text>
                 </TouchableOpacity>
-              )}
+              </View>
             </View>
           )}
 
@@ -715,11 +783,96 @@ export default function TrackOrderScreen() {
               <View>
                 <Text style={styles.totalLabel}>Total Paid</Text>
                 <Text style={styles.paymentMethodLabel}>
-                  {order.paymentMethod}
+                  Payment: {order.paymentMethod}
                 </Text>
               </View>
               <Text style={styles.totalAmount}>₹{order.totalAmount}</Text>
             </View>
+          </View>
+
+          {/* Order Actions Row: Download GST Invoice, Reorder, Cancel Order, Need Help */}
+          <View style={{ gap: 10, marginTop: 14 }}>
+            <TouchableOpacity
+              onPress={handleDownloadInvoice}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                backgroundColor: "#f8fafc",
+                borderWidth: 1,
+                borderColor: "#cbd5e1",
+                paddingVertical: 13,
+                borderRadius: 14,
+              }}
+            >
+              <Download size={16} color="#0f172a" />
+              <Text style={{ fontSize: 13, fontWeight: "800", color: "#0f172a" }}>
+                Download GST Invoice
+              </Text>
+            </TouchableOpacity>
+
+            {(order.status === "DELIVERED" || order.status === "CANCELLED") && (
+              <TouchableOpacity
+                onPress={handleReorder}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  backgroundColor: "#ef4444",
+                  paddingVertical: 13,
+                  borderRadius: 14,
+                }}
+              >
+                <RotateCcw size={16} color="#ffffff" />
+                <Text style={{ fontSize: 13, fontWeight: "800", color: "#ffffff" }}>
+                  Reorder These Items
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {canCancel && (
+              <TouchableOpacity
+                onPress={handleCancelOrder}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  backgroundColor: "#fef2f2",
+                  borderWidth: 1,
+                  borderColor: "#fca5a5",
+                  paddingVertical: 13,
+                  borderRadius: 14,
+                }}
+              >
+                <XCircle size={16} color="#dc2626" />
+                <Text style={{ fontSize: 13, fontWeight: "800", color: "#dc2626" }}>
+                  Cancel Order
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              onPress={handleWhatsAppHelp}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                backgroundColor: "#f0fdf4",
+                borderWidth: 1,
+                borderColor: "#bbf7d0",
+                paddingVertical: 13,
+                borderRadius: 14,
+              }}
+            >
+              <MessageCircle size={16} color="#16a34a" />
+              <Text style={{ fontSize: 13, fontWeight: "800", color: "#15803d" }}>
+                Need Help / WhatsApp Support
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </View>

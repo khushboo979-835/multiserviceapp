@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Linking, StyleSheet, Alert } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Linking, StyleSheet, Alert, Share } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBookingStore } from "../../../src/store/useBookingStore";
@@ -7,7 +7,7 @@ import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import { io, Socket } from "socket.io-client";
 import { Booking, BookingStatus, GeoLocation } from "../../../src/types";
-import { ArrowLeft, Phone, MessageSquare, ShieldCheck, Star, CheckCircle2, Bike, CreditCard, Sparkles, QrCode, Clock, XCircle } from "lucide-react-native";
+import { ArrowLeft, Phone, MessageSquare, ShieldCheck, Star, CheckCircle2, Bike, CreditCard, Sparkles, QrCode, Clock, XCircle, Download, MessageCircle, Navigation, RotateCcw } from "lucide-react-native";
 import { LocationService } from "../../../src/services/location.service";
 import PaymentModal from "../../../src/components/payment/PaymentModal";
 import { apiClient } from "../../../src/api/apiClient";
@@ -30,6 +30,7 @@ export default function TrackBookingScreen() {
   const [loading, setLoading] = useState(true);
   const [chatVisible, setChatVisible] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(false);
 
   // Restore & poll booking from MongoDB backend (5-second real-time sync)
   useEffect(() => {
@@ -324,7 +325,10 @@ export default function TrackBookingScreen() {
       {/* Top Floating Header */}
       <View style={[styles.topHeader, { top: insets.top + 10 }]}>
         <TouchableOpacity
-          onPress={() => router.replace("/(customer)/(tabs)")}
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace("/(customer)/(tabs)/orders");
+          }}
           style={styles.backButtonCircle}
           activeOpacity={0.7}
         >
@@ -337,7 +341,7 @@ export default function TrackBookingScreen() {
       </View>
 
       {/* Live Map with Google Maps */}
-      <View style={styles.mapContainer}>
+      <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
         <LiveTrackingMap
           customerCoords={{
             latitude: activeBooking.selectedAddress?.latitude || 25.2425,
@@ -467,6 +471,27 @@ export default function TrackBookingScreen() {
                 ) : null}
 
                 <TouchableOpacity
+                  onPress={() => setMapExpanded((v) => !v)}
+                  style={{
+                    backgroundColor: "#eff6ff",
+                    borderWidth: 1,
+                    borderColor: "#bfdbfe",
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    justifyContent: "center",
+                    alignItems: "center",
+                    flexDirection: "row",
+                    gap: 4,
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Navigation size={15} color="#1d4ed8" />
+                  <Text style={{ fontSize: 12, fontWeight: "800", color: "#1d4ed8" }}>
+                    {mapExpanded ? "Shrink" : "Track Map"}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   onPress={() => setChatVisible(true)}
                   style={styles.chatPartnerBtn}
                   activeOpacity={0.85}
@@ -577,8 +602,83 @@ export default function TrackBookingScreen() {
                     )}
                   </View>
                 </View>
-              );
-            })}
+                );
+              })}
+            </View>
+
+          {/* Service Bill Summary & Support Actions */}
+          <View style={{ gap: 10, marginTop: 18 }}>
+            <TouchableOpacity
+              onPress={async () => {
+                const svc = (activeBooking as any).serviceTitle || (activeBooking as any).serviceName || "Doorstep Service";
+                const amt = activeBooking.pricing?.finalAmount || 499;
+                try {
+                  await Share.share({
+                    title: `GST Service Invoice - #${String(activeBooking.id).slice(-6)}`,
+                    message: `INISHA CITY SERVICE — SERVICE TAX INVOICE\nBooking ID: #${activeBooking.id}\nService: ${svc}\nSlot: ${activeBooking.scheduledDate || "Today"} • ${activeBooking.scheduledTime || "Flexible"}\nStatus: ${activeBooking.status}\nAmount: ₹${amt}`,
+                  });
+                } catch {}
+              }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                backgroundColor: "#f8fafc",
+                borderWidth: 1,
+                borderColor: "#cbd5e1",
+                paddingVertical: 12,
+                borderRadius: 14,
+              }}
+            >
+              <Download size={16} color="#0f172a" />
+              <Text style={{ fontSize: 13, fontWeight: "800", color: "#0f172a" }}>
+                Download GST Invoice
+              </Text>
+            </TouchableOpacity>
+
+            {(activeBooking.status === "COMPLETED" || activeBooking.status === "CANCELLED") && (
+              <TouchableOpacity
+                onPress={() => router.push("/(customer)/(tabs)")}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  backgroundColor: "#ef4444",
+                  paddingVertical: 12,
+                  borderRadius: 14,
+                }}
+              >
+                <RotateCcw size={16} color="#ffffff" />
+                <Text style={{ fontSize: 13, fontWeight: "800", color: "#ffffff" }}>
+                  Book Service Again
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              onPress={() => {
+                const msg = encodeURIComponent(`Hello Inisha Support! Need help with Booking #${activeBooking.id}.`);
+                Linking.openURL(`https://wa.me/919507860048?text=${msg}`).catch(() => {});
+              }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                backgroundColor: "#f0fdf4",
+                borderWidth: 1,
+                borderColor: "#bbf7d0",
+                paddingVertical: 12,
+                borderRadius: 14,
+              }}
+            >
+              <MessageCircle size={16} color="#16a34a" />
+              <Text style={{ fontSize: 13, fontWeight: "800", color: "#15803d" }}>
+                Need Help / WhatsApp Support
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </View>

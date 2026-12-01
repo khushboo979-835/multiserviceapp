@@ -1,7 +1,16 @@
 export interface CatalogServiceItem {
   id: string;
   serviceName: string;
-  category: "Beauty Parlour" | "Mobile Repair" | "AC Repair" | "Electrician" | "Plumber" | "Carpenter" | "Cleaning";
+  category:
+    | "Beauty Parlour"
+    | "Mobile Repair"
+    | "AC Repair"
+    | "Electrician"
+    | "Plumber"
+    | "Carpenter"
+    | "Cleaning"
+    | "Appliance Repair"
+    | "Pest Control";
   subCategory: "Men's Grooming" | "Women's Beauty Services" | "Doorstep Mobile Repair" | "Home Repair";
   price: number;
   duration: string;
@@ -708,18 +717,7 @@ export const MOBILE_REPAIR_CATALOG: CatalogServiceItem[] = [
 ];
 
 export const OTHER_HOME_SERVICES_CATALOG: CatalogServiceItem[] = [
-  {
-    id: "elec_wiring",
-    serviceName: "Electrical Wiring Repair",
-    category: "Electrician",
-    subCategory: "Home Repair",
-    price: 200,
-    duration: "30 Min",
-    imageUrl: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80",
-    description: "Doorstep diagnosis, circuit short-circuit check, and switchboard wiring repair.",
-    rating: 4.9,
-    isAvailable: true,
-  },
+  // AC Repair & Service
   {
     id: "ac_service_jet",
     serviceName: "Split & Window AC Jet Cleaning",
@@ -733,14 +731,216 @@ export const OTHER_HOME_SERVICES_CATALOG: CatalogServiceItem[] = [
     isAvailable: true,
   },
   {
+    id: "ac_gas_refill",
+    serviceName: "AC Gas Refill & Leak Check",
+    category: "AC Repair",
+    subCategory: "Home Repair",
+    price: 1499,
+    duration: "60 Min",
+    imageUrl: "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80",
+    description: "Complete nitrogen leak test, vacuuming, and R32/R410A refrigerant refill.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "ac_install_uninstall",
+    serviceName: "AC Installation / Uninstallation",
+    category: "AC Repair",
+    subCategory: "Home Repair",
+    price: 999,
+    duration: "90 Min",
+    imageUrl: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80",
+    description: "Safe Split/Window AC mounting, copper pipe connection & drainage testing.",
+    rating: 4.8,
+    isAvailable: true,
+  },
+
+  // Electrician
+  {
+    id: "elec_wiring",
+    serviceName: "Electrical Wiring & Short-Circuit Fix",
+    category: "Electrician",
+    subCategory: "Home Repair",
+    price: 199,
+    duration: "30 Min",
+    imageUrl: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80",
+    description: "Doorstep diagnosis, circuit short-circuit check, and switchboard wiring repair.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "elec_fan_light",
+    serviceName: "Ceiling Fan & Chandelier Installation",
+    category: "Electrician",
+    subCategory: "Home Repair",
+    price: 149,
+    duration: "30 Min",
+    imageUrl: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&q=80",
+    description: "Vibration-free ceiling fan, regulator, LED tube, or decorative light installation.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "elec_inverter_mcb",
+    serviceName: "Inverter & MCB Box Setup",
+    category: "Electrician",
+    subCategory: "Home Repair",
+    price: 399,
+    duration: "60 Min",
+    imageUrl: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80",
+    description: "Single/Double battery inverter connection and MCB trip breaker replacement.",
+    rating: 4.8,
+    isAvailable: true,
+  },
+
+  // Plumber
+  {
     id: "plumb_drain",
     serviceName: "Plumbing Blockage & Tap Repair",
     category: "Plumber",
     subCategory: "Home Repair",
-    price: 199,
+    price: 149,
     duration: "30 Min",
     imageUrl: "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80",
     description: "Sink pipe unblocking, tap leakage fix, and bathroom drainage overhaul.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "plumb_ro_filter",
+    serviceName: "RO Water Purifier Full Service",
+    category: "Plumber",
+    subCategory: "Home Repair",
+    price: 399,
+    duration: "45 Min",
+    imageUrl: "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80",
+    description: "Sediment, carbon filter check, TDS testing, and membrane flush.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "plumb_motor_tank",
+    serviceName: "Overhead Water Tank Cleaning",
+    category: "Plumber",
+    subCategory: "Home Repair",
+    price: 599,
+    duration: "60 Min",
+    imageUrl: "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80",
+    description: "High-pressure sludge extraction and antibacterial tank sanitization up to 1000L.",
+    rating: 4.8,
+    isAvailable: true,
+  },
+
+  // Home Cleaning
+  {
+    id: "clean_home_deep",
+    serviceName: "Full Home Deep Cleaning (1BHK / 2BHK)",
+    category: "Cleaning",
+    subCategory: "Home Repair",
+    price: 1499,
+    duration: "180 Min",
+    imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80",
+    description: "Floor scrubbing, cobweb removal, window glass shine, and full room sanitization.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "clean_bathroom",
+    serviceName: "Bathroom & Tile Descaling",
+    category: "Cleaning",
+    subCategory: "Home Repair",
+    price: 499,
+    duration: "60 Min",
+    imageUrl: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=600&q=80",
+    description: "Hard-water stain removal, commode & washbasin disinfection, mirror polish.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "clean_kitchen",
+    serviceName: "Kitchen & Chimney Grease Removal",
+    category: "Cleaning",
+    subCategory: "Home Repair",
+    price: 699,
+    duration: "90 Min",
+    imageUrl: "https://images.unsplash.com/photo-1556911220-bff31c812dba?w=600&q=80",
+    description: "Deep oil & soot degreaser wash for gas stove, tiles, cabinets, and chimney filter.",
+    rating: 4.8,
+    isAvailable: true,
+  },
+
+  // Appliance Repair (Laptop, Washing Machine, Refrigerator)
+  {
+    id: "app_laptop_pc",
+    serviceName: "Laptop & PC Doorstep Diagnostic",
+    category: "Appliance Repair",
+    subCategory: "Home Repair",
+    price: 499,
+    duration: "60 Min",
+    imageUrl: "https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=600&q=80",
+    description: "Hardware & OS fix, RAM/SSD upgrade, keyboard or hinge check for Dell, HP, Lenovo, Mac.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "app_washing_machine",
+    serviceName: "Washing Machine Spin & Drain Repair",
+    category: "Appliance Repair",
+    subCategory: "Home Repair",
+    price: 349,
+    duration: "45 Min",
+    imageUrl: "https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?w=600&q=80",
+    description: "Certified technicians for LG, Samsung, Whirlpool, IFB & Bosch front/top load units.",
+    rating: 4.8,
+    isAvailable: true,
+  },
+  {
+    id: "app_refrigerator",
+    serviceName: "Refrigerator Cooling & Gas Repair",
+    category: "Appliance Repair",
+    subCategory: "Home Repair",
+    price: 349,
+    duration: "60 Min",
+    imageUrl: "https://images.unsplash.com/photo-1571175443880-49e1d25b2bc5?w=600&q=80",
+    description: "Same-day compressor, thermostat, and freezer ice-block check for all brands.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+
+  // Pest Control
+  {
+    id: "pest_cockroach_ant",
+    serviceName: "Cockroach & Ant Herbal Gel Treatment",
+    category: "Pest Control",
+    subCategory: "Home Repair",
+    price: 599,
+    duration: "45 Min",
+    imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80",
+    description: "100% kid & pet-safe odorless gel bait and spray with 90-day warranty.",
+    rating: 4.9,
+    isAvailable: true,
+  },
+  {
+    id: "pest_full_home",
+    serviceName: "Complete Home Pest & Mosquito Shield",
+    category: "Pest Control",
+    subCategory: "Home Repair",
+    price: 999,
+    duration: "90 Min",
+    imageUrl: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=600&q=80",
+    description: "Full apartment barrier spray for mosquitoes, flies, lizards & crawling insects.",
+    rating: 4.8,
+    isAvailable: true,
+  },
+  {
+    id: "pest_termite",
+    serviceName: "Termite Control & Wood Protection",
+    category: "Pest Control",
+    subCategory: "Home Repair",
+    price: 1499,
+    duration: "120 Min",
+    imageUrl: "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80",
+    description: "Anti-termite drill-fill-seal wall and wardrobe treatment with 1-year protection.",
     rating: 4.9,
     isAvailable: true,
   },

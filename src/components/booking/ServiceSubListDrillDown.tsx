@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Dimensions,
   Platform,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   X,
   Search,
@@ -51,6 +52,13 @@ export interface ServiceSubListDrillDownProps {
   onClose: () => void;
   initialCategory?: "Beauty Parlour" | "Mobile Repair" | "Home Repair" | string;
   initialSubCategory?: "Men's Grooming" | "Women's Beauty Services" | "Doorstep Mobile Repair" | string;
+  customServices?: Array<{
+    id: string;
+    name: string;
+    basePrice: number;
+    description?: string;
+    imageUrl?: string;
+  }>;
   onBookService: (service: {
     serviceName: string;
     category: string;
@@ -68,8 +76,10 @@ export default function ServiceSubListDrillDown({
   onClose,
   initialCategory = "Beauty Parlour",
   initialSubCategory = "Men's Grooming",
+  customServices,
   onBookService,
 }: ServiceSubListDrillDownProps) {
+  const insets = useSafeAreaInsets();
   // Category state
   const combined = `${initialCategory} ${initialSubCategory}`.toLowerCase();
 
@@ -119,6 +129,13 @@ export default function ServiceSubListDrillDown({
   const [selectedBrand, setSelectedBrand] = useState<string>("All Brands");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  useEffect(() => {
+    if (visible) {
+      setActiveTab(isWomenPreferred ? "WOMEN" : "MEN");
+      setSearchQuery("");
+    }
+  }, [visible, isWomenPreferred, initialCategory]);
+
   // Determine current active catalog list
   const activeCatalog: CatalogServiceItem[] = useMemo(() => {
     let list: CatalogServiceItem[] = [];
@@ -128,7 +145,7 @@ export default function ServiceSubListDrillDown({
     } else if (isMobile) {
       list = MOBILE_REPAIR_CATALOG;
     } else {
-      // Home repairs (AC, Electrician, Plumber, etc.)
+      // Home repairs (AC, Electrician, Plumber, Cleaning, Appliance Repair, Pest Control, or Custom)
       const catNorm = combined;
       if (catNorm.includes("ac") || catNorm.includes("air") || catNorm.includes("cool")) {
         list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "AC Repair");
@@ -147,15 +164,31 @@ export default function ServiceSubListDrillDown({
         catNorm.includes("drain")
       ) {
         list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Plumber");
-      } else if (
-        catNorm.includes("carpenter") ||
-        catNorm.includes("wood") ||
-        catNorm.includes("door") ||
-        catNorm.includes("furniture")
-      ) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Carpenter");
       } else if (catNorm.includes("clean") || catNorm.includes("sanit") || catNorm.includes("maid")) {
         list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Cleaning");
+      } else if (
+        catNorm.includes("appliance") ||
+        catNorm.includes("laptop") ||
+        catNorm.includes("washing") ||
+        catNorm.includes("fridge") ||
+        catNorm.includes("refrigerator")
+      ) {
+        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Appliance Repair");
+      } else if (catNorm.includes("pest") || catNorm.includes("termite") || catNorm.includes("bug")) {
+        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Pest Control");
+      } else if (Array.isArray(customServices) && customServices.length > 0) {
+        list = customServices.map((cs) => ({
+          id: cs.id,
+          serviceName: cs.name,
+          category: "Electrician",
+          subCategory: "Home Repair",
+          price: cs.basePrice || 299,
+          duration: "45 Min",
+          imageUrl: cs.imageUrl || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80",
+          description: cs.description || "Verified doorstep expert at transparent pricing.",
+          rating: 4.9,
+          isAvailable: true,
+        }));
       } else {
         list = OTHER_HOME_SERVICES_CATALOG;
       }
@@ -189,12 +222,20 @@ export default function ServiceSubListDrillDown({
       onRequestClose={onClose}
     >
       <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
+        <View
+          style={[
+            styles.modalContent,
+            {
+              flex: 1,
+              marginTop: Math.max(insets.top, 12) + 8,
+            },
+          ]}
+        >
           {/* Top Bar with Close button */}
           <View style={styles.topHandleBar}>
             <View style={styles.handleIndicator} />
             <TouchableOpacity onPress={onClose} style={styles.closeCircleBtn}>
-              <X size={20} color="#ffffff" />
+              <X size={20} color="#0f172a" />
             </TouchableOpacity>
           </View>
 
@@ -308,10 +349,13 @@ export default function ServiceSubListDrillDown({
             )}
           </View>
 
-          {/* Service Cards List - Strictly matching Screenshot 6 */}
+          {/* Light Theme Sub-Services List */}
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.cardsScrollContent}
+            contentContainerStyle={[
+              styles.cardsScrollContent,
+              { paddingBottom: Math.max(insets.bottom, 28) + 20 },
+            ]}
           >
             {/* Dark Card Container (Screenshot 6) */}
             <View style={styles.blackCardContainer}>
@@ -393,16 +437,16 @@ export default function ServiceSubListDrillDown({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
-    justifyContent: "flex-end",
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "flex-start",
   },
   modalContent: {
+    flex: 1,
     backgroundColor: "#ffffff",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: "94%",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 14,
   },
   topHandleBar: {
     flexDirection: "row",

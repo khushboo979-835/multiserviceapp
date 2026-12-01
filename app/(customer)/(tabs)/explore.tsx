@@ -36,12 +36,11 @@ import {
   Eye,
 } from "lucide-react-native";
 import { useRouter, useFocusEffect } from "expo-router";
-import { MOCK_BRANDS, MOCK_PRODUCTS } from "../../../src/constants/mockData";
-import { MobileBrand } from "../../../src/types";
+import { MOCK_PRODUCTS } from "../../../src/constants/mockData";
 import { useCartStore } from "../../../src/store/useCartStore";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
-import BrandRepairModal from "../../../src/components/booking/BrandRepairModal";
+import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { catalogKeys, fetchCatalogProducts } from "../../../src/api/catalog";
 
 const { width } = Dimensions.get("window");
@@ -114,10 +113,8 @@ export default function ExploreScreen() {
     };
   }, [queryClient, productsQuery, selectedCategory]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedBrand, setSelectedBrand] = useState<MobileBrand | null>(null);
   const [sortBy, setSortBy] = useState<"POPULAR" | "PRICE_LOW" | "PRICE_HIGH" | "RATING">("POPULAR");
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
-  const [selectedBrandModal, setSelectedBrandModal] = useState<MobileBrand | null>(null);
 
   const { items, addItem, updateQuantity, getItemQuantity, getItemCount } = useCartStore();
   const totalCartItems = getItemCount();
@@ -168,12 +165,6 @@ export default function ExploreScreen() {
       }
     }
 
-    if (selectedBrand) {
-      result = result.filter(
-        (p) => p.brand?.toLowerCase() === selectedBrand.name.toLowerCase()
-      );
-    }
-
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(
@@ -193,7 +184,7 @@ export default function ExploreScreen() {
     }
 
     return result;
-  }, [products, selectedCategory, selectedBrand, searchQuery, sortBy]);
+  }, [products, selectedCategory, searchQuery, sortBy]);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -205,7 +196,7 @@ export default function ExploreScreen() {
         <View style={styles.searchBar}>
           <Search size={18} color="#ef4444" />
           <TextInput
-            placeholder="Search 10-Min Groceries, Mobiles, Parlour, Accessories..."
+            placeholder="Search Fashion, Mobiles, Electronics, Accessories..."
             placeholderTextColor="#94a3b8"
             style={styles.searchInput}
             value={searchQuery}
@@ -252,7 +243,6 @@ export default function ExploreScreen() {
                 style={[styles.categoryChip, isSelected && styles.categoryChipActive]}
                 onPress={() => {
                   setSelectedCategory(tab.id);
-                  setSelectedBrand(null);
                 }}
               >
                 <Text
@@ -268,37 +258,9 @@ export default function ExploreScreen() {
           })}
         </ScrollView>
 
-        {/* 📱 Mobile Top Brands Horizontal Bar */}
-        <View style={styles.brandsSection}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.sectionTitleRow}>
-              <Smartphone size={18} color="#ef4444" />
-              <Text style={styles.sectionTitle}>Top Mobile Brands & Repairs</Text>
-            </View>
-            <Text style={styles.sectionBadge}>Doorstep 60m</Text>
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.brandsScroll}
-          >
-            {MOCK_BRANDS.map((brand) => (
-              <TouchableOpacity
-                key={brand.id}
-                style={styles.brandCard}
-                onPress={() => setSelectedBrandModal(brand)}
-                activeOpacity={0.7}
-              >
-                <View style={styles.brandLogoBox}>
-                  <SafeImage uri={brand.logoUrl} style={styles.brandLogoImg} resizeMode="contain" />
-                </View>
-                <Text style={styles.brandName} numberOfLines={1}>
-                  {brand.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+        {/* Sponsored Promotions Banner (Admin Controlled) */}
+        <View style={{ paddingHorizontal: 16 }}>
+          <SponsoredAdsBanner placement="explore_top" />
         </View>
 
         {/* 🎁 Send as Gift Promo Banner */}
@@ -469,15 +431,6 @@ export default function ExploreScreen() {
             <ChevronRight size={18} color="#ffffff" />
           </TouchableOpacity>
         </View>
-      )}
-
-      {/* Brand Model & Doorstep Repair Modal */}
-      {selectedBrandModal && (
-        <BrandRepairModal
-          visible={!!selectedBrandModal}
-          initialBrand={selectedBrandModal?.name || "Apple"}
-          onClose={() => setSelectedBrandModal(null)}
-        />
       )}
 
       {/* Sort / Filter Modal */}

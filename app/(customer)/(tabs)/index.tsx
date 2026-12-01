@@ -27,6 +27,7 @@ import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
 import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts, DEFAULT_CATALOG_BANNERS } from "../../../src/api/catalog";
 import InishaHeader from "../../../src/components/common/InishaHeader";
+import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
 import { sendNewJobDispatchNotification } from "../../../src/utils/notifications";
@@ -605,116 +606,141 @@ export default function CustomerHomeScreen() {
           </View>
         </View>
 
-        {/* Main Hub: (1) City Service & (2) Inisha Store */}
-        <View style={styles.mainHubContainer}>
-          {/* 1. City Service Hub (Opens All 15+ Services) */}
-          <TouchableOpacity
-            onPress={() => setIsAllServicesOpen(true)}
-            style={styles.hubCardCityService}
-            activeOpacity={0.88}
-          >
-            <View style={styles.hubCardHeader}>
-              <View style={[styles.hubIconCircle, { backgroundColor: "#e0f2fe" }]}>
-                <Wrench size={24} color="#0284c7" />
+        {/* Main 2x2 Visual Hub Grid: City Service, Inisha Store, Inisha Food, Inisha Grocery */}
+        <View style={styles.mainHubGridWrapper}>
+          <View style={styles.mainHubRow}>
+            {/* 1. City Service Card */}
+            <TouchableOpacity
+              onPress={() => setIsAllServicesOpen(true)}
+              style={[styles.visualHubCard, styles.hubThemeBlue]}
+              activeOpacity={0.9}
+            >
+              <View style={[styles.hubCornerOrb, { backgroundColor: "#dbeafe" }]} />
+              <View style={styles.hubCardTopRow}>
+                <View style={[styles.hubPillBadge, { backgroundColor: "#dbeafe" }]}>
+                  <Text style={[styles.hubPillText, { color: "#1d4ed8" }]}>15+ Services</Text>
+                </View>
               </View>
-              <View style={styles.hubBadgeBlue}>
-                <Text style={styles.hubBadgeBlueText}>15+ Services</Text>
+              <View style={styles.hubTextSection}>
+                <Text style={styles.hubCardTitle} numberOfLines={1}>City Service</Text>
+                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
+                  Salon, Mobile, AC & Repair
+                </Text>
               </View>
-            </View>
-            <Text style={styles.hubCardTitle}>City Service</Text>
-            <Text style={styles.hubCardSub} numberOfLines={2}>
-              Doorstep Repair, AC, Cleaning, Salon & more
-            </Text>
-            <View style={styles.hubActionRow}>
-              <Text style={styles.hubActionTextBlue}>Book Service</Text>
-              <ArrowRight size={14} color="#0284c7" />
-            </View>
-          </TouchableOpacity>
+              <View style={styles.hubCardBottomRow}>
+                <View style={[styles.hubArrowBtn, { backgroundColor: "#0284c7" }]}>
+                  <ArrowRight size={14} color="#ffffff" />
+                </View>
+                <SafeImage
+                  uri="https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=300&q=80"
+                  style={styles.hubCornerThumb}
+                  resizeMode="cover"
+                />
+              </View>
+            </TouchableOpacity>
 
-          {/* 2. Inisha Store Hub (Opens Store & Product Catalog) */}
-          <TouchableOpacity
-            onPress={() => router.push("/(customer)/(tabs)/explore")}
-            style={styles.hubCardInishaStore}
-            activeOpacity={0.88}
-          >
-            <View style={styles.hubCardHeader}>
-              <View style={[styles.hubIconCircle, { backgroundColor: "#ffedd5" }]}>
-                <ShoppingBag size={24} color="#ea580c" />
+            {/* 2. Inisha Store Card */}
+            <TouchableOpacity
+              onPress={() => router.push("/(customer)/(tabs)/explore")}
+              style={[styles.visualHubCard, styles.hubThemeOrange]}
+              activeOpacity={0.9}
+            >
+              <View style={[styles.hubCornerOrb, { backgroundColor: "#ffedd5" }]} />
+              <View style={styles.hubCardTopRow}>
+                <View style={[styles.hubPillBadge, { backgroundColor: "#ffedd5" }]}>
+                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>10-Min Fast</Text>
+                </View>
               </View>
-              <View style={styles.hubBadgeOrange}>
-                <Text style={styles.hubBadgeOrangeText}>10-Min Fast</Text>
+              <View style={styles.hubTextSection}>
+                <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Store</Text>
+                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
+                  Fashion, Mobiles & Deals
+                </Text>
               </View>
-            </View>
-            <Text style={styles.hubCardTitle}>Inisha Store</Text>
-            <Text style={styles.hubCardSub} numberOfLines={2}>
-              Groceries, Spares, Mobiles & Products
-            </Text>
-            <View style={styles.hubActionRow}>
-              <Text style={styles.hubActionTextOrange}>Shop Store</Text>
-              <ArrowRight size={14} color="#ea580c" />
-            </View>
-          </TouchableOpacity>
-        </View>
+              <View style={styles.hubCardBottomRow}>
+                <View style={[styles.hubArrowBtn, { backgroundColor: "#ea580c" }]}>
+                  <ArrowRight size={14} color="#ffffff" />
+                </View>
+                <SafeImage
+                  uri="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=300&q=80"
+                  style={styles.hubCornerThumb}
+                  resizeMode="cover"
+                />
+              </View>
+            </TouchableOpacity>
+          </View>
 
-        {/* Secondary Hub Row: (1) Inisha Food & (2) Inisha Grocery */}
-        <View style={styles.foodGroceryHubContainer}>
-          {/* 1. Inisha Food Hub */}
-          <TouchableOpacity
-            onPress={() => {
-              router.push({
-                pathname: "/(customer)/shops",
-                params: { category: "RESTAURANT" },
-              } as any);
-            }}
-            style={styles.hubCardFood}
-            activeOpacity={0.88}
-          >
-            <View style={styles.hubCardHeader}>
-              <View style={[styles.hubIconCircle, { backgroundColor: '#fee2e2' }]}>
-                <Utensils size={24} color='#dc2626' />
+          <View style={styles.mainHubRow}>
+            {/* 3. Inisha Food Card */}
+            <TouchableOpacity
+              onPress={() =>
+                router.push({
+                  pathname: "/(customer)/shops",
+                  params: { category: "RESTAURANT" },
+                } as any)
+              }
+              style={[styles.visualHubCard, styles.hubThemeRed]}
+              activeOpacity={0.9}
+            >
+              <View style={[styles.hubCornerOrb, { backgroundColor: "#fee2e2" }]} />
+              <View style={styles.hubCardTopRow}>
+                <View style={[styles.hubPillBadge, { backgroundColor: "#fee2e2" }]}>
+                  <Text style={[styles.hubPillText, { color: "#b91c1c" }]}>30-Min Delivery</Text>
+                </View>
               </View>
-              <View style={styles.hubBadgeRed}>
-                <Text style={styles.hubBadgeRedText}>30-Min Delivery</Text>
+              <View style={styles.hubTextSection}>
+                <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Food</Text>
+                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
+                  Biryani, Meals & Fast Food
+                </Text>
               </View>
-            </View>
-            <Text style={styles.hubCardTitle}>Inisha Food</Text>
-            <Text style={styles.hubCardSub} numberOfLines={2}>
-              Restaurants, Biryani, Fast Food & Hot Meals
-            </Text>
-            <View style={styles.hubActionRow}>
-              <Text style={styles.hubActionTextRed}>Order Food</Text>
-              <ArrowRight size={14} color='#dc2626' />
-            </View>
-          </TouchableOpacity>
+              <View style={styles.hubCardBottomRow}>
+                <View style={[styles.hubArrowBtn, { backgroundColor: "#dc2626" }]}>
+                  <ArrowRight size={14} color="#ffffff" />
+                </View>
+                <SafeImage
+                  uri="https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=300&q=80"
+                  style={styles.hubCornerThumb}
+                  resizeMode="cover"
+                />
+              </View>
+            </TouchableOpacity>
 
-          {/* 2. Inisha Grocery Hub */}
-          <TouchableOpacity
-            onPress={() => {
-              router.push({
-                pathname: "/(customer)/shops",
-                params: { category: "GROCERY" },
-              } as any);
-            }}
-            style={styles.hubCardGrocery}
-            activeOpacity={0.88}
-          >
-            <View style={styles.hubCardHeader}>
-              <View style={[styles.hubIconCircle, { backgroundColor: '#dcfce7' }]}>
-                <Store size={24} color='#16a34a' />
+            {/* 4. Inisha Grocery Card */}
+            <TouchableOpacity
+              onPress={() =>
+                router.push({
+                  pathname: "/(customer)/shops",
+                  params: { category: "GROCERY" },
+                } as any)
+              }
+              style={[styles.visualHubCard, styles.hubThemeGreen]}
+              activeOpacity={0.9}
+            >
+              <View style={[styles.hubCornerOrb, { backgroundColor: "#dcfce7" }]} />
+              <View style={styles.hubCardTopRow}>
+                <View style={[styles.hubPillBadge, { backgroundColor: "#dcfce7" }]}>
+                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>Fresh Daily</Text>
+                </View>
               </View>
-              <View style={styles.hubBadgeGreen}>
-                <Text style={styles.hubBadgeGreenText}>10-Min Fast</Text>
+              <View style={styles.hubTextSection}>
+                <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Grocery</Text>
+                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
+                  Fresh Veggies, Dairy & Oil
+                </Text>
               </View>
-            </View>
-            <Text style={styles.hubCardTitle}>Inisha Grocery</Text>
-            <Text style={styles.hubCardSub} numberOfLines={2}>
-              Fresh Vegetables, Daily Essentials, Atta & Oil
-            </Text>
-            <View style={styles.hubActionRow}>
-              <Text style={styles.hubActionTextGreen}>Shop Grocery</Text>
-              <ArrowRight size={14} color='#16a34a' />
-            </View>
-          </TouchableOpacity>
+              <View style={styles.hubCardBottomRow}>
+                <View style={[styles.hubArrowBtn, { backgroundColor: "#16a34a" }]}>
+                  <ArrowRight size={14} color="#ffffff" />
+                </View>
+                <SafeImage
+                  uri="https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&q=80"
+                  style={styles.hubCornerThumb}
+                  resizeMode="cover"
+                />
+              </View>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Floating Notification Banner (Matching Image 2 Mockup) */}
@@ -1024,6 +1050,27 @@ export default function CustomerHomeScreen() {
           </ScrollView>
         </View>
 
+        {/* Sponsored Ads (Middle Slot - Admin Controlled) */}
+        <SponsoredAdsBanner
+          placement="home_middle"
+          onOpenCategory={(catName) => {
+            const matched = categories.find(
+              (c) =>
+                c.name.toLowerCase().includes(catName.toLowerCase()) ||
+                (c.slug || "").toLowerCase().includes(catName.toLowerCase())
+            );
+            if (matched) {
+              handleCategoryPress(matched);
+            } else {
+              setDrillDownService({
+                visible: true,
+                category: catName,
+                subCategory: catName,
+              });
+            }
+          }}
+        />
+
         {/* 5. Popular Services (Horizontal Cards with Real Photos & Book Now button - Dynamic Live Data) */}
         <View style={styles.popularServicesSection}>
           <View style={styles.sectionHeaderRow}>
@@ -1140,6 +1187,18 @@ export default function CustomerHomeScreen() {
         </View>
 
 
+
+        {/* Sponsored Ads (Bottom Slot - Admin Controlled) */}
+        <SponsoredAdsBanner
+          placement="home_bottom"
+          onOpenCategory={(catName) => {
+            setDrillDownService({
+              visible: true,
+              category: catName,
+              subCategory: catName,
+            });
+          }}
+        />
 
         {/* Inisha AI Assistant Floating Box */}
         <TouchableOpacity
@@ -2135,6 +2194,104 @@ const styles = StyleSheet.create({
     backgroundColor: "#f1f5f9",
     alignItems: "center",
     justifyContent: "center",
+  },
+  mainHubGridWrapper: {
+    gap: 12,
+    marginBottom: 16,
+  },
+  mainHubRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  visualHubCard: {
+    flex: 1,
+    borderRadius: 18,
+    padding: 13,
+    minHeight: 146,
+    borderWidth: 1.5,
+    overflow: "hidden",
+    position: "relative",
+    justifyContent: "space-between",
+    shadowColor: "#0f172a",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  hubThemeBlue: {
+    backgroundColor: "#eff6ff",
+    borderColor: "#bfdbfe",
+  },
+  hubThemeOrange: {
+    backgroundColor: "#fff7ed",
+    borderColor: "#fed7aa",
+  },
+  hubThemeRed: {
+    backgroundColor: "#fef2f2",
+    borderColor: "#fecaca",
+  },
+  hubThemeGreen: {
+    backgroundColor: "#f0fdf4",
+    borderColor: "#bbf7d0",
+  },
+  hubCornerOrb: {
+    position: "absolute",
+    right: -18,
+    bottom: -18,
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    opacity: 0.75,
+  },
+  hubCardTopRow: {
+    flexDirection: "row",
+    justifyContent: "flex-start",
+    marginBottom: 8,
+  },
+  hubPillBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  hubPillText: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.2,
+  },
+  hubTextSection: {
+    marginBottom: 8,
+    zIndex: 2,
+  },
+  hubCardSubSingle: {
+    fontSize: 11,
+    color: "#475569",
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  hubCardBottomRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    zIndex: 2,
+  },
+  hubArrowBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  hubCornerThumb: {
+    width: 58,
+    height: 58,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: "#ffffff",
   },
   mainHubContainer: {
     flexDirection: "row",

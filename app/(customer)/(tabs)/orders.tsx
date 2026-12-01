@@ -361,12 +361,26 @@ export default function OrdersScreen() {
                 return st.replace(/_/g, " ");
               };
 
+              const totalQty = order.items.reduce((acc, it) => acc + (it.quantity || 1), 0);
+              const firstItem = order.items[0];
+              const thumbUri = firstItem?.product?.imageUrl;
+              const primaryTitle =
+                firstItem?.product?.name || order.shopName || "Store Order";
+              const extraCount = order.items.length > 1 ? ` + ${order.items.length - 1} more` : "";
+
               return (
-                <View key={order.id} style={styles.orderCard}>
-                  {/* Order Header */}
+                <TouchableOpacity
+                  key={order.id}
+                  style={styles.orderCard}
+                  activeOpacity={0.88}
+                  onPress={() => router.push(`/(customer)/track-order/${order.id}` as any)}
+                >
+                  {/* Row 1: Order ID, Date & Status Pill */}
                   <View style={styles.orderCardHeader}>
-                    <View>
-                      <Text style={styles.orderNumber}>{order.orderNumber}</Text>
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text style={styles.orderNumber} numberOfLines={1}>
+                        #{order.orderNumber}
+                      </Text>
                       <Text style={styles.orderTime}>{order.placedAt}</Text>
                     </View>
                     <View
@@ -394,162 +408,24 @@ export default function OrdersScreen() {
                     </View>
                   </View>
 
-                  {/* 🔐 Delivery OTP Banner — ONLY shown once partner is assigned */}
-                  {showOtpBanner && (
-                    <View style={styles.otpBanner}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.otpLabel}>
-                          Share this OTP with delivery agent:
-                        </Text>
-                        <Text style={styles.otpCode}>{order.otp}</Text>
-                      </View>
-                      <View style={styles.etaBox}>
-                        <Clock size={14} color="#16a34a" />
-                        <Text style={styles.etaText}>
-                          {order.estimatedDeliveryTime && order.estimatedDeliveryTime !== "Waiting for confirmation"
-                            ? order.estimatedDeliveryTime
-                            : "25-30 mins"}
-                        </Text>
-                      </View>
+                  {/* Row 2: Product Thumbnail + Name + Item Count */}
+                  <View style={styles.summaryItemRow}>
+                    <SafeImage
+                      uri={thumbUri}
+                      style={styles.summaryThumb}
+                      resizeMode="cover"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.orderItemName} numberOfLines={1}>
+                        {primaryTitle}{extraCount}
+                      </Text>
+                      <Text style={styles.orderItemQty}>
+                        {totalQty} {totalQty === 1 ? "item" : "items"} • {order.paymentMethod || "COD"}
+                      </Text>
                     </View>
-                  )}
-
-                  {/* 🎁 Gift Pack Details if sent as gift */}
-                  {order.isGift && (
-                    <View style={styles.giftOrderBanner}>
-                      <View style={styles.giftIconWrap}>
-                        <Gift size={18} color="#ffffff" />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.giftRecipientTitle}>
-                          🎁 Gift Pack for {order.giftRecipientName || "Loved One"}
-                        </Text>
-                        {order.giftMessage ? (
-                          <Text style={styles.giftMessageText}>
-                            "{order.giftMessage}"
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-                  )}
-
-                  {/* Order Timeline Stepper */}
-                  {!isCancelled && (
-                    <View style={styles.stepperWrap}>
-                      <View style={styles.stepItem}>
-                        <View style={[styles.stepDot, styles.stepDotActive]}>
-                          <CheckCircle2 size={12} color="#ffffff" />
-                        </View>
-                        <Text style={styles.stepTextActive}>Placed</Text>
-                      </View>
-                      <View style={styles.stepLine} />
-
-                      <View style={styles.stepItem}>
-                        <View
-                          style={[
-                            styles.stepDot,
-                            isApprovedOnly || isAssignedOrPacked || isOut || isDelivered
-                              ? styles.stepDotActive
-                              : styles.stepDotPending,
-                          ]}
-                        >
-                          <CheckCircle2 size={12} color="#ffffff" />
-                        </View>
-                        <Text
-                          style={
-                            isApprovedOnly || isAssignedOrPacked || isOut || isDelivered
-                              ? styles.stepTextActive
-                              : styles.stepTextPending
-                          }
-                        >
-                          Packed
-                        </Text>
-                      </View>
-                      <View style={styles.stepLine} />
-
-                      <View style={styles.stepItem}>
-                        <View
-                          style={[
-                            styles.stepDot,
-                            isOut || isDelivered ? styles.stepDotActive : styles.stepDotPending,
-                          ]}
-                        >
-                          <Truck size={11} color="#ffffff" />
-                        </View>
-                        <Text
-                          style={
-                            isOut || isDelivered ? styles.stepTextActive : styles.stepTextPending
-                          }
-                        >
-                          On the way
-                        </Text>
-                      </View>
-                      <View style={styles.stepLine} />
-
-                      <View style={styles.stepItem}>
-                        <View
-                          style={[
-                            styles.stepDot,
-                            isDelivered ? styles.stepDotActive : styles.stepDotPending,
-                          ]}
-                        >
-                          <CheckCircle2 size={12} color="#ffffff" />
-                        </View>
-                        <Text
-                          style={
-                            isDelivered ? styles.stepTextActive : styles.stepTextPending
-                          }
-                        >
-                          Delivered
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-
-                  {/* Items in this Order */}
-                  <View style={styles.orderItemsList}>
-                    {order.items.map((it, idx) => (
-                      <View key={idx} style={styles.orderItemRow}>
-                        <SafeImage uri={it?.product?.imageUrl} style={styles.orderItemThumb} resizeMode="cover" />
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.orderItemName} numberOfLines={1}>
-                            {it.product.name}
-                          </Text>
-                          <Text style={styles.orderItemQty}>
-                            Qty: {it.quantity} • {it.product.unit}
-                          </Text>
-                        </View>
-                        <Text style={styles.orderItemPrice}>
-                          ₹{it.product.price * it.quantity}
-                        </Text>
-                      </View>
-                    ))}
                   </View>
 
-                  {/* Assigned Delivery Partner Info — strictly shown once Admin assigns real partner */}
-                  {order.deliveryPartner && !isCancelled && (
-                    <View style={styles.partnerCard}>
-                      <SafeImage uri={order.deliveryPartner.photoUrl} style={styles.partnerPhoto} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.partnerName}>
-                          {order.deliveryPartner.name}
-                        </Text>
-                        <Text style={styles.partnerVehicle}>
-                          {order.deliveryPartner.vehicleNumber} • ⭐ {order.deliveryPartner.rating} • ETA: {order.estimatedDeliveryTime || "25-30 mins"}
-                        </Text>
-                      </View>
-                      {order.deliveryPartner.phone ? (
-                        <TouchableOpacity
-                          style={styles.partnerCallBtn}
-                          onPress={() => Linking.openURL(`tel:${order.deliveryPartner!.phone}`)}
-                        >
-                          <Phone size={16} color="#ffffff" />
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  )}
-
-                  {/* Card Bottom Actions: Total, Track, Cancel, Invoice */}
+                  {/* Row 3: Total Amount + Quick Cancel + View Details > CTA */}
                   <View style={styles.orderCardFooter}>
                     <View>
                       <Text style={styles.totalPaidLabel}>Total Amount</Text>
@@ -560,33 +436,23 @@ export default function OrdersScreen() {
                       {canCancel && (
                         <TouchableOpacity
                           style={styles.cancelOrderBtn}
-                          onPress={() => handleCancelOrder(order.id, order.orderNumber)}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            handleCancelOrder(order.id, order.orderNumber);
+                          }}
                         >
                           <XCircle size={13} color="#dc2626" />
-                          <Text style={styles.cancelOrderBtnText}>Cancel Order</Text>
+                          <Text style={styles.cancelOrderBtnText}>Cancel</Text>
                         </TouchableOpacity>
                       )}
 
-                      {!isCancelled && !isDelivered && (
-                        <TouchableOpacity
-                          style={styles.trackMiniBtn}
-                          onPress={() => router.push(`/(customer)/track-order/${order.id}` as any)}
-                        >
-                          <MapPin size={13} color="#ffffff" />
-                          <Text style={styles.trackMiniBtnText}>Track</Text>
-                        </TouchableOpacity>
-                      )}
-
-                      <TouchableOpacity
-                        style={styles.invoiceBtn}
-                        onPress={() => setSelectedInvoiceOrder(order)}
-                      >
-                        <FileText size={14} color="#0f172a" />
-                        <Text style={styles.invoiceBtnText}>Invoice</Text>
-                      </TouchableOpacity>
+                      <View style={styles.viewDetailsPill}>
+                        <Text style={styles.viewDetailsText}>View Details</Text>
+                        <ChevronRight size={14} color="#ffffff" />
+                      </View>
                     </View>
                   </View>
-                </View>
+                </TouchableOpacity>
               );
             })
           )
@@ -620,11 +486,16 @@ export default function OrdersScreen() {
                 const otpVal = b.startServiceOtp || b.otp || "";
 
                 return (
-                  <View key={bId} style={styles.orderCard}>
+                  <TouchableOpacity
+                    key={bId}
+                    style={styles.orderCard}
+                    activeOpacity={0.88}
+                    onPress={() => router.push(`/(customer)/track-booking/${bId}` as any)}
+                  >
                     <View style={styles.orderCardHeader}>
                       <View style={{ flex: 1, marginRight: 8 }}>
                         <Text style={styles.orderNumber} numberOfLines={1}>
-                          {b.serviceName || b.serviceTitle || b.subcategoryId || "Doorstep Service"}
+                          #{String(bId).slice(-8)} • {b.serviceName || b.serviceTitle || b.subcategoryId || "Doorstep Service"}
                         </Text>
                         <Text style={styles.orderTime}>
                           {b.scheduledDate || "Today"} • {b.scheduledTime || "Flexible Slot"}
@@ -651,7 +522,7 @@ export default function OrdersScreen() {
                           ]}
                         >
                           {isAwaiting
-                            ? "Waiting for Admin Approval"
+                            ? "Waiting Approval"
                             : st === "APPROVED"
                             ? "Approved"
                             : st.replace(/_/g, " ")}
@@ -659,76 +530,49 @@ export default function OrdersScreen() {
                       </View>
                     </View>
 
-                    {!isCancelled && !isDone && partnerName && otpVal ? (
-                      <View style={styles.otpBanner}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.otpLabel}>Share OTP with service partner:</Text>
-                          <Text style={styles.otpCode}>{otpVal}</Text>
-                        </View>
-                        <View style={styles.etaBox}>
-                          <Clock size={14} color="#16a34a" />
-                          <Text style={styles.etaText}>25-30 mins</Text>
-                        </View>
+                    <View style={styles.summaryItemRow}>
+                      <View style={styles.bookingIconThumb}>
+                        <Wrench size={20} color="#dc2626" />
                       </View>
-                    ) : null}
-
-                    {partnerName && !isCancelled && (
-                      <View style={styles.partnerCard}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.partnerName}>{partnerName}</Text>
-                          <Text style={styles.partnerVehicle}>
-                            {b.assignedPartner?.vehicleNumber || b.providerVehicle || "Verified Specialist"}
-                          </Text>
-                        </View>
-                        {partnerPhone ? (
-                          <TouchableOpacity
-                            style={styles.partnerCallBtn}
-                            onPress={() => Linking.openURL(`tel:${partnerPhone}`)}
-                          >
-                            <Phone size={16} color="#ffffff" />
-                          </TouchableOpacity>
-                        ) : null}
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.orderItemName} numberOfLines={1}>
+                          {b.serviceName || b.serviceTitle || "Doorstep Service"}
+                        </Text>
+                        <Text style={styles.orderItemQty} numberOfLines={1}>
+                          {partnerName ? `Specialist: ${partnerName}` : "1 service booking • Certified Expert"}
+                        </Text>
                       </View>
-                    )}
+                    </View>
 
                     <View style={styles.orderCardFooter}>
-                      <Text style={styles.totalPaidValue}>
-                        ₹{b.pricing?.finalAmount || b.pricing?.basePrice || 499}
-                      </Text>
+                      <View>
+                        <Text style={styles.totalPaidLabel}>Total Amount</Text>
+                        <Text style={styles.totalPaidValue}>
+                          ₹{b.pricing?.finalAmount || b.pricing?.basePrice || 499}
+                        </Text>
+                      </View>
 
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                         {canCancel && (
                           <TouchableOpacity
                             style={styles.cancelOrderBtn}
-                            onPress={() => handleCancelBooking(bId)}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              handleCancelBooking(bId);
+                            }}
                           >
                             <XCircle size={13} color="#dc2626" />
                             <Text style={styles.cancelOrderBtnText}>Cancel</Text>
                           </TouchableOpacity>
                         )}
 
-                        {!isCancelled && !isDone && (
-                          <TouchableOpacity
-                            style={styles.trackMiniBtn}
-                            onPress={() => router.push(`/(customer)/track-booking/${bId}` as any)}
-                          >
-                            <MapPin size={13} color="#ffffff" />
-                            <Text style={styles.trackMiniBtnText}>Track Live</Text>
-                          </TouchableOpacity>
-                        )}
-
-                        {isDone && (
-                          <TouchableOpacity
-                            style={styles.invoiceBtn}
-                            onPress={() => router.push("/(customer)/(tabs)")}
-                          >
-                            <RotateCcw size={14} color="#0f172a" />
-                            <Text style={styles.invoiceBtnText}>Book Again</Text>
-                          </TouchableOpacity>
-                        )}
+                        <View style={styles.viewDetailsPill}>
+                          <Text style={styles.viewDetailsText}>View Details</Text>
+                          <ChevronRight size={14} color="#ffffff" />
+                        </View>
                       </View>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </View>
@@ -1015,6 +859,43 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   trackMiniBtnText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#ffffff",
+  },
+  summaryItemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#f8fafc",
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 12,
+    gap: 10,
+  },
+  summaryThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: "#e2e8f0",
+  },
+  bookingIconThumb: {
+    width: 46,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: "#fef2f2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewDetailsPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#0f172a",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    gap: 3,
+  },
+  viewDetailsText: {
     fontSize: 11,
     fontWeight: "800",
     color: "#ffffff",

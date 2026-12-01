@@ -369,6 +369,7 @@ export default function App({ Component, pageProps }: AppProps) {
     { name: "Coupon Management", href: "/coupons", icon: Tag },
     { name: "Wallet & Payouts", href: "/wallets", icon: Wallet },
     { name: "Banner Management", href: "/banners", icon: ImageIcon },
+    { name: "Ads & Promotions", href: "/ads", icon: Sparkles },
     { name: "Push Notifications", href: "/notifications", icon: Bell },
     { name: "Reports & Analytics", href: "/analytics", icon: BarChart3 },
     { name: "Dispute & Refunds", href: "/disputes", icon: ShieldAlert },

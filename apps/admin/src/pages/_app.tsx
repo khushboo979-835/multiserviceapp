@@ -323,8 +323,15 @@ export default function App({ Component, pageProps }: AppProps) {
     };
   }, [authChecked, soundEnabled]);
 
+  const isPublicLegalRoute =
+    router.pathname === "/terms" || router.pathname === "/privacy-policy";
+
   useEffect(() => {
     if (!router.isReady) return;
+
+    if (isPublicLegalRoute) {
+      return;
+    }
 
     if (router.pathname === "/login") {
       if (localStorage.getItem("admin_token")) {
@@ -348,7 +355,7 @@ export default function App({ Component, pageProps }: AppProps) {
     setMobileMenuOpen(false);
   }, [router.pathname]);
 
-  if (router.pathname === "/login") {
+  if (router.pathname === "/login" || isPublicLegalRoute) {
     return <Component {...pageProps} />;
   }
 

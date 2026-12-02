@@ -21,6 +21,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { MOCK_COUPONS, MOCK_CATEGORIES, MOCK_PRODUCTS } from "../../../src/constants/mockData";
+import {
+  MEN_GROOMING_CATALOG,
+  WOMEN_BEAUTY_CATALOG,
+  MOBILE_REPAIR_CATALOG,
+  OTHER_HOME_SERVICES_CATALOG,
+} from "../../../src/constants/servicesCatalogData";
 import { Category, Subcategory, Booking, BookingStatus } from "../../../src/types";
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
 import BrandLogo from "../../../src/components/common/BrandLogo";
@@ -233,6 +239,8 @@ export default function CustomerHomeScreen() {
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [activeOfferIndex, setActiveOfferIndex] = useState(0);
   const offersScrollRef = useRef<ScrollView>(null);
+  const homeScrollRef = useRef<ScrollView>(null);
+  const searchInputRef = useRef<TextInput>(null);
 
   // Auto-scroll Special Offers banner slider every 4.5 seconds
   useEffect(() => {
@@ -372,14 +380,71 @@ export default function CustomerHomeScreen() {
       setIsBrandModalOpen(true);
       return;
     }
-    if (qLower.includes("grocery")) {
+    if (qLower.includes("grocery") || qLower.includes("store") || qLower.includes("shop")) {
       setIsStoreOpen(true);
+      return;
+    }
+    if (qLower.includes("parlour") || qLower.includes("salon") || qLower.includes("men") || qLower.includes("women") || qLower.includes("beauty")) {
+      setDrillDownService({
+        visible: true,
+        category: "Beauty Parlour",
+        subCategory: qLower.includes("women") ? "Women's Beauty Services" : "Men's Grooming",
+      });
       return;
     }
     const found = categories.find(
       (c) => c.name.toLowerCase().includes(qLower) || c.slug.toLowerCase().includes(qLower)
     );
     if (found) handleCategoryPress(found);
+    else setIsAllServicesOpen(true);
+  };
+
+  const handleHeaderSearchPress = () => {
+    homeScrollRef.current?.scrollTo({ y: 0, animated: true });
+    setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 150);
+  };
+
+  const liveSearchServices = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const allServices = [
+      ...MEN_GROOMING_CATALOG,
+      ...WOMEN_BEAUTY_CATALOG,
+      ...MOBILE_REPAIR_CATALOG,
+      ...OTHER_HOME_SERVICES_CATALOG,
+    ];
+    return allServices
+      .filter((item) => {
+        const hay = `${item.serviceName} ${item.category} ${item.subCategory} ${item.description}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      })
+      .slice(0, 6);
+  }, [searchQuery]);
+
+  const liveSearchProducts = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return topDeals
+      .filter((p) => {
+        const hay = `${p.name} ${p.categoryName || p.category} ${p.brand || ""} ${p.description || ""}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      })
+      .slice(0, 4);
+  }, [searchQuery, topDeals]);
+
+  const handleSearchSubmit = () => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setIsAllServicesOpen(true);
+      return;
+    }
+    if (liveSearchServices.length === 0 && liveSearchProducts.length === 0) {
+      setIsAllServicesOpen(true);
+    }
   };
 
   const handleFormSubmit = async (formValues: Record<string, any>) => {
@@ -557,7 +622,9 @@ export default function CustomerHomeScreen() {
   return (
     <View style={styles.screenContainer}>
       <ScrollView
+        ref={homeScrollRef}
         style={styles.scrollView}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -578,7 +645,7 @@ export default function CustomerHomeScreen() {
         {/* Official Inisha Brand Header (Matching Design Mockup) */}
         <InishaHeader
           onProfilePress={() => router.push("/(customer)/(tabs)/profile")}
-          onSearchPress={() => {}}
+          onSearchPress={handleHeaderSearchPress}
           onNotificationPress={() => {
             Alert.alert("Inisha Notifications", "Your latest updates & order alerts appear here.");
           }}
@@ -617,14 +684,28 @@ export default function CustomerHomeScreen() {
         {/* 2. Search Bar with Mic & Suggestions (Matching Image 1) */}
         <View style={styles.searchContainer}>
           <View style={styles.searchBar}>
-            <Search size={20} color="#94a3b8" />
+            <TouchableOpacity onPress={handleSearchSubmit} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Search size={20} color="#2563eb" />
+            </TouchableOpacity>
             <TextInput
+              ref={searchInputRef}
               placeholder="Search products, services..."
               placeholderTextColor="#94a3b8"
               value={searchQuery}
               onChangeText={setSearchQuery}
+              returnKeyType="search"
+              onSubmitEditing={handleSearchSubmit}
               style={styles.searchInput}
             />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearchQuery("")}
+                style={{ padding: 6 }}
+                activeOpacity={0.7}
+              >
+                <X size={16} color="#64748b" />
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               onPress={() => setIsVoiceOpen(true)}
               style={styles.voiceMicBtn}
@@ -652,6 +733,123 @@ export default function CustomerHomeScreen() {
               ))}
             </ScrollView>
           </View>
+
+          {/* Live Home Search Results Panel */}
+          {searchQuery.trim().length > 0 && (
+            <View
+              style={{
+                marginTop: 10,
+                backgroundColor: "#ffffff",
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: "#e2e8f0",
+                padding: 12,
+                shadowColor: "#0f172a",
+                shadowOffset: { width: 0, height: 3 },
+                shadowOpacity: 0.08,
+                shadowRadius: 8,
+                elevation: 3,
+              }}
+            >
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <Text style={{ fontSize: 13, fontWeight: "800", color: "#0f172a" }}>
+                  Results for "{searchQuery.trim()}"
+                </Text>
+                <TouchableOpacity onPress={() => setSearchQuery("")}>
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#2563eb" }}>Clear</Text>
+                </TouchableOpacity>
+              </View>
+
+              {liveSearchServices.length === 0 && liveSearchProducts.length === 0 ? (
+                <TouchableOpacity
+                  onPress={() => setIsAllServicesOpen(true)}
+                  style={{ paddingVertical: 10, alignItems: "center" }}
+                >
+                  <Text style={{ fontSize: 12, color: "#64748b", fontWeight: "600" }}>
+                    No direct match — Tap to browse all City Services
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <>
+                  {liveSearchServices.map((svc) => (
+                    <TouchableOpacity
+                      key={svc.id}
+                      onPress={() => {
+                        setSearchQuery("");
+                        if (svc.category === "Mobile Repair") {
+                          setIsBrandModalOpen(true);
+                          return;
+                        }
+                        setDrillDownService({
+                          visible: true,
+                          category: svc.category,
+                          subCategory: svc.subCategory,
+                        });
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        paddingVertical: 8,
+                        borderTopWidth: 1,
+                        borderTopColor: "#f1f5f9",
+                      }}
+                    >
+                      <SafeImage
+                        uri={svc.imageUrl}
+                        style={{ width: 42, height: 42, borderRadius: 10, backgroundColor: "#f1f5f9" }}
+                        resizeMode="cover"
+                      />
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <Text style={{ fontSize: 13, fontWeight: "800", color: "#0f172a" }} numberOfLines={1}>
+                          {svc.serviceName}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: "#64748b" }} numberOfLines={1}>
+                          {svc.category} • {svc.duration}
+                        </Text>
+                      </View>
+                      <View style={{ backgroundColor: "#eff6ff", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 }}>
+                        <Text style={{ fontSize: 12, fontWeight: "800", color: "#1d4ed8" }}>₹{svc.price}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+
+                  {liveSearchProducts.map((prod) => (
+                    <TouchableOpacity
+                      key={prod.id}
+                      onPress={() => {
+                        setSearchQuery("");
+                        router.push(`/product/${prod.id}` as any);
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        paddingVertical: 8,
+                        borderTopWidth: 1,
+                        borderTopColor: "#f1f5f9",
+                      }}
+                    >
+                      <SafeImage
+                        uri={prod.imageUrl}
+                        style={{ width: 42, height: 42, borderRadius: 10, backgroundColor: "#f1f5f9" }}
+                        resizeMode="cover"
+                      />
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <Text style={{ fontSize: 13, fontWeight: "800", color: "#0f172a" }} numberOfLines={1}>
+                          {prod.name}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: "#64748b" }} numberOfLines={1}>
+                          Store Product • {prod.categoryName || prod.category}
+                        </Text>
+                      </View>
+                      <View style={{ backgroundColor: "#fff7ed", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 }}>
+                        <Text style={{ fontSize: 12, fontWeight: "800", color: "#c2410c" }}>₹{prod.price}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Main 2x2 Visual Hub Grid: City Service, Inisha Store, Inisha Food, Inisha Grocery */}
@@ -691,7 +889,7 @@ export default function CustomerHomeScreen() {
 
             {/* 2. Inisha Store Card */}
             <TouchableOpacity
-              onPress={() => router.push("/(customer)/(tabs)/explore")}
+              onPress={() => setIsStoreOpen(true)}
               style={[styles.visualHubCard, styles.hubThemeOrange]}
               activeOpacity={0.9}
             >
@@ -1406,7 +1604,7 @@ export default function CustomerHomeScreen() {
         onRequestClose={handleCloseForm}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 24) + 12 }]}>
             <View style={styles.modalDragHandle} />
 
             <View style={styles.modalHeader}>
@@ -1547,10 +1745,34 @@ export default function CustomerHomeScreen() {
         initialQuery={searchQuery}
         onSelectService={(cat, sub) => {
           setSelectedCategory(cat);
-          setSelectedSubcategory(sub);
+          setSelectedSubcategory({
+            ...sub,
+            formConfig:
+              sub?.formConfig && Array.isArray((sub.formConfig as any).fields)
+                ? sub.formConfig
+                : {
+                    fields: [
+                      {
+                        id: "f_phone",
+                        label: "Contact Phone Number",
+                        type: "NUMBER",
+                        placeholder: "10-digit mobile number",
+                        validation: { required: true, min: 10 },
+                      },
+                      {
+                        id: "service_address",
+                        label: "Doorstep Service Address (Optional)",
+                        type: "ADDRESS_GPS" as const,
+                        validation: { required: false },
+                      },
+                    ],
+                  },
+          });
           setCurrentPrice(sub.basePrice);
           initDraftBooking(cat.id, sub.id, sub.basePrice);
-          setIsFormOpen(true);
+          setTimeout(() => {
+            setIsFormOpen(true);
+          }, 180);
         }}
       />
 
@@ -1593,8 +1815,15 @@ export default function CustomerHomeScreen() {
                   {
                     id: "f_phone",
                     label: "Contact Phone Number",
-                    type: "TEXT",
-                    validation: { required: true },
+                    type: "NUMBER",
+                    placeholder: "10-digit mobile number",
+                    validation: { required: true, min: 10 },
+                  },
+                  {
+                    id: "service_address",
+                    label: "Doorstep Service Address (Optional)",
+                    type: "ADDRESS_GPS" as const,
+                    validation: { required: false },
                   },
                 ],
               },
@@ -1603,7 +1832,9 @@ export default function CustomerHomeScreen() {
             setSelectedSubcategory(customSub);
             setCurrentPrice(svc.price);
             initDraftBooking(parentCat.id, customSub.id, svc.price);
-            setIsFormOpen(true);
+            setTimeout(() => {
+              setIsFormOpen(true);
+            }, 180);
           }}
         />
       )}

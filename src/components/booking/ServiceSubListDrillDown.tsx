@@ -156,14 +156,10 @@ export default function ServiceSubListDrillDown({
         catNorm.includes("switch")
       ) {
         list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Electrician");
-      } else if (
-        catNorm.includes("plumb") ||
-        catNorm.includes("pipe") ||
-        catNorm.includes("tap") ||
-        catNorm.includes("water") ||
-        catNorm.includes("drain")
-      ) {
+      } else if (catNorm.includes("plumb") || catNorm.includes("pipe") || catNorm.includes("tap") || catNorm.includes("water") || catNorm.includes("drain")) {
         list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Plumber");
+      } else if (catNorm.includes("carpent") || catNorm.includes("wood") || catNorm.includes("furniture") || catNorm.includes("door")) {
+        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Carpenter");
       } else if (catNorm.includes("clean") || catNorm.includes("sanit") || catNorm.includes("maid")) {
         list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Cleaning");
       } else if (
@@ -227,7 +223,7 @@ export default function ServiceSubListDrillDown({
             styles.modalContent,
             {
               flex: 1,
-              marginTop: Math.max(insets.top, 12) + 8,
+              marginTop: Math.max(insets.top, 6),
             },
           ]}
         >
@@ -235,7 +231,7 @@ export default function ServiceSubListDrillDown({
           <View style={styles.topHandleBar}>
             <View style={styles.handleIndicator} />
             <TouchableOpacity onPress={onClose} style={styles.closeCircleBtn}>
-              <X size={20} color="#0f172a" />
+              <X size={20} color="#e2e8f0" />
             </TouchableOpacity>
           </View>
 
@@ -250,7 +246,7 @@ export default function ServiceSubListDrillDown({
             </Text>
             <Text style={styles.headerSubtitle}>
               {isBeauty
-                ? "Doorstep certified salon & parlour artists with hygienic single-use kits"
+                ? "Doorstep verified experts with genuine parts & upfront pricing"
                 : isMobile
                 ? "Doorstep certified technicians with genuine parts & upfront pricing"
                 : "Doorstep verified experts at transparent upfront pricing"}
@@ -265,7 +261,7 @@ export default function ServiceSubListDrillDown({
                 onPress={() => setActiveTab("MEN")}
                 activeOpacity={0.85}
               >
-                <Scissors size={15} color={activeTab === "MEN" ? "#ffffff" : "#475569"} />
+                <Scissors size={15} color={activeTab === "MEN" ? "#0f172a" : "#94a3b8"} />
                 <Text
                   style={[
                     styles.segmentBtnText,
@@ -281,7 +277,7 @@ export default function ServiceSubListDrillDown({
                 onPress={() => setActiveTab("WOMEN")}
                 activeOpacity={0.85}
               >
-                <Sparkles size={15} color={activeTab === "WOMEN" ? "#ffffff" : "#475569"} />
+                <Sparkles size={15} color={activeTab === "WOMEN" ? "#0f172a" : "#94a3b8"} />
                 <Text
                   style={[
                     styles.segmentBtnText,
@@ -349,12 +345,12 @@ export default function ServiceSubListDrillDown({
             )}
           </View>
 
-          {/* Light Theme Sub-Services List */}
+          {/* Dark Theme Sub-Services List (Restored Image 3 Design + Top/Bottom Safe Spacing) */}
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[
               styles.cardsScrollContent,
-              { paddingBottom: Math.max(insets.bottom, 28) + 20 },
+              { paddingBottom: Math.max(insets.bottom, 28) + 52 },
             ]}
           >
             {/* Dark Card Container (Screenshot 6) */}
@@ -437,60 +433,62 @@ export default function ServiceSubListDrillDown({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    backgroundColor: "rgba(2, 6, 23, 0.72)",
     justifyContent: "flex-start",
   },
   modalContent: {
     flex: 1,
-    backgroundColor: "#ffffff",
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: "#14161f",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     paddingHorizontal: 16,
-    paddingTop: 14,
+    paddingTop: 10,
   },
   topHandleBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 8,
+    marginBottom: 6,
   },
   handleIndicator: {
     width: 44,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#cbd5e1",
+    backgroundColor: "#3f3f46",
     alignSelf: "center",
     marginLeft: 32,
   },
   closeCircleBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "#f1f5f9",
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "#27272a",
     alignItems: "center",
     justifyContent: "center",
   },
   headerTitleWrap: {
-    marginBottom: 14,
+    marginBottom: 12,
   },
   headerCategoryTitle: {
-    color: "#0f172a",
+    color: "#ffffff",
     fontSize: 22,
     fontWeight: "800",
     letterSpacing: -0.3,
   },
   headerSubtitle: {
-    color: "#64748b",
+    color: "#94a3b8",
     fontSize: 13,
     marginTop: 2,
   },
   segmentContainer: {
     flexDirection: "row",
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#1c1f2b",
     borderRadius: 14,
     padding: 4,
-    marginBottom: 14,
+    marginBottom: 12,
     gap: 6,
+    borderWidth: 1,
+    borderColor: "#27272a",
   },
   segmentBtn: {
     flex: 1,
@@ -502,22 +500,22 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   segmentBtnActive: {
-    backgroundColor: "#dc2626",
+    backgroundColor: "#ffffff",
   },
   segmentBtnText: {
-    color: "#475569",
+    color: "#94a3b8",
     fontSize: 13,
     fontWeight: "600",
   },
   segmentBtnTextActive: {
-    color: "#ffffff",
+    color: "#0f172a",
     fontWeight: "800",
   },
   brandSelectorSection: {
-    marginBottom: 14,
+    marginBottom: 12,
   },
   brandSelectorLabel: {
-    color: "#475569",
+    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "600",
     marginBottom: 6,
@@ -529,40 +527,40 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   brandChip: {
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#1c1f2b",
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: "#27272a",
   },
   brandChipActive: {
-    backgroundColor: "#fef2f2",
-    borderColor: "#dc2626",
+    backgroundColor: "#ffffff",
+    borderColor: "#ffffff",
   },
   brandChipText: {
-    color: "#475569",
+    color: "#cbd5e1",
     fontSize: 13,
     fontWeight: "600",
   },
   brandChipTextActive: {
-    color: "#dc2626",
+    color: "#0f172a",
     fontWeight: "800",
   },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#1c1f2b",
     borderRadius: 12,
     paddingHorizontal: 12,
     height: 44,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    marginBottom: 14,
+    borderColor: "#27272a",
+    marginBottom: 12,
   },
   searchInput: {
     flex: 1,
-    color: "#0f172a",
+    color: "#ffffff",
     fontSize: 14,
     paddingVertical: 0,
   },
@@ -570,24 +568,13 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
 
-  /* Card Container - Light Modern Theme */
+  /* Card Container - Dark Sleek Theme Matching Image 3 */
   blackCardContainer: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#090a0f",
     borderRadius: 20,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#f1f5f9",
-    ...Platform.select({
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
+    borderColor: "#27272a",
   },
   blackCardHeaderRow: {
     flexDirection: "row",
@@ -595,26 +582,26 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#f1f5f9",
+    borderBottomColor: "#27272a",
     marginBottom: 12,
   },
   blackCardHeaderTitle: {
-    color: "#0f172a",
+    color: "#ffffff",
     fontSize: 18,
     fontWeight: "800",
     letterSpacing: -0.2,
     flex: 1,
   },
   availableBadge: {
-    backgroundColor: "#ecfdf5",
+    backgroundColor: "#052e16",
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#a7f3d0",
+    borderColor: "#166534",
   },
   availableBadgeText: {
-    color: "#059669",
+    color: "#4ade80",
     fontSize: 12,
     fontWeight: "700",
   },
@@ -623,7 +610,7 @@ const styles = StyleSheet.create({
   },
   serviceDivider: {
     height: 1,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#27272a",
     marginVertical: 14,
   },
   serviceItemRow: {
@@ -632,10 +619,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   serviceThumbnail: {
-    width: 76,
-    height: 76,
+    width: 72,
+    height: 72,
     borderRadius: 14,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#27272a",
   },
   serviceInfoCol: {
     flex: 1,
@@ -643,17 +630,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   serviceNameText: {
-    color: "#0f172a",
+    color: "#ffffff",
     fontSize: 15,
     fontWeight: "700",
     lineHeight: 20,
     marginBottom: 4,
   },
   neonPriceText: {
-    color: "#dc2626",
-    fontSize: 20,
+    color: "#4ade80",
+    fontSize: 19,
     fontWeight: "900",
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
     marginBottom: 4,
   },
   durationRow: {
@@ -661,32 +648,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   durationText: {
-    color: "#64748b",
+    color: "#a1a1aa",
     fontSize: 12,
     fontWeight: "500",
   },
   whitePillBookBtn: {
-    backgroundColor: "#dc2626",
+    backgroundColor: "#ffffff",
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     minWidth: 96,
-    ...Platform.select({
-      ios: {
-        shadowColor: "#dc2626",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.25,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
   },
   whitePillBookBtnText: {
-    color: "#ffffff",
+    color: "#090a0f",
     fontSize: 13,
     fontWeight: "800",
   },

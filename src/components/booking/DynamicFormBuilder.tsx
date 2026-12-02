@@ -38,8 +38,9 @@ export default function DynamicFormBuilder({
   // Recalculate price modifications whenever form values change
   useEffect(() => {
     let priceModifierSum = 0;
-    
-    formConfig.fields.forEach((field) => {
+    const fields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
+
+    fields.forEach((field) => {
       const val = formValues[field.id];
       if (!val) return;
 
@@ -59,7 +60,7 @@ export default function DynamicFormBuilder({
     });
 
     onPriceChange(basePrice + priceModifierSum);
-  }, [formValues, formConfig.fields, basePrice, onPriceChange]);
+  }, [formValues, formConfig?.fields, basePrice, onPriceChange]);
 
   const handleInputChange = (fieldId: string, value: any) => {
     setFormValues((prev) => ({ ...prev, [fieldId]: value }));
@@ -74,10 +75,11 @@ export default function DynamicFormBuilder({
 
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
-    
-    formConfig.fields.forEach((field) => {
+    const fields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
+
+    fields.forEach((field) => {
       const val = formValues[field.id];
-      const isRequired = field.validation.required;
+      const isRequired = Boolean(field.validation?.required);
 
       if (isRequired) {
         if (val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0)) {
@@ -85,7 +87,7 @@ export default function DynamicFormBuilder({
         }
       }
 
-      if (val && field.validation.min !== undefined) {
+      if (val && field.validation?.min !== undefined) {
         if (typeof val === "string" && val.length < field.validation.min) {
           newErrors[field.id] = `${field.label} must be at least ${field.validation.min} characters`;
         } else if (typeof val === "number" && val < field.validation.min) {
@@ -117,7 +119,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <TextInput
               value={value || ""}
@@ -139,7 +141,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <View style={styles.chipsWrap}>
               {field.options?.map((opt: FormFieldOption) => {
@@ -173,7 +175,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <View style={styles.multiSelectCol}>
               {field.options?.map((opt: FormFieldOption) => {
@@ -231,7 +233,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <TouchableOpacity
               onPress={() => {
@@ -266,7 +268,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <View style={styles.multiSelectCol}>
               {slots.map((slot) => {
@@ -299,7 +301,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <View style={[styles.addressBox, error ? styles.addressBoxError : null]}>
               <View style={styles.addressHeaderRow}>
@@ -362,7 +364,7 @@ export default function DynamicFormBuilder({
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
-              {field.label} {field.validation.required && <Text style={styles.requiredStar}>*</Text>}
+              {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
             <TouchableOpacity
               onPress={() => {
@@ -401,7 +403,7 @@ export default function DynamicFormBuilder({
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      {formConfig.fields.map((field) => renderField(field))}
+      {(Array.isArray(formConfig?.fields) ? formConfig.fields : []).map((field) => renderField(field))}
 
       {/* Payment Method Selector */}
       <View style={styles.paymentMethodContainer}>

@@ -8,19 +8,22 @@ on:
       - 'app/**'
       - 'src/**'
       - 'assets/**'
+      - 'apps/mobile/**'
       - 'index.js'
       - 'package.json'
       - 'app.json'
+      - '.github/workflows/eas-update.yml'
   workflow_dispatch:
     inputs:
       channel:
         description: 'Target EAS Update Channel'
         required: true
-        default: 'preview'
+        default: 'all'
         type: choice
         options:
-          - preview
+          - all
           - production
+          - preview
       message:
         description: 'Update Message (e.g. Fix login button styling)'
         required: true
@@ -30,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ota-${{ github.ref }}-${{ inputs.channel || 'preview' }}
+  group: ota-${{ github.ref }}-${{ inputs.channel || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -52,6 +55,9 @@ jobs:
         run: npm ci
 
       - name: Verify Quality & Bundle Compilation (Pre-publish Gate)
+        env:
+          EXPO_PUBLIC_API_URL: https://multiserviceapp-4pdw.onrender.com/api
+          EXPO_PUBLIC_SOCKET_URL: https://multiserviceapp-4pdw.onrender.com
         run: |
           npx expo-doctor
           npx expo export --platform android
@@ -69,17 +75,30 @@ jobs:
             echo "::notice title=EAS Token Secret Notice::Repository secret EXPO_TOKEN or EAS_TOKEN is not configured in GitHub Secrets. Live OTA publish step skipped safely. Add EXPO_TOKEN to Settings -> Secrets and variables -> Actions to enable live EAS OTA deployments."
           fi
 
-      - name: Setup EAS CLI
+      - name: Setup EAS CLI (via npm)
         if: steps.check-auth.outputs.has_token == 'true'
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN || secrets.EAS_TOKEN }}
-
-      - name: Publish Update to Target Channel
-        if: steps.check-auth.outputs.has_token == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN || secrets.EAS_TOKEN }}
         run: |
-          TARGET_CHANNEL="${{ inputs.channel || 'preview' }}"
-          UPDATE_MSG="${{ inputs.message || github.event.head_commit.message || 'Live OTA code update' }}"
-          echo "🚀 Publishing live OTA update to channel: $TARGET_CHANNEL"
-          npx eas-cli update --channel "$TARGET_CHANNEL" --message "$UPDATE_MSG" --non-interactive
+          npm install -g eas-cli@latest
+          eas whoami
+
+      - name: Publish Update to Target Channel(s)
+        if: steps.check-auth.outputs.has_token == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN || secrets.EAS_TOKEN }}
+          EXPO_PUBLIC_API_URL: https://multiserviceapp-4pdw.onrender.com/api
+          EXPO_PUBLIC_SOCKET_URL: https://multiserviceapp-4pdw.onrender.com
+          TARGET_INPUT: ${{ inputs.channel || 'all' }}
+          UPDATE_MSG: ${{ inputs.message || github.event.head_commit.message || 'Live OTA code update' }}
+        run: |
+          SAFE_MSG="$(printf '%s' "$UPDATE_MSG" | head -n 1 | cut -c1-120)"
+          if [ "$TARGET_INPUT" = "all" ]; then
+            CHANNELS="production preview"
+          else
+            CHANNELS="$TARGET_INPUT"
+          fi
+          for CH in $CHANNELS; do
+            echo "🚀 Publishing live OTA update to branch/channel: $CH"
+            eas update --channel "$CH" --message "$SAFE_MSG" --non-interactive
+          done

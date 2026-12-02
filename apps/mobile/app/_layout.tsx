@@ -68,13 +68,24 @@ function CatalogSocketBridge() {
 }
 
 export default function RootLayout() {
+  const { isUpdatePending } = Updates.useUpdates();
+
+  useEffect(() => {
+    if (isUpdatePending && !__DEV__) {
+      Updates.reloadAsync().catch(() => {});
+    }
+  }, [isUpdatePending]);
+
   useEffect(() => {
     // Eagerly pre-warm backend to eliminate cold-start delay for OTP and live catalog
     const apiUrl = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
     fetch(`${apiUrl}/health`).catch(() => {});
 
+    let checking = false;
     // Check and apply live Over-The-Air updates automatically
     async function checkAndApplyUpdates() {
+      if (checking) return;
+      checking = true;
       try {
         if (!__DEV__ && Updates.isEnabled) {
           const update = await Updates.checkForUpdateAsync();
@@ -83,8 +94,10 @@ export default function RootLayout() {
             await Updates.reloadAsync();
           }
         }
-      } catch (err) {
-        // Silently continue if offline
+      } catch {
+        // Silently continue if offline or already fetching
+      } finally {
+        checking = false;
       }
     }
     checkAndApplyUpdates();

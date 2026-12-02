@@ -34,7 +34,9 @@ import {
   Package,
   MapPin,
   Wallet,
+  RefreshCw,
 } from "lucide-react-native";
+import * as Updates from "expo-updates";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BrandLogo from "../../../src/components/common/BrandLogo";
@@ -71,6 +73,36 @@ export default function ProfileScreen() {
   const [merchantVisible, setMerchantVisible] = useState(false);
   const [shopRegisterVisible, setShopRegisterVisible] = useState(false);
   const [addressModalVisible, setAddressModalVisible] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleCheckLiveUpdate = async () => {
+    if (__DEV__ || !Updates.isEnabled) {
+      Alert.alert(
+        "Update Info",
+        `Channel: ${Updates.channel || "embedded"}\nRuntime: ${Updates.runtimeVersion || "1.0.0"}`
+      );
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (check.isAvailable) {
+        await Updates.fetchUpdateAsync();
+        await Updates.reloadAsync();
+      } else {
+        Alert.alert(
+          "Latest Version Installed ✅",
+          `You are on the latest update.\nChannel: ${Updates.channel || "default"}\nUpdate ID: ${
+            Updates.updateId ? Updates.updateId.slice(0, 8) : "embedded"
+          }`
+        );
+      }
+    } catch (err: any) {
+      Alert.alert("Update Check Notice", err?.message || "Please check internet connection and retry.");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const [selectedCity, setSelectedCity] = useState("Bhagalpur");
   const [selectedLanguage, setSelectedLanguage] = useState<"en" | "hi" | "hinglish">("en");
@@ -418,12 +450,34 @@ export default function ProfileScreen() {
           <ChevronRight size={18} color="#94a3b8" />
         </TouchableOpacity>
 
-        <TouchableOpacity activeOpacity={0.7} onPress={() => setHelpVisible(true)} style={[styles.menuRow, user?.role !== "ADMIN" && { borderBottomWidth: 0 }]}>
+        <TouchableOpacity activeOpacity={0.7} onPress={() => setHelpVisible(true)} style={styles.menuRow}>
           <View style={styles.menuRowLeft}>
             <View style={[styles.menuIconCircle, { backgroundColor: "#f8fafc" }]}>
               <HelpCircle size={18} color="#475569" />
             </View>
             <Text style={styles.menuTitle}>Help Center & WhatsApp</Text>
+          </View>
+          <ChevronRight size={18} color="#94a3b8" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={handleCheckLiveUpdate}
+          disabled={checkingUpdate}
+          style={[styles.menuRow, user?.role !== "ADMIN" && { borderBottomWidth: 0 }]}
+        >
+          <View style={styles.menuRowLeft}>
+            <View style={[styles.menuIconCircle, { backgroundColor: "#eff6ff" }]}>
+              <RefreshCw size={18} color="#2563eb" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.menuTitle}>
+                {checkingUpdate ? "Checking for Update..." : "Check for Live App Update (OTA)"}
+              </Text>
+              <Text style={styles.menuSub} numberOfLines={1}>
+                Channel: {Updates.channel || "embedded"} • {Updates.updateId ? Updates.updateId.slice(0, 8) : "Built-in"}
+              </Text>
+            </View>
           </View>
           <ChevronRight size={18} color="#94a3b8" />
         </TouchableOpacity>

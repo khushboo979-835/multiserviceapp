@@ -45,6 +45,7 @@ app.use("/api/payment", paymentRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/bookings", bookingRouter);
 app.use("/api/categories", categoryRouter);
+app.use("/api/services", categoryRouter);
 app.use("/api/ecommerce", ecommerceRouter);
 app.use("/api/products", ecommerceRouter);
 app.use("/api/banners", bannerRouter);
@@ -70,22 +71,25 @@ app.get("/api/users", async (req, res) => {
   }
 });
 
-// Public Mobile Repairs Catalog API
-app.get("/api/mobile-repairs", async (req, res) => {
+// Public Mobile Repairs & Brands Catalog API
+app.get(["/api/mobile-repairs", "/api/mobile-brands"], async (_req, res) => {
   try {
     let list = await MobileRepair.find({ isActive: true }).sort({ sortOrder: 1, createdAt: 1 });
     if (!list || list.length === 0) {
       await ensureDefaultMobileRepairs();
       list = await MobileRepair.find({ isActive: true }).sort({ sortOrder: 1, createdAt: 1 });
     }
+    const finalList = list && list.length > 0 ? list : DEFAULT_MOBILE_REPAIRS;
     return res.status(200).json({
       success: true,
-      repairs: list && list.length > 0 ? list : DEFAULT_MOBILE_REPAIRS,
+      repairs: finalList,
+      brands: finalList,
     });
   } catch (error: any) {
     return res.status(200).json({
       success: true,
       repairs: DEFAULT_MOBILE_REPAIRS,
+      brands: DEFAULT_MOBILE_REPAIRS,
       fallback: true,
     });
   }

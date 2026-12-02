@@ -489,20 +489,33 @@ const SEED_CATEGORIES = [
 router.get("/", async (_req: Request, res: Response) => {
   try {
     const categories = await CategoryModel.find({ isActive: true }).sort({ orderIndex: 1 }).lean();
-    const result = categories.map((c) => ({
-      id: c.categoryId || (c as any)._id?.toString(),
-      name: c.name,
-      slug: c.slug,
-      description: c.description,
-      imageUrl: c.imageUrl,
-      subcategories: c.subcategories || [],
-      isActive: c.isActive,
-    }));
+    const seenKeys = new Set<string>();
+    const result = categories
+      .filter((c) => {
+        const norm = `${c.name || ""} ${c.slug || ""}`.toLowerCase().trim();
+        const key =
+          norm.includes("salon") || norm.includes("parlour") || norm.includes("beauty")
+            ? "beauty_parlour"
+            : norm;
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        return true;
+      })
+      .map((c) => ({
+        id: c.categoryId || (c as any)._id?.toString(),
+        name: c.name?.toLowerCase() === "salon" ? "Beauty Parlour" : c.name,
+        slug: c.slug,
+        description: c.description,
+        imageUrl: c.imageUrl,
+        subcategories: c.subcategories || [],
+        isActive: c.isActive,
+      }));
 
     return res.status(200).json({
       success: true,
       count: result.length,
       categories: result,
+      services: result,
     });
   } catch (error: any) {
     console.error("Category list error:", error);

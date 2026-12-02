@@ -120,7 +120,11 @@ export default function ExploreScreen() {
   const totalCartItems = getItemCount();
 
   const filteredProducts = useMemo(() => {
-    let result = [...products];
+    let result = products.filter((p) => {
+      const catStr = `${p.category || ""} ${p.categoryName || ""} ${p.name || ""}`.toLowerCase();
+      // Exclude service/repair listings from Store retail feed
+      return !catStr.includes("doorstep repair") && !catStr.includes("mobile repair service");
+    });
 
     if (selectedCategory !== "ALL") {
       if (selectedCategory === "GROCERY") {

@@ -124,10 +124,51 @@ export default function CustomerHomeScreen() {
   const categoriesQuery = useQuery({ queryKey: catalogKeys.categories, queryFn: () => fetchCatalogCategories(), staleTime: 0 });
   const bannersQuery = useQuery({ queryKey: catalogKeys.banners, queryFn: () => fetchCatalogBanners(), staleTime: 0 });
   const offersQuery = useQuery({ queryKey: catalogKeys.offers, queryFn: () => fetchCatalogOffers(), staleTime: 0 });
+  const adsCarouselQuery = useQuery({
+    queryKey: ["catalog", "home-ads"],
+    queryFn: async () => {
+      try {
+        const res = await apiClient.get("/ads", { params: { active: "true" } });
+        return Array.isArray(res.data?.ads) ? res.data.ads : [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 10000,
+  });
   const productsQuery = useQuery({ queryKey: catalogKeys.products, queryFn: () => fetchCatalogProducts(), staleTime: 0 });
-  const categories = (categoriesQuery.data && categoriesQuery.data.length > 0) ? categoriesQuery.data : MOCK_CATEGORIES;
+  const rawCategories = (categoriesQuery.data && categoriesQuery.data.length > 0) ? categoriesQuery.data : MOCK_CATEGORIES;
+  const categories = useMemo(() => {
+    const seen = new Set<string>();
+    return rawCategories.filter((c) => {
+      const norm = (c.name || c.slug || "").toLowerCase();
+      const key =
+        norm.includes("salon") || norm.includes("parlour") || norm.includes("beauty")
+          ? "beauty_parlour"
+          : norm;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [rawCategories]);
   const banners = (bannersQuery.data && bannersQuery.data.length > 0) ? bannersQuery.data : DEFAULT_CATALOG_BANNERS;
-  const specialOffers = (offersQuery.data && offersQuery.data.length > 0) ? offersQuery.data : banners;
+  const specialOffers = useMemo(() => {
+    const baseOffers = (offersQuery.data && offersQuery.data.length > 0) ? offersQuery.data : banners;
+    const mappedAds = (adsCarouselQuery.data || []).map((ad: any) => ({
+      id: `ad_${ad._id || ad.id}`,
+      title: ad.title,
+      subtitle: ad.subtitle || "Featured Sponsored Promotion",
+      tag: "SPONSORED AD",
+      imageUrl: ad.imageUrl,
+      targetCategory: ad.targetValue || "",
+      targetType: ad.targetType || "category",
+      targetValue: ad.targetValue || "",
+      ctaText: ad.ctaText || "Explore Now",
+      isActive: true,
+      order: ad.priority || 0,
+    }));
+    return [...mappedAds, ...baseOffers];
+  }, [adsCarouselQuery.data, offersQuery.data, banners]);
   const topDeals = ((productsQuery.data && productsQuery.data.length > 0) ? productsQuery.data : MOCK_PRODUCTS).filter(
     (p) => Number(p.price) > 0 && !p.name?.toLowerCase().includes("home")
   );
@@ -145,8 +186,9 @@ export default function CustomerHomeScreen() {
       categoriesQuery.refetch();
       bannersQuery.refetch();
       offersQuery.refetch();
+      adsCarouselQuery.refetch();
       productsQuery.refetch();
-    }, [categoriesQuery, bannersQuery, productsQuery])
+    }, [categoriesQuery, bannersQuery, offersQuery, adsCarouselQuery, productsQuery])
   );
 
   // Real-time Socket.IO synchronization for live products & catalog updates
@@ -161,13 +203,19 @@ export default function CustomerHomeScreen() {
     };
     socket.on("product:change", handleProductUpdate);
     socket.on("product:updated", handleProductUpdate);
+    socket.on("ads:updated", () => {
+      queryClient.invalidateQueries({ queryKey: ["catalog", "home-ads"] });
+      adsCarouselQuery.refetch();
+    });
     socket.on("catalog_updated", () => {
       queryClient.invalidateQueries({ queryKey: catalogKeys.products });
       queryClient.invalidateQueries({ queryKey: catalogKeys.categories });
       queryClient.invalidateQueries({ queryKey: catalogKeys.banners });
+      queryClient.invalidateQueries({ queryKey: ["catalog", "home-ads"] });
       productsQuery.refetch();
       categoriesQuery.refetch();
       bannersQuery.refetch();
+      adsCarouselQuery.refetch();
     });
     return () => {
       socket.disconnect();
@@ -623,19 +671,21 @@ export default function CustomerHomeScreen() {
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>City Service</Text>
-                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
-                  Salon, Mobile, AC & Repair
+                <Text style={styles.hubCardSubSingle} numberOfLines={2}>
+                  Doorstep Repair, Parlour, AC & Cleaning
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#0284c7" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <SafeImage
-                  uri="https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=300&q=80"
-                  style={styles.hubCornerThumb}
-                  resizeMode="cover"
-                />
+                <View style={styles.hubThumbFrame}>
+                  <SafeImage
+                    uri="https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=300&q=80"
+                    style={styles.hubCornerThumb}
+                    resizeMode="contain"
+                  />
+                </View>
               </View>
             </TouchableOpacity>
 
@@ -648,24 +698,26 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#ffedd5" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#ffedd5" }]}>
-                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>10-Min Fast</Text>
+                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>Fast Delivery</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Store</Text>
-                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
-                  Fashion, Mobiles & Deals
+                <Text style={styles.hubCardSubSingle} numberOfLines={2}>
+                  Fashion, Electronics, Mobiles & Retail
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#ea580c" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <SafeImage
-                  uri="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=300&q=80"
-                  style={styles.hubCornerThumb}
-                  resizeMode="cover"
-                />
+                <View style={styles.hubThumbFrame}>
+                  <SafeImage
+                    uri="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=300&q=80"
+                    style={styles.hubCornerThumb}
+                    resizeMode="contain"
+                  />
+                </View>
               </View>
             </TouchableOpacity>
           </View>
@@ -690,19 +742,21 @@ export default function CustomerHomeScreen() {
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Food</Text>
-                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
-                  Biryani, Meals & Fast Food
+                <Text style={styles.hubCardSubSingle} numberOfLines={2}>
+                  Restaurants, Biryani, Fast Food & Meals
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#dc2626" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <SafeImage
-                  uri="https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=300&q=80"
-                  style={styles.hubCornerThumb}
-                  resizeMode="cover"
-                />
+                <View style={styles.hubThumbFrame}>
+                  <SafeImage
+                    uri="https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=300&q=80"
+                    style={styles.hubCornerThumb}
+                    resizeMode="contain"
+                  />
+                </View>
               </View>
             </TouchableOpacity>
 
@@ -720,24 +774,26 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#dcfce7" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#dcfce7" }]}>
-                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>Fresh Daily</Text>
+                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>10-Min Fast</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Grocery</Text>
-                <Text style={styles.hubCardSubSingle} numberOfLines={1}>
-                  Fresh Veggies, Dairy & Oil
+                <Text style={styles.hubCardSubSingle} numberOfLines={2}>
+                  Fresh Vegetables, Atta, Oil & Essentials
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#16a34a" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <SafeImage
-                  uri="https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&q=80"
-                  style={styles.hubCornerThumb}
-                  resizeMode="cover"
-                />
+                <View style={styles.hubThumbFrame}>
+                  <SafeImage
+                    uri="https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&q=80"
+                    style={styles.hubCornerThumb}
+                    resizeMode="contain"
+                  />
+                </View>
               </View>
             </TouchableOpacity>
           </View>
@@ -790,7 +846,24 @@ export default function CustomerHomeScreen() {
                   style={styles.offerSlideCard}
                   activeOpacity={0.9}
                   onPress={() => {
-                    const target = (offer.targetCategory || "").toLowerCase();
+                    if ((offer as any).targetType === "external_url" && (offer as any).targetValue) {
+                      Linking.openURL((offer as any).targetValue).catch(() => {});
+                      return;
+                    }
+                    if ((offer as any).targetType === "product" && (offer as any).targetValue) {
+                      router.push(`/product/${(offer as any).targetValue}` as any);
+                      return;
+                    }
+                    if ((offer as any).targetType === "shop") {
+                      const val = String((offer as any).targetValue || "ALL");
+                      if (val && !["ALL", "RESTAURANT", "GROCERY", "MOBILE_ELECTRONICS"].includes(val.toUpperCase())) {
+                        router.push(`/(customer)/shop/${val}` as any);
+                      } else {
+                        router.push({ pathname: "/(customer)/shops", params: { category: val } } as any);
+                      }
+                      return;
+                    }
+                    const target = ((offer as any).targetValue || offer.targetCategory || "").toLowerCase();
                     if (target.includes("food") || target.includes("restaurant")) {
                       router.push({ pathname: "/(customer)/shops", params: { category: "RESTAURANT" } } as any);
                     } else if (target.includes("grocery")) {
@@ -799,6 +872,14 @@ export default function CustomerHomeScreen() {
                       setIsBrandModalOpen(true);
                     } else if (target.includes("store") || target.includes("product")) {
                       router.push("/(customer)/(tabs)/explore" as any);
+                    } else if (target) {
+                      const matched = categories.find(
+                        (c) =>
+                          c.name.toLowerCase().includes(target) ||
+                          (c.slug || "").toLowerCase().includes(target)
+                      );
+                      if (matched) handleCategoryPress(matched);
+                      else setIsAllServicesOpen(true);
                     } else {
                       setIsAllServicesOpen(true);
                     }
@@ -1071,39 +1152,47 @@ export default function CustomerHomeScreen() {
           }}
         />
 
-        {/* 5. Popular Services (Horizontal Cards with Real Photos & Book Now button - Dynamic Live Data) */}
+        {/* 5. Popular Services (2-Column Vertical Up/Down Grid - Dynamic Live Data) */}
         <View style={styles.popularServicesSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Popular Services</Text>
+            <TouchableOpacity onPress={() => setIsAllServicesOpen(true)}>
+              <Text style={styles.viewAllLink}>View All</Text>
+            </TouchableOpacity>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
+          <View style={styles.popularServicesGrid}>
             {categories.slice(0, 6).map((cat) => {
               const basePrice = cat.subcategories?.[0]?.basePrice || 399;
               const normSlug = (cat.slug || cat.id || cat.name || "").toLowerCase();
               let imgUri = "";
               if (normSlug.includes("ac") || normSlug.includes("air") || normSlug.includes("wind") || normSlug.includes("cool")) {
-                imgUri = "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80"; // Split AC unit
+                imgUri = "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80";
               } else if (normSlug.includes("elec") || normSlug.includes("zap") || normSlug.includes("wiring")) {
-                imgUri = "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80"; // Electrician with tools & panel
+                imgUri = "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80";
               } else if (normSlug.includes("plumb") || normSlug.includes("water") || normSlug.includes("pipe") || normSlug.includes("tap")) {
-                imgUri = "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80"; // Plumber fixing sink pipe
+                imgUri = "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80";
               } else if (normSlug.includes("salon") || normSlug.includes("parlour") || normSlug.includes("beauty") || normSlug.includes("spa")) {
-                imgUri = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=600&q=80"; // Beauty Salon
+                imgUri = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=600&q=80";
               } else if (normSlug.includes("clean") || normSlug.includes("sanit") || normSlug.includes("maid")) {
-                imgUri = "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80"; // Home Cleaning
+                imgUri = "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80";
               } else if (normSlug.includes("carpenter") || normSlug.includes("wood") || normSlug.includes("furniture")) {
-                imgUri = "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80"; // Woodworking
+                imgUri = "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80";
               } else if (normSlug.includes("mobile") || normSlug.includes("phone")) {
-                imgUri = "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600&q=80"; // Smartphone repair
+                imgUri = "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600&q=80";
               } else {
                 imgUri = (cat.imageUrl && cat.imageUrl.startsWith("http")) ? cat.imageUrl : "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80";
               }
 
-              const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Salon & Spa" : cat.name;
+              const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Beauty Parlour" : cat.name;
 
               return (
-                <View key={cat.id} style={styles.popularServiceCard}>
+                <TouchableOpacity
+                  key={cat.id}
+                  onPress={() => handleCategoryPress(cat)}
+                  activeOpacity={0.9}
+                  style={styles.popularServiceCard}
+                >
                   <SafeImage uri={imgUri} style={styles.popularServiceImg} resizeMode="cover" />
                   <View style={styles.popularServiceContent}>
                     <Text style={styles.popularServiceName} numberOfLines={1}>
@@ -1114,25 +1203,16 @@ export default function CustomerHomeScreen() {
                       <Text style={styles.ratingText}>4.9 Rating</Text>
                     </View>
 
-                    <View style={styles.popularServiceBottomRow}>
-                      <View style={{ flex: 1, paddingRight: 6 }}>
-                        <Text style={styles.startingLabel}>Doorstep Technician</Text>
-                        <Text style={styles.popularPriceText}>Starting ₹{basePrice}</Text>
-                      </View>
+                    <Text style={styles.popularPriceText}>Starting ₹{basePrice}</Text>
 
-                      <TouchableOpacity
-                        onPress={() => handleCategoryPress(cat)}
-                        style={styles.bookNowBtn}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={styles.bookNowBtnText} numberOfLines={1}>Book Now</Text>
-                      </TouchableOpacity>
+                    <View style={styles.bookNowBtn}>
+                      <Text style={styles.bookNowBtnText}>Book Now</Text>
                     </View>
                   </View>
-                </View>
+                </TouchableOpacity>
               );
             })}
-          </ScrollView>
+          </View>
         </View>
 
         {/* 6. Top Deals (2-Column Vertical Grid with Real Product Photos & Add button) */}
@@ -1797,18 +1877,23 @@ const styles = StyleSheet.create({
   popularServicesSection: {
     marginBottom: 20,
   },
+  popularServicesGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    rowGap: 12,
+  },
   horizontalScroll: {
     marginHorizontal: -18,
     paddingHorizontal: 18,
   },
   popularServiceCard: {
-    width: Math.max(Dimensions.get("window").width * 0.46, 215),
+    width: "48.5%",
     backgroundColor: "#ffffff",
     borderRadius: 16,
     borderWidth: 1,
     borderColor: "#e2e8f0",
     overflow: "hidden",
-    marginRight: 12,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -1855,10 +1940,11 @@ const styles = StyleSheet.create({
   },
   bookNowBtn: {
     backgroundColor: "#2563eb",
+    marginTop: 8,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 8,
-    minWidth: 78,
+    width: "100%",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2205,7 +2291,7 @@ const styles = StyleSheet.create({
   },
   visualHubCard: {
     flex: 1,
-    borderRadius: 18,
+    borderRadius: 16,
     padding: 13,
     minHeight: 146,
     borderWidth: 1.5,
@@ -2286,12 +2372,25 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
   },
-  hubCornerThumb: {
-    width: 58,
-    height: 58,
+  hubThumbFrame: {
+    width: 56,
+    height: 56,
     borderRadius: 14,
-    borderWidth: 2,
+    backgroundColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    borderWidth: 1.5,
     borderColor: "#ffffff",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  hubCornerThumb: {
+    width: 52,
+    height: 52,
   },
   mainHubContainer: {
     flexDirection: "row",

@@ -25,6 +25,7 @@ import {
   Bug,
   Wrench,
   Cpu,
+  Hammer,
 } from "lucide-react-native";
 import { Category, Subcategory } from "../../types";
 import SafeImage from "../common/SafeImage";
@@ -66,22 +67,9 @@ interface CityCategoryBox {
 
 const CORE_CITY_BOXES: CityCategoryBox[] = [
   {
-    id: "box_beauty",
-    title: "Beauty Parlour",
-    subtitle: "Men's Grooming & Women's Beauty",
-    startsAt: 80,
-    serviceCountLabel: `${MEN_GROOMING_CATALOG.length + WOMEN_BEAUTY_CATALOG.length} Services`,
-    imageUrl: "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&q=80",
-    accentBg: "#fdf2f8",
-    accentColor: "#db2777",
-    badgeText: "Salon at Home",
-    drillCategory: "Beauty Parlour",
-    drillSubCategory: "Men's Grooming",
-  },
-  {
     id: "box_mobile",
     title: "Mobile Repair",
-    subtitle: "Screen, Battery & 18 Doorstep Fixes",
+    subtitle: "Apple, Samsung, Redmi, OnePlus & 18 Fixes",
     startsAt: 150,
     serviceCountLabel: `${MOBILE_REPAIR_CATALOG.length} Services`,
     imageUrl: "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=500&q=80",
@@ -93,9 +81,22 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     isMobileRepair: true,
   },
   {
+    id: "box_beauty",
+    title: "Beauty Parlour",
+    subtitle: "Men's Grooming (15) & Women's Beauty (24)",
+    startsAt: 80,
+    serviceCountLabel: `${MEN_GROOMING_CATALOG.length + WOMEN_BEAUTY_CATALOG.length} Services`,
+    imageUrl: "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&q=80",
+    accentBg: "#fdf2f8",
+    accentColor: "#db2777",
+    badgeText: "Salon at Home",
+    drillCategory: "Beauty Parlour",
+    drillSubCategory: "Men's Grooming",
+  },
+  {
     id: "box_ac",
     title: "AC Repair & Service",
-    subtitle: "Jet Cleaning, Gas Refill & Fix",
+    subtitle: "Jet Cleaning, Gas Refill & Installation",
     startsAt: 399,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=500&q=80",
@@ -129,6 +130,18 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     drillSubCategory: "Home Repair",
   },
   {
+    id: "box_carpenter",
+    title: "Carpenter",
+    subtitle: "Door Lock, Furniture & Wall Drill",
+    startsAt: 149,
+    serviceCountLabel: "3 Services",
+    imageUrl: "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=500&q=80",
+    accentBg: "#fef3c7",
+    accentColor: "#b45309",
+    drillCategory: "Carpenter",
+    drillSubCategory: "Home Repair",
+  },
+  {
     id: "box_cleaning",
     title: "Home Cleaning",
     subtitle: "Full Home, Kitchen & Bathroom",
@@ -152,18 +165,6 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     drillCategory: "Appliance Repair",
     drillSubCategory: "Home Repair",
   },
-  {
-    id: "box_pest",
-    title: "Pest Control",
-    subtitle: "Herbal Gel, Mosquito & Termite",
-    startsAt: 599,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=500&q=80",
-    accentBg: "#fef2f2",
-    accentColor: "#dc2626",
-    drillCategory: "Pest Control",
-    drillSubCategory: "Home Repair",
-  },
 ];
 
 const getBoxIcon = (id: string, color: string) => {
@@ -178,6 +179,8 @@ const getBoxIcon = (id: string, color: string) => {
       return <Zap size={15} color={color} />;
     case "box_plumber":
       return <Droplets size={15} color={color} />;
+    case "box_carpenter":
+      return <Hammer size={15} color={color} />;
     case "box_cleaning":
       return <Sparkles size={15} color={color} />;
     case "box_appliance":
@@ -232,13 +235,14 @@ export default function AllServicesModal({
       "air",
       "elec",
       "plumb",
+      "carpent",
+      "wood",
       "clean",
       "appliance",
       "laptop",
       "washing",
       "fridge",
       "refrigerator",
-      "pest",
     ];
 
     const extraBoxes: CityCategoryBox[] = [];

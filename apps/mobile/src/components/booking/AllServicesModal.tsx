@@ -56,6 +56,9 @@ interface CityCategoryBox {
   startsAt: number;
   serviceCountLabel: string;
   imageUrl: string;
+  cardBg: string;
+  cardBorder: string;
+  orbBg: string;
   accentBg: string;
   accentColor: string;
   badgeText?: string;
@@ -73,25 +76,45 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 150,
     serviceCountLabel: `${MOBILE_REPAIR_CATALOG.length} Services`,
     imageUrl: "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=500&q=80",
-    accentBg: "#eff6ff",
-    accentColor: "#2563eb",
+    cardBg: "#eff6ff",
+    cardBorder: "#bfdbfe",
+    orbBg: "#dbeafe",
+    accentBg: "#dbeafe",
+    accentColor: "#1d4ed8",
     badgeText: "6 Brands • 60m",
     drillCategory: "Mobile Repair",
     drillSubCategory: "Doorstep Mobile Repair",
     isMobileRepair: true,
   },
   {
-    id: "box_beauty",
-    title: "Beauty Parlour",
-    subtitle: "Men's Grooming (15) & Women's Beauty (24)",
+    id: "box_men_grooming",
+    title: "Men's Grooming",
+    subtitle: "Haircut, Beard Styling, Facial & Massage",
     startsAt: 80,
-    serviceCountLabel: `${MEN_GROOMING_CATALOG.length + WOMEN_BEAUTY_CATALOG.length} Services`,
-    imageUrl: "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&q=80",
-    accentBg: "#fdf2f8",
-    accentColor: "#db2777",
-    badgeText: "Salon at Home",
+    serviceCountLabel: `${MEN_GROOMING_CATALOG.length} Services`,
+    imageUrl: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=500&q=80",
+    cardBg: "#f8fafc",
+    cardBorder: "#cbd5e1",
+    orbBg: "#e2e8f0",
+    accentBg: "#e2e8f0",
+    accentColor: "#0f172a",
     drillCategory: "Beauty Parlour",
     drillSubCategory: "Men's Grooming",
+  },
+  {
+    id: "box_women_beauty",
+    title: "Women's Beauty",
+    subtitle: "Bridal, Waxing, Facial, Threading & Spa",
+    startsAt: 30,
+    serviceCountLabel: `${WOMEN_BEAUTY_CATALOG.length} Services`,
+    imageUrl: "https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=500&q=80",
+    cardBg: "#fdf2f8",
+    cardBorder: "#fbcfe8",
+    orbBg: "#fce7f3",
+    accentBg: "#fce7f3",
+    accentColor: "#be185d",
+    drillCategory: "Beauty Parlour",
+    drillSubCategory: "Women's Beauty Services",
   },
   {
     id: "box_ac",
@@ -100,8 +123,11 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 399,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=500&q=80",
-    accentBg: "#ecfeff",
-    accentColor: "#0891b2",
+    cardBg: "#ecfeff",
+    cardBorder: "#a5f3fc",
+    orbBg: "#cffafe",
+    accentBg: "#cffafe",
+    accentColor: "#0e7490",
     drillCategory: "AC Repair",
     drillSubCategory: "Home Repair",
   },
@@ -112,8 +138,11 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 149,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=500&q=80",
-    accentBg: "#fefce8",
-    accentColor: "#ca8a04",
+    cardBg: "#fefce8",
+    cardBorder: "#fef08a",
+    orbBg: "#fef9c3",
+    accentBg: "#fef9c3",
+    accentColor: "#a16207",
     drillCategory: "Electrician",
     drillSubCategory: "Home Repair",
   },
@@ -124,8 +153,11 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 149,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=500&q=80",
-    accentBg: "#f0fdf4",
-    accentColor: "#16a34a",
+    cardBg: "#f0fdf4",
+    cardBorder: "#bbf7d0",
+    orbBg: "#dcfce7",
+    accentBg: "#dcfce7",
+    accentColor: "#15803d",
     drillCategory: "Plumber",
     drillSubCategory: "Home Repair",
   },
@@ -136,6 +168,9 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 149,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=500&q=80",
+    cardBg: "#fffbeb",
+    cardBorder: "#fde68a",
+    orbBg: "#fef3c7",
     accentBg: "#fef3c7",
     accentColor: "#b45309",
     drillCategory: "Carpenter",
@@ -148,8 +183,11 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 499,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80",
-    accentBg: "#f5f3ff",
-    accentColor: "#7c3aed",
+    cardBg: "#f5f3ff",
+    cardBorder: "#ddd6fe",
+    orbBg: "#ede9fe",
+    accentBg: "#ede9fe",
+    accentColor: "#6d28d9",
     drillCategory: "Cleaning",
     drillSubCategory: "Home Repair",
   },
@@ -160,8 +198,11 @@ const CORE_CITY_BOXES: CityCategoryBox[] = [
     startsAt: 349,
     serviceCountLabel: "3 Services",
     imageUrl: "https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?w=500&q=80",
-    accentBg: "#fff7ed",
-    accentColor: "#ea580c",
+    cardBg: "#fff7ed",
+    cardBorder: "#fed7aa",
+    orbBg: "#ffedd5",
+    accentBg: "#ffedd5",
+    accentColor: "#c2410c",
     drillCategory: "Appliance Repair",
     drillSubCategory: "Home Repair",
   },
@@ -257,10 +298,13 @@ export default function AllServicesModal({
         startsAt: firstSub?.basePrice || 249,
         serviceCountLabel: `${cat.subcategories?.length || 1} Services`,
         imageUrl:
-          cat.imageUrl && cat.imageUrl.startsWith("http")
+          cat.imageUrl && (cat.imageUrl.startsWith("http") || cat.imageUrl.startsWith("data:image"))
             ? cat.imageUrl
             : "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=500&q=80",
-        accentBg: "#f8fafc",
+        cardBg: "#fef2f2",
+        cardBorder: "#fecaca",
+        orbBg: "#fee2e2",
+        accentBg: "#fee2e2",
         accentColor: "#dc2626",
         drillCategory: cat.name,
         drillSubCategory: firstSub?.name || cat.name,
@@ -415,44 +459,51 @@ export default function AllServicesModal({
                 ))
               )
             ) : (
-              /* Clean 2-Column Urban Company Style Category Grid */
+              /* Home-Style 2-Column Pastel Box Cards with Clear Thumbnails */
               <View style={styles.gridContainer}>
                 {categoryBoxes.map((box) => (
                   <TouchableOpacity
                     key={box.id}
                     activeOpacity={0.88}
                     onPress={() => handleBoxPress(box)}
-                    style={styles.categoryBoxCard}
+                    style={[
+                      styles.categoryBoxCard,
+                      {
+                        backgroundColor: box.cardBg,
+                        borderColor: box.cardBorder,
+                      },
+                    ]}
                   >
-                    <View style={styles.boxImageWrap}>
-                      <SafeImage
-                        uri={box.imageUrl}
-                        style={styles.boxImage}
-                        resizeMode="cover"
-                      />
-                      <View style={[styles.boxCountBadge, { backgroundColor: box.accentBg }]}>
-                        {getBoxIcon(box.id, box.accentColor)}
-                        <Text style={[styles.boxCountText, { color: box.accentColor }]}>
+                    <View style={[styles.boxCornerOrb, { backgroundColor: box.orbBg }]} />
+
+                    <View style={styles.boxTopPillRow}>
+                      <View style={[styles.boxPillBadge, { backgroundColor: box.accentBg }]}>
+                        <Text style={[styles.boxPillText, { color: box.accentColor }]}>
                           {box.serviceCountLabel}
                         </Text>
                       </View>
+                      <Text style={styles.boxPriceBadge}>₹{box.startsAt}+</Text>
                     </View>
 
-                    <View style={styles.boxBody}>
+                    <View style={styles.boxTextWrap}>
                       <Text style={styles.boxTitle} numberOfLines={1}>
                         {box.title}
                       </Text>
                       <Text style={styles.boxSubtitle} numberOfLines={2}>
                         {box.subtitle}
                       </Text>
+                    </View>
 
-                      <View style={styles.boxFooterRow}>
-                        <View style={styles.pricePill}>
-                          <Text style={styles.pricePillText}>Starts ₹{box.startsAt}</Text>
-                        </View>
-                        <View style={[styles.arrowCircle, { backgroundColor: box.accentColor }]}>
-                          <ChevronRight size={14} color="#ffffff" />
-                        </View>
+                    <View style={styles.boxBottomRow}>
+                      <View style={[styles.arrowCircle, { backgroundColor: box.accentColor }]}>
+                        <ChevronRight size={15} color="#ffffff" />
+                      </View>
+                      <View style={styles.boxThumbFrame}>
+                        <SafeImage
+                          uri={box.imageUrl}
+                          style={styles.boxThumbImage}
+                          resizeMode="cover"
+                        />
                       </View>
                     </View>
                   </TouchableOpacity>
@@ -463,7 +514,7 @@ export default function AllServicesModal({
         </View>
       </View>
 
-      {/* Sub-Services Full-Height Light Sheet */}
+      {/* Sub-Services Full-Height Sheet (Image 3 Dark Sheet + Working Book Now) */}
       {drillDownState && (
         <ServiceSubListDrillDown
           visible={drillDownState.visible}
@@ -480,16 +531,36 @@ export default function AllServicesModal({
                 imageUrl: selectedSvc.imageUrl,
                 subcategories: [],
               };
-            const fallbackSub: Subcategory = drillDownState.parentSubcategory ||
-              fallbackCat.subcategories?.[0] || {
-                id: `sub_${Date.now()}`,
-                categoryId: fallbackCat.id,
-                name: selectedSvc.serviceName,
-                description: selectedSvc.description,
-                basePrice: selectedSvc.price,
-                imageUrl: selectedSvc.imageUrl,
-                formConfig: [],
-              };
+            const fallbackSub: Subcategory = {
+              id: `sub_${Date.now()}`,
+              categoryId: fallbackCat.id,
+              name: `${selectedSvc.serviceName}${
+                selectedSvc.selectedBrand && selectedSvc.selectedBrand !== "All Brands"
+                  ? ` (${selectedSvc.selectedBrand})`
+                  : ""
+              }`,
+              slug: selectedSvc.serviceName.toLowerCase().replace(/\s+/g, "-"),
+              description: `${selectedSvc.duration} • ${selectedSvc.description}`,
+              basePrice: selectedSvc.price,
+              imageUrl: selectedSvc.imageUrl,
+              formConfig: {
+                fields: [
+                  {
+                    id: "f_phone",
+                    label: "Contact Phone Number",
+                    type: "NUMBER",
+                    placeholder: "10-digit mobile number",
+                    validation: { required: true, min: 10 },
+                  },
+                  {
+                    id: "service_address",
+                    label: "Doorstep Service Address (Optional)",
+                    type: "ADDRESS_GPS",
+                    validation: { required: false },
+                  },
+                ],
+              },
+            };
             setDrillDownState(null);
             onClose();
             onSelectService(
@@ -497,16 +568,7 @@ export default function AllServicesModal({
                 ...fallbackCat,
                 name: selectedSvc.category,
               },
-              {
-                ...fallbackSub,
-                name: `${selectedSvc.serviceName}${
-                  selectedSvc.selectedBrand && selectedSvc.selectedBrand !== "All Brands"
-                    ? ` (${selectedSvc.selectedBrand})`
-                    : ""
-                }`,
-                basePrice: selectedSvc.price,
-                description: `${selectedSvc.duration} • ${selectedSvc.description}`,
-              }
+              fallbackSub
             );
           }}
         />
@@ -584,48 +646,57 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    rowGap: 14,
+    rowGap: 12,
   },
   categoryBoxCard: {
     width: CARD_WIDTH,
-    backgroundColor: "#ffffff",
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderRadius: 16,
+    padding: 13,
+    minHeight: 148,
+    borderWidth: 1.5,
     overflow: "hidden",
-    shadowColor: "#0f172a",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  boxImageWrap: {
-    height: 98,
-    width: "100%",
-    backgroundColor: "#f1f5f9",
     position: "relative",
+    justifyContent: "space-between",
+    shadowColor: "#0f172a",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  boxImage: {
-    width: "100%",
-    height: "100%",
-  },
-  boxCountBadge: {
+  boxCornerOrb: {
     position: "absolute",
-    bottom: 8,
-    left: 8,
+    right: -18,
+    bottom: -18,
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    opacity: 0.8,
+  },
+  boxTopPillRow: {
     flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    gap: 4,
+    marginBottom: 8,
+    zIndex: 2,
+  },
+  boxPillBadge: {
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 99,
   },
-  boxCountText: {
+  boxPillText: {
     fontSize: 10,
     fontWeight: "800",
+    letterSpacing: 0.2,
   },
-  boxBody: {
-    padding: 12,
+  boxPriceBadge: {
+    fontSize: 11,
+    fontWeight: "900",
+    color: "#0f172a",
+  },
+  boxTextWrap: {
+    marginBottom: 8,
+    zIndex: 2,
   },
   boxTitle: {
     fontSize: 15,
@@ -634,34 +705,49 @@ const styles = StyleSheet.create({
   },
   boxSubtitle: {
     fontSize: 11,
-    color: "#64748b",
+    color: "#475569",
+    fontWeight: "600",
     lineHeight: 15,
-    marginTop: 3,
+    marginTop: 2,
     minHeight: 30,
   },
-  boxFooterRow: {
+  boxBottomRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-end",
     justifyContent: "space-between",
-    marginTop: 10,
-  },
-  pricePill: {
-    backgroundColor: "#f1f5f9",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  pricePillText: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: "#0f172a",
+    zIndex: 2,
   },
   arrowCircle: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  boxThumbFrame: {
+    width: 56,
+    height: 56,
+    borderRadius: 14,
+    backgroundColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    borderWidth: 1.5,
+    borderColor: "#ffffff",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  boxThumbImage: {
+    width: 56,
+    height: 56,
   },
   searchResultCard: {
     flexDirection: "row",

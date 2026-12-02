@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { BannerModel } from "../models/Banner";
 import { requireAdmin } from "../middleware/adminAuth";
+import { compactImageExpr, getPublicBaseUrl } from "../utils/inlineMediaProxy";
 
 const router = Router();
 
@@ -52,12 +53,21 @@ const DEFAULT_OFFERS = [
   },
 ];
 
-router.get("/", async (_req: Request, res: Response) => {
+router.get("/", async (req: Request, res: Response) => {
   try {
-    let banners = await BannerModel.find({ isActive: true }).sort({ order: 1, createdAt: -1 }).lean();
+    const baseUrl = getPublicBaseUrl(req);
+    const pipeline: any[] = [
+      { $match: { isActive: true } },
+      { $addFields: { imageUrl: compactImageExpr("$imageUrl", baseUrl, "banners") } },
+      { $sort: { order: 1, createdAt: -1 } },
+    ];
+    let banners = await BannerModel.aggregate(pipeline);
     if (!banners || banners.length === 0) {
-      await BannerModel.insertMany(DEFAULT_OFFERS).catch(() => {});
-      banners = await BannerModel.find({ isActive: true }).sort({ order: 1, createdAt: -1 }).lean();
+      const totalCount = await BannerModel.countDocuments();
+      if (totalCount === 0) {
+        await BannerModel.insertMany(DEFAULT_OFFERS).catch(() => {});
+        banners = await BannerModel.aggregate(pipeline);
+      }
     }
     const resultList = banners && banners.length > 0 ? banners : DEFAULT_OFFERS;
     return res.status(200).json({ success: true, banners: resultList, offers: resultList });

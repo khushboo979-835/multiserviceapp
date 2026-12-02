@@ -10,7 +10,7 @@ import authRouter from "./routes/auth.routes";
 import adminRouter from "./routes/admin.routes";
 import bookingRouter from "./routes/booking.routes";
 import categoryRouter from "./routes/category.routes";
-import ecommerceRouter from "./routes/ecommerce.routes";
+import ecommerceRouter, { productsRouter } from "./routes/ecommerce.routes";
 import bannerRouter from "./routes/banner.routes";
 import adRouter from "./routes/ad.routes";
 import mediaRouter from "./routes/media.routes";
@@ -47,16 +47,7 @@ app.use("/api/bookings", bookingRouter);
 app.use("/api/categories", categoryRouter);
 app.use("/api/services", categoryRouter);
 app.use("/api/ecommerce", ecommerceRouter);
-app.use(
-  "/api/products",
-  (req, _res, next) => {
-    if (!req.url.startsWith("/products")) {
-      req.url = `/products${req.url === "/" ? "" : req.url}`;
-    }
-    next();
-  },
-  ecommerceRouter
-);
+app.use("/api/products", productsRouter);
 app.use("/api/banners", bannerRouter);
 app.use("/api/offers", bannerRouter);
 app.use("/api/ads", adRouter);

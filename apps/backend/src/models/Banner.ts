@@ -25,4 +25,6 @@ const BannerSchema = new Schema<IBanner>(
   { timestamps: true }
 );
 
+BannerSchema.index({ isActive: 1, order: 1, createdAt: -1 });
+
 export const BannerModel = model<IBanner>("Banner", BannerSchema);

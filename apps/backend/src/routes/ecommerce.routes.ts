@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import { compactImageExpr, compactImagesArrayExpr, getPublicBaseUrl } from "../utils/inlineMediaProxy";
 import mongoose from "mongoose";
 import Product from "../models/Product";
 import Coupon from "../models/Coupon";
@@ -541,11 +542,11 @@ const seedInitialCatalog = async () => {
 };
 seedInitialCatalog();
 
-// GET /api/ecommerce/products (and /api/products) - Get all products with optional category filter
-router.get("/products", async (req: Request, res: Response) => {
+// GET /api/ecommerce/products and GET /api/products - Get all products with optional category filter
+const getProductsHandler = async (req: Request, res: Response) => {
   try {
     const { category, search } = req.query;
-    let query: any = {
+    const query: any = {
       price: { $gt: 0 },
     };
 
@@ -553,17 +554,17 @@ router.get("/products", async (req: Request, res: Response) => {
       const catStr = String(category).trim();
       const catEscaped = catStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const catRegex = new RegExp(catEscaped, "i");
-      
+
       const orConditions: any[] = [
         { category: catRegex },
         { categoryName: catRegex },
       ];
-      
+
       const normalized = normalizeProductCategory(catStr);
       if (normalized) {
         orConditions.push({ category: normalized });
       }
-      
+
       query.$or = orConditions;
     }
     if (search) {
@@ -576,19 +577,40 @@ router.get("/products", async (req: Request, res: Response) => {
       ];
     }
 
-    const products = await Product.find(query).sort({ createdAt: -1 });
+    const baseUrl = getPublicBaseUrl(req);
+    const products = await Product.aggregate([
+      { $match: query },
+      {
+        $addFields: {
+          imageUrl: compactImageExpr("$imageUrl", baseUrl, "products"),
+          images: compactImagesArrayExpr(baseUrl),
+        },
+      },
+      { $sort: { createdAt: -1 } },
+    ]);
     return res.status(200).json(products);
   } catch (error) {
     console.error("Error fetching products:", error);
     return res.status(503).json({ success: false, message: "Unable to load products from the database" });
   }
-});
+};
 
-// GET /api/ecommerce/products/:id - Get single product details
-router.get("/products/:id", async (req: Request, res: Response) => {
+// GET /api/ecommerce/products/:id and GET /api/products/:id - Get single product details
+const getProductByIdHandler = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const product = await Product.findOne(buildProductQuery(id));
+    const baseUrl = getPublicBaseUrl(req);
+    const matches = await Product.aggregate([
+      { $match: buildProductQuery(id) },
+      { $limit: 1 },
+      {
+        $addFields: {
+          imageUrl: compactImageExpr("$imageUrl", baseUrl, "products"),
+          images: compactImagesArrayExpr(baseUrl),
+        },
+      },
+    ]);
+    const product = matches[0];
     if (!product) {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
@@ -597,7 +619,14 @@ router.get("/products/:id", async (req: Request, res: Response) => {
     console.error("Error fetching product details:", error);
     return res.status(500).json({ success: false, message: "Failed to load product details" });
   }
-});
+};
+
+router.get("/products", getProductsHandler);
+router.get("/products/:id", getProductByIdHandler);
+
+export const productsRouter = Router();
+productsRouter.get("/", getProductsHandler);
+productsRouter.get("/:id", getProductByIdHandler);
 
 // POST /api/ecommerce/products - Admin create product
 router.post("/products", requireAdmin, async (req: Request, res: Response) => {

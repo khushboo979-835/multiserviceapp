@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { AdBannerModel } from "../models/AdBanner";
 import { requireAdmin } from "../middleware/adminAuth";
+import { compactImageExpr, getPublicBaseUrl } from "../utils/inlineMediaProxy";
 
 const router = Router();
 
@@ -26,9 +27,12 @@ router.get("/", async (req: Request, res: Response) => {
       filter.placement = String(placement);
     }
 
-    const ads = await AdBannerModel.find(filter)
-      .sort({ priority: 1, createdAt: -1 })
-      .lean();
+    const baseUrl = getPublicBaseUrl(req);
+    const ads = await AdBannerModel.aggregate([
+      { $match: filter },
+      { $addFields: { imageUrl: compactImageExpr("$imageUrl", baseUrl, "ads") } },
+      { $sort: { priority: 1, createdAt: -1 } },
+    ]);
 
     return res.status(200).json({ success: true, ads });
   } catch (err: any) {

@@ -145,5 +145,6 @@ const ProductSchema: Schema = new Schema(
 );
 
 ProductSchema.index({ shopId: 1, category: 1 });
+ProductSchema.index({ createdAt: -1 });
 
 export default mongoose.model<IProduct>("Product", ProductSchema);

@@ -47,7 +47,16 @@ app.use("/api/bookings", bookingRouter);
 app.use("/api/categories", categoryRouter);
 app.use("/api/services", categoryRouter);
 app.use("/api/ecommerce", ecommerceRouter);
-app.use("/api/products", ecommerceRouter);
+app.use(
+  "/api/products",
+  (req, _res, next) => {
+    if (!req.url.startsWith("/products")) {
+      req.url = `/products${req.url === "/" ? "" : req.url}`;
+    }
+    next();
+  },
+  ecommerceRouter
+);
 app.use("/api/banners", bannerRouter);
 app.use("/api/offers", bannerRouter);
 app.use("/api/ads", adRouter);

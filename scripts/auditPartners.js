@@ -19,35 +19,14 @@
  *   node scripts/auditPartners.js --soft-delete-flagged --apply --confirm-live
  */
 
-const fs = require("fs");
-const path = require("path");
-
-let mongoose;
-try {
-  mongoose = require(path.resolve(__dirname, "../apps/backend/node_modules/mongoose"));
-} catch {
-  mongoose = require("mongoose");
-}
+const { getMongoose, loadMongoUri: loadEnvUri } = require("./lib/mongoScriptEnv");
+const mongoose = getMongoose();
 
 const args = process.argv.slice(2);
 const applyFlag = args.includes("--apply");
 const softDeleteFlag = args.includes("--soft-delete-flagged");
 const confirmLive = args.includes("--confirm-live");
 const jsonOut = args.includes("--json");
-
-function loadEnvUri() {
-  if (process.env.TEST_MONGODB_URI) return process.env.TEST_MONGODB_URI;
-  if (process.env.MONGODB_URI) return process.env.MONGODB_URI;
-  const envPath = path.resolve(__dirname, "../apps/backend/.env");
-  if (fs.existsSync(envPath)) {
-    const content = fs.readFileSync(envPath, "utf8");
-    const line = content
-      .split(/\r?\n/)
-      .find((l) => l.trim().startsWith("MONGODB_URI="));
-    if (line) return line.split("=").slice(1).join("=").trim().replace(/^["']|["']$/g, "");
-  }
-  return "";
-}
 
 const normalizePhone10 = (raw) => {
   const digits = String(raw || "").replace(/\D/g, "");

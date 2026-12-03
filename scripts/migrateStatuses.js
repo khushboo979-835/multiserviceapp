@@ -14,15 +14,8 @@
  *   node scripts/migrateStatuses.js --apply    # Writes migrated statuses cleanly
  */
 
-const fs = require("fs");
-const path = require("path");
-
-let mongoose;
-try {
-  mongoose = require(path.resolve(__dirname, "../apps/backend/node_modules/mongoose"));
-} catch {
-  mongoose = require("mongoose");
-}
+const { getMongoose, loadMongoUri: loadUriFromEnv } = require("./lib/mongoScriptEnv");
+const mongoose = getMongoose();
 
 const BOOKING_MAP = {
   AWAITING_APPROVAL: "PLACED",
@@ -66,20 +59,6 @@ const ORDER_MAP = {
   CANCELLED: "CANCELLED",
   REJECTED: "CANCELLED",
 };
-
-function loadUriFromEnv() {
-  if (process.env.TEST_MONGODB_URI) return process.env.TEST_MONGODB_URI;
-  if (process.env.MONGODB_URI) return process.env.MONGODB_URI;
-  const envPath = path.resolve(__dirname, "../apps/backend/.env");
-  if (fs.existsSync(envPath)) {
-    const raw = fs.readFileSync(envPath, "utf8");
-    for (const line of raw.split(/\r?\n/)) {
-      const m = line.match(/^\s*MONGODB_URI\s*=\s*(.+)\s*$/);
-      if (m) return m[1].trim().replace(/^["']|["']$/g, "");
-    }
-  }
-  return "";
-}
 
 async function main() {
   const apply = process.argv.includes("--apply");

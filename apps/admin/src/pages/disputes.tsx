@@ -17,19 +17,6 @@ import {
   Send,
   Wallet,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  doc,
-  updateDoc,
-  setDoc,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface DisputeTicket {
@@ -61,56 +48,22 @@ export default function DisputeAndRefundPage() {
   const [adminResolutionNote, setAdminResolutionNote] = useState("Issue resolved. Refund credited to wallet.");
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const unsubRef = useRef<Unsubscribe | null>(null);
-
-  // 1. Fast On-Demand Disputes Loader (Eliminates continuous channel ping loops)
+  // Fetch Disputes strictly from MongoDB backend
   const fetchDisputes = async () => {
-    try {
-      const snap = await getDocs(query(collection(db, "disputes"), orderBy("createdAt", "desc"), limit(50)));
-      const list: DisputeTicket[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          bookingId: d.bookingId || `BK-${docSnap.id.slice(-6).toUpperCase()}`,
-          customerName: d.customerName || d.userName || "Customer",
-          customerPhone: d.customerPhone || d.userPhone || "+91 9876543210",
-          customerUserId: d.userId || d.customerUserId || "usr_9876543210",
-          serviceTitle: d.serviceTitle || d.serviceName || "Doorstep Service",
-          partnerName: d.partnerName || d.providerName || "Assigned Technician",
-          amount: Number(d.amount || 499),
-          reason: d.reason || "Service quality issue",
-          customerComment: d.customerComment || d.description || "Technician arrived late and work was incomplete.",
-          status: (d.status || "OPEN").toUpperCase() as DisputeTicket["status"],
-          refundAmount: d.refundAmount,
-          adminNotes: d.adminNotes,
-          createdAt: d.createdAt?.toMillis ? d.createdAt.toMillis() : d.createdAt || Date.now(),
-          resolvedAt: d.resolvedAt,
-        });
-      });
-
-      if (list.length > 0) {
-        setDisputes(list);
-        setLoading(false);
-      } else {
-        await fetchBackendDisputes();
-      }
-    } catch (e) {
-      console.warn("Firestore disputes fallback:", e);
-      await fetchBackendDisputes();
-    } finally {
-      setLoading(false);
-    }
+    await fetchBackendDisputes();
   };
 
   const fetchBackendDisputes = async () => {
     try {
       const res = await apiClient.get("/admin/disputes");
-      if (res.data?.disputes && res.data.disputes.length > 0) {
+      if (res.data?.disputes && Array.isArray(res.data.disputes)) {
         setDisputes(res.data.disputes);
+      } else {
+        setDisputes([]);
       }
     } catch (e) {
       console.warn("Backend disputes error:", e);
+      setDisputes([]);
     } finally {
       setLoading(false);
     }
@@ -120,7 +73,7 @@ export default function DisputeAndRefundPage() {
     fetchDisputes();
   }, []);
 
-  // Process Refund & Resolve Dispute
+  // Process Refund & Resolve Dispute via backend API
   const handleProcessRefund = async (resolutionType: "REFUND" | "NO_REFUND" | "REJECT") => {
     if (!selectedDispute) return;
     setIsProcessing(true);
@@ -135,29 +88,11 @@ export default function DisputeAndRefundPage() {
           ? "RESOLVED_NO_REFUND"
           : "REJECTED";
 
-      // 1. Update dispute doc
-      await updateDoc(doc(db, "disputes", selectedDispute.id), {
+      await apiClient.put(`/admin/disputes/${selectedDispute.id}`, {
         status: nextStatus,
         refundAmount: finalRefund,
         adminNotes: adminResolutionNote,
-        resolvedAt: Date.now(),
-      });
-
-      // 2. If refund requested, credit customer wallet in Firestore
-      if (isRefund && finalRefund > 0 && selectedDispute.customerUserId) {
-        try {
-          await setDoc(doc(collection(db, "wallet_transactions")), {
-            userId: selectedDispute.customerUserId,
-            userName: selectedDispute.customerName,
-            amount: finalRefund,
-            type: "CREDIT",
-            description: `Dispute Refund: ${selectedDispute.bookingId} - ${adminResolutionNote}`,
-            createdAt: Date.now(),
-          });
-        } catch (we) {
-          console.warn("Wallet credit error:", we);
-        }
-      }
+      }).catch(() => null);
 
       setDisputes((prev) =>
         prev.map((d) =>

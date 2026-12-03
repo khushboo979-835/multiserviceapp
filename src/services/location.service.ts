@@ -42,9 +42,9 @@ export class LocationService {
 
       // Reverse geocode coordinates to real address
       let formattedAddress = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-      let city = "Gurugram";
+      let city = "";
       let district = "";
-      let region = "Haryana";
+      let region = "";
       let postalCode = "";
       let landmark = "";
 
@@ -76,7 +76,7 @@ export class LocationService {
           if (parts.length > 0) {
             formattedAddress = parts.join(", ");
           }
-          city = res.city || res.subregion || "Delhi NCR";
+          city = res.city || res.subregion || "";
           district = res.district || res.subregion || "";
           region = res.region || "India";
           postalCode = res.postalCode || "";
@@ -105,18 +105,18 @@ export class LocationService {
   }
 
   /**
-   * Fallback location (Sultanganj, Bhagalpur, Bihar)
+   * Unresolved location placeholder (0,0 coordinates indicate no GPS detected yet)
    */
   public static getFallbackLocation(): UserAddressDetails {
     return {
-      formattedAddress: "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar 813213",
-      latitude: 25.2425,
-      longitude: 86.7381,
-      city: "Sultanganj",
-      district: "Bhagalpur",
-      region: "Bihar",
-      postalCode: "813213",
-      landmark: "Rahmatnagar, Dilgouri",
+      formattedAddress: "",
+      latitude: 0,
+      longitude: 0,
+      city: "",
+      district: "",
+      region: "",
+      postalCode: "",
+      landmark: "",
     };
   }
 

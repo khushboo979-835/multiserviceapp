@@ -12,23 +12,25 @@ import {
 } from "react-native";
 import { X, Building2, ShieldCheck, ArrowUpRight, CheckCircle2 } from "lucide-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
+import { apiClient } from "../../api/apiClient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 interface WithdrawModalProps {
   visible: boolean;
   onClose: () => void;
   onSuccess: (amount: number) => void;
+  currentBalance?: number;
 }
 
-export default function WithdrawModal({ visible, onClose, onSuccess }: WithdrawModalProps) {
+export default function WithdrawModal({ visible, onClose, onSuccess, currentBalance }: WithdrawModalProps) {
   const { providerProfile, setProviderProfile } = useAuthStore();
-  const [amount, setAmount] = useState("1000");
-  const [bankAccount, setBankAccount] = useState("918273645019");
-  const [ifsc, setIfsc] = useState("PUNB0123400");
-  const [accountHolder, setAccountHolder] = useState("Inisha Registered Partner");
+  const [amount, setAmount] = useState("");
+  const [bankAccount, setBankAccount] = useState("");
+  const [ifsc, setIfsc] = useState("");
+  const [upiId, setUpiId] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const availableBalance = providerProfile?.walletBalance || 3450;
+  const availableBalance = currentBalance ?? providerProfile?.walletBalance ?? 0;
 
   const handleRequestWithdraw = async () => {
     const amt = parseFloat(amount);
@@ -40,34 +42,43 @@ export default function WithdrawModal({ visible, onClose, onSuccess }: WithdrawM
       Alert.alert("Insufficient Balance", `Your withdrawable balance is ₹${availableBalance.toFixed(2)}.`);
       return;
     }
-    if (!bankAccount.trim() || !ifsc.trim()) {
-      Alert.alert("Missing Details", "Please enter your bank account number and IFSC code.");
+    if (!upiId.trim() && (!bankAccount.trim() || !ifsc.trim())) {
+      Alert.alert("Missing Details", "Please enter your UPI ID or Bank Account Number and IFSC code.");
       return;
     }
 
     setLoading(true);
 
     try {
-      const newBal = availableBalance - amt;
-      const updatedProfile = {
-        ...providerProfile!,
-        walletBalance: newBal,
-      };
+      const res = await apiClient.post("/partner/payouts", {
+        amount: amt,
+        accountNumber: bankAccount.trim(),
+        ifscCode: ifsc.trim().toUpperCase(),
+        upiId: upiId.trim(),
+      });
 
-      setProviderProfile(updatedProfile);
-      await AsyncStorage.setItem("@provider_profile", JSON.stringify(updatedProfile));
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || "Could not submit payout request");
+      }
 
-      setLoading(false);
+      const newBal = Math.max(0, availableBalance - amt);
+      if (providerProfile) {
+        const updatedProfile = { ...providerProfile, walletBalance: newBal };
+        setProviderProfile(updatedProfile);
+        await AsyncStorage.setItem("@provider_profile", JSON.stringify(updatedProfile)).catch(() => {});
+      }
+
+      setAmount("");
       onSuccess(amt);
       Alert.alert(
-        "Payout Initiated ✅",
-        `₹${amt.toFixed(2)} has been scheduled for instant IMPS transfer to A/C ending in ${bankAccount.slice(-4)}.`
+        "Payout Requested",
+        `₹${amt.toFixed(2)} payout request (${res.data?.payout?.requestId || ""}) has been sent to Admin for settlement.`
       );
       onClose();
-    } catch {
+    } catch (err: any) {
+      Alert.alert("Payout Failed", err?.response?.data?.message || err?.message || "Failed to request payout.");
+    } finally {
       setLoading(false);
-      Alert.alert("Notice", "Payout scheduled.");
-      onClose();
     }
   };
 
@@ -99,7 +110,19 @@ export default function WithdrawModal({ visible, onClose, onSuccess }: WithdrawM
             </View>
 
             <View style={styles.inputSection}>
-              <Text style={styles.inputLabel}>BENEFICIARY ACCOUNT NUMBER</Text>
+              <Text style={styles.inputLabel}>UPI ID / VPA (FASTEST)</Text>
+              <TextInput
+                style={styles.input}
+                value={upiId}
+                onChangeText={setUpiId}
+                autoCapitalize="none"
+                placeholder="e.g. name@okaxis or yourupi@bank"
+                placeholderTextColor="#94a3b8"
+              />
+            </View>
+
+            <View style={styles.inputSection}>
+              <Text style={styles.inputLabel}>OR BENEFICIARY ACCOUNT NUMBER</Text>
               <TextInput
                 style={styles.input}
                 value={bankAccount}

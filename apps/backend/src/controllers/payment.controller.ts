@@ -4,6 +4,17 @@ import { User } from "../models/User";
 import { Transaction } from "../models/Transaction";
 import { AdminSettings } from "../models/AdminSettings";
 import { ProviderProfile } from "../models/ProviderProfile";
+import { AuthenticatedRequest } from "../middleware/auth.middleware";
+
+const isBookingOwnerOrAdmin = (req: AuthenticatedRequest, booking: any): boolean => {
+  if (req.user?.role === "ADMIN") return true;
+  const rawUserId = String(req.user?.id || req.user?.userId || "");
+  const cleanPhone = String(req.user?.phoneNumber || req.user?.phone || "").replace(/\D/g, "").slice(-10);
+  const bookingPhone = String(booking?.customerPhone || "").replace(/\D/g, "").slice(-10);
+  if (rawUserId && (String(booking?.userId) === rawUserId || booking?.customerId === rawUserId)) return true;
+  if (cleanPhone && bookingPhone === cleanPhone) return true;
+  return false;
+};
 
 const DEFAULT_UPI_ID = "7352082614-3@ybl";
 const DEFAULT_MERCHANT_NAME = "Inisha City Service";
@@ -14,9 +25,9 @@ const DEFAULT_COMMISSION_RATE = 15; // 15% platform commission
  * 1. Create UPI Payment Intent & Dynamic QR Details
  * POST /api/payment/create-intent
  */
-export const createPaymentIntent = async (req: Request, res: Response) => {
+export const createPaymentIntent = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { bookingId, amount, customerName, customerPhone } = req.body;
+    const { bookingId, amount } = req.body;
 
     if (!bookingId || !amount) {
       return res.status(400).json({
@@ -25,7 +36,18 @@ export const createPaymentIntent = async (req: Request, res: Response) => {
       });
     }
 
-    const numericAmount = Number(amount);
+    const bookingQuery = String(bookingId).match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: bookingId }, { bookingId }] }
+      : { bookingId };
+    const booking = await Booking.findOne(bookingQuery).catch(() => null);
+    if (booking && !isBookingOwnerOrAdmin(req, booking)) {
+      return res.status(403).json({
+        success: false,
+        error: "Unauthorized to initiate payment for this booking.",
+      });
+    }
+
+    const numericAmount = Number(booking?.pricing?.finalAmount || amount);
     if (isNaN(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({
         success: false,
@@ -85,7 +107,7 @@ export const createPaymentIntent = async (req: Request, res: Response) => {
  * 2. Customer Submits 12-Digit Banking UTR / Reference Number
  * POST /api/payment/submit-utr
  */
-export const submitUtr = async (req: Request, res: Response) => {
+export const submitUtr = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const {
       bookingId,
@@ -114,9 +136,19 @@ export const submitUtr = async (req: Request, res: Response) => {
       });
     }
 
-    // Check if booking exists
-    const booking = await Booking.findById(bookingId).catch(() => null);
-    const parsedAmount = Number(amount || booking?.pricing?.finalAmount || 0);
+    // Check if booking exists and belongs to the authenticated user
+    const bookingQuery = String(bookingId).match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: bookingId }, { bookingId }] }
+      : { bookingId };
+    const booking = await Booking.findOne(bookingQuery).catch(() => null);
+    if (!booking) {
+      return res.status(404).json({ success: false, error: "Booking not found." });
+    }
+    if (!isBookingOwnerOrAdmin(req, booking)) {
+      return res.status(403).json({ success: false, error: "Unauthorized to submit payment for this booking." });
+    }
+
+    const parsedAmount = Number(booking?.pricing?.finalAmount || amount || 0);
 
     // Calculate Platform Commission & Provider Payout
     const commissionRate = DEFAULT_COMMISSION_RATE;
@@ -125,59 +157,43 @@ export const submitUtr = async (req: Request, res: Response) => {
 
     const transactionId = `txn_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
 
+    const cleanBookingRef = booking.bookingId || booking._id.toString();
     // Create or update Transaction in DB
-    let transaction;
-    try {
-      transaction = await Transaction.findOneAndUpdate(
-        { bookingId },
-        {
-          transactionId,
-          bookingId,
-          customerId: customerId || booking?.customerId || "cust_guest",
-          customerName: customerName || booking?.customerName || "Customer",
-          customerPhone: customerPhone || booking?.customerPhone || "",
-          providerId: providerId || booking?.providerId || "",
-          providerName: providerName || booking?.providerName || "",
-          amount: parsedAmount,
-          upiId: DEFAULT_UPI_ID,
-          merchantName: DEFAULT_MERCHANT_NAME,
-          utrNumber: cleanUtr,
-          status: "PENDING",
-          paymentMethod,
-          commissionRate,
-          commissionAmount,
-          providerPayout,
-          notes: `Customer submitted 12-digit UTR ${cleanUtr} for settlement.`,
-        },
-        { upsert: true, new: true }
-      );
-    } catch {
-      // Offline fallback transaction object
-      transaction = {
+    const transaction = await Transaction.findOneAndUpdate(
+      { bookingId: cleanBookingRef },
+      {
         transactionId,
-        bookingId,
-        utrNumber: cleanUtr,
+        bookingId: cleanBookingRef,
+        customerId: booking.customerId || customerId || "",
+        customerName: booking.customerName || customerName || "Customer",
+        customerPhone: booking.customerPhone || customerPhone || "",
+        providerId: booking.providerId || providerId || "",
+        providerName: booking.providerName || providerName || "",
         amount: parsedAmount,
+        upiId: DEFAULT_UPI_ID,
+        merchantName: DEFAULT_MERCHANT_NAME,
+        utrNumber: cleanUtr,
         status: "PENDING",
-        providerPayout,
+        paymentMethod,
+        commissionRate,
         commissionAmount,
-        createdAt: new Date(),
-      };
-    }
+        providerPayout,
+        notes: `Customer submitted 12-digit UTR ${cleanUtr} for bank verification.`,
+      },
+      { upsert: true, new: true }
+    );
 
     // Update Booking status to UNDER_REVIEW
-    if (booking) {
-      booking.paymentStatus = "UNDER_REVIEW";
-      booking.paymentMethod = "UPI";
-      booking.utrNumber = cleanUtr;
-      booking.transactionId = transactionId;
-      booking.timeline.push({
-        status: "PAYMENT_UNDER_REVIEW",
-        timestamp: new Date(),
-        note: `UPI Payment submitted. 12-digit UTR: ${cleanUtr}. Pending automated bank reconciliation.`,
-      });
-      await booking.save().catch(() => null);
-    }
+    booking.paymentStatus = "UNDER_REVIEW";
+    booking.paymentMethod = "UPI";
+    booking.utrNumber = cleanUtr;
+    booking.transactionId = transactionId;
+    booking.timeline.push({
+      status: "PAYMENT_UNDER_REVIEW",
+      timestamp: new Date(),
+      note: `UPI Payment submitted. 12-digit UTR: ${cleanUtr}. Pending admin bank verification.`,
+    });
+    await booking.save();
 
     return res.status(200).json({
       success: true,
@@ -197,18 +213,28 @@ export const submitUtr = async (req: Request, res: Response) => {
  * 3. Fetch Transaction / Payment Status for a Booking
  * GET /api/payment/booking/:bookingId/status
  */
-export const getBookingPaymentStatus = async (req: Request, res: Response) => {
+export const getBookingPaymentStatus = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { bookingId } = req.params;
-    const transaction = await Transaction.findOne({ bookingId }).catch(() => null);
-    const booking = await Booking.findById(bookingId).catch(() => null);
+    const bookingQuery = String(bookingId).match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: bookingId }, { bookingId }] }
+      : { bookingId };
+    const booking = await Booking.findOne(bookingQuery).catch(() => null);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found" });
+    }
+    if (!isBookingOwnerOrAdmin(req, booking)) {
+      return res.status(403).json({ success: false, message: "Forbidden: cannot access another user's payment status" });
+    }
+    const ref = booking.bookingId || booking._id.toString();
+    const transaction = await Transaction.findOne({ $or: [{ bookingId: ref }, { bookingId }] }).catch(() => null);
 
     return res.status(200).json({
       success: true,
-      bookingId,
-      paymentStatus: booking?.paymentStatus || (transaction ? transaction.status : "PENDING"),
-      utrNumber: transaction?.utrNumber || booking?.utrNumber || null,
-      amount: transaction?.amount || booking?.pricing?.finalAmount || 0,
+      bookingId: ref,
+      paymentStatus: booking.paymentStatus || (transaction ? transaction.status : "PENDING"),
+      utrNumber: transaction?.utrNumber || booking.utrNumber || null,
+      amount: transaction?.amount || booking.pricing?.finalAmount || 0,
       transaction,
     });
   } catch (error: any) {
@@ -282,36 +308,32 @@ export const verifyTransactionAndSettle = async (req: Request, res: Response) =>
     }
 
     if (!transaction) {
-      // Mock instant verified response for seeded IDs
-      return res.status(200).json({
-        success: true,
-        message: "Transaction verified and settled successfully.",
-        transaction: {
-          id,
-          status: "VERIFIED",
-          verifiedAt: new Date(),
-          verifiedBy: "Super Admin",
-        },
+      return res.status(404).json({
+        success: false,
+        message: "Transaction not found.",
       });
     }
 
     transaction.status = "VERIFIED";
     transaction.verifiedAt = new Date();
-    transaction.verifiedBy = "Super Admin";
+    transaction.verifiedBy = "Admin";
     if (notes) transaction.notes = notes;
     await transaction.save();
 
-    // Update associated booking
+    // Update associated booking paymentStatus (without bypassing service lifecycle state)
     if (transaction.bookingId) {
-      const booking = await Booking.findById(transaction.bookingId).catch(() => null);
+      const bQuery = String(transaction.bookingId).match(/^[0-9a-fA-F]{24}$/)
+        ? { $or: [{ _id: transaction.bookingId }, { bookingId: transaction.bookingId }] }
+        : { bookingId: transaction.bookingId };
+      const booking = await Booking.findOne(bQuery).catch(() => null);
       if (booking) {
         booking.paymentStatus = "SUCCESS";
-        booking.status = "COMPLETED";
         booking.timeline.push({
-          status: "PAID",
+          status: "PAYMENT_VERIFIED",
           timestamp: new Date(),
-          note: `Payment verified by Admin via UTR ${transaction.utrNumber}. Service completed.`,
-        });
+          by: { role: "ADMIN", id: "admin", name: "Super Admin" },
+          note: `UPI Payment verified by Admin via UTR ${transaction.utrNumber}.`,
+        } as any);
         await booking.save().catch(() => null);
       }
     }
@@ -373,10 +395,14 @@ export const walletRecharge = async (req: Request, res: Response) => {
  * 7. Deduct wallet balances for bookings checkout
  * POST /api/payment/wallet/deduct
  */
-export const walletDeduct = async (req: Request, res: Response) => {
+export const walletDeduct = async (req: AuthenticatedRequest, res: Response) => {
   const { userId, bookingId, amount } = req.body;
+  const callerId = String(req.user?.id || req.user?.userId || "");
+  if (req.user?.role !== "ADMIN" && (!callerId || callerId !== String(userId || ""))) {
+    return res.status(403).json({ success: false, error: "Forbidden: cannot deduct from another user's wallet." });
+  }
 
-  if (!userId || !bookingId || amount <= 0) {
+  if (!userId || !bookingId || Number(amount) <= 0) {
     return res.status(400).json({ error: "Invalid payment parameters." });
   }
 
@@ -386,31 +412,40 @@ export const walletDeduct = async (req: Request, res: Response) => {
       return res.status(404).json({ error: "User account not found." });
     }
 
+    const bQuery = String(bookingId).match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: bookingId }, { bookingId }] }
+      : { bookingId };
+    const booking = await Booking.findOne(bQuery);
+    if (!booking) {
+      return res.status(404).json({ error: "Booking not found." });
+    }
+    if (!isBookingOwnerOrAdmin(req, booking)) {
+      return res.status(403).json({ error: "Forbidden: cannot pay for another user's booking." });
+    }
+
+    const serverAmount = booking.pricing?.finalAmount || Number(amount);
     const currentBalance = user.walletBalance || 0;
-    if (currentBalance < amount) {
+    if (currentBalance < serverAmount) {
       return res.status(400).json({ error: "Insufficient wallet balance." });
     }
 
-    user.walletBalance = currentBalance - amount;
+    user.walletBalance = currentBalance - serverAmount;
     await user.save();
 
-    // Update booking status
-    await Booking.findByIdAndUpdate(bookingId, {
-      paymentStatus: "SUCCESS",
-      paymentMethod: "WALLET",
-      $push: {
-        timeline: {
-          status: "PAID",
-          timestamp: new Date(),
-          note: `Payment completed via Wallet deduction. Amount: ₹${amount}`,
-        },
-      },
-    });
+    booking.paymentStatus = "SUCCESS";
+    booking.paymentMethod = "WALLET";
+    booking.timeline.push({
+      status: "PAID",
+      timestamp: new Date(),
+      by: { role: req.user?.role || "CUSTOMER", id: callerId, name: user.name || "Customer" },
+      note: `Payment completed via Wallet deduction. Amount: ₹${serverAmount}`,
+    } as any);
+    await booking.save();
 
     return res.status(200).json({
       success: true,
       balance: user.walletBalance,
-      message: `Payment of ₹${amount} deducted from wallet.`,
+      message: `Payment of ₹${serverAmount} deducted from wallet.`,
     });
   } catch (error) {
     return res.status(500).json({ error: "Wallet transaction deduction failed." });

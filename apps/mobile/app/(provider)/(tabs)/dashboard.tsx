@@ -6,12 +6,15 @@ import {
   TouchableOpacity,
   ScrollView,
   Modal,
+  TextInput,
   ActivityIndicator,
   StyleSheet,
   Vibration,
+  Alert,
 } from "react-native";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
+import { apiClient } from "../../../src/api/apiClient";
 import { Booking } from "../../../src/types";
 import {
   Wallet,
@@ -40,165 +43,237 @@ import AttendanceModal from "../../../src/components/provider/AttendanceModal";
 import BankAccountModal from "../../../src/components/provider/BankAccountModal";
 import PerformanceReportsModal from "../../../src/components/provider/PerformanceReportsModal";
 
-import { db } from "../../../src/config/firebase";
-import { collection, query, orderBy, onSnapshot, limit, doc, updateDoc } from "firebase/firestore";
-
 export default function ProviderDashboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, providerProfile, setAvailability } = useAuthStore();
+  const { user, token, providerProfile, setAvailability, updateProviderProfile } = useAuthStore();
   const { activeBooking, setActiveBooking, addBookingToHistory, bookingHistory } = useBookingStore();
 
   const [incomingBooking, setIncomingBooking] = useState<Partial<Booking> | null>(null);
-  const [countdown, setCountdown] = useState(30);
+  const [incomingDelivery, setIncomingDelivery] = useState<any | null>(null);
+  const [offeredJobsList, setOfferedJobsList] = useState<any[]>([]);
+  const [activeJobsList, setActiveJobsList] = useState<any[]>([]);
+  const [rejectReasonInput, setRejectReasonInput] = useState("");
+  const [liveStats, setLiveStats] = useState<{
+    walletBalance: number;
+    todayEarnings: number;
+    totalTrips: number;
+    rating: number;
+    activeJobCount: number;
+    maxActiveJobs: number;
+    isRider: boolean;
+  }>({
+    walletBalance: providerProfile?.walletBalance ?? 0,
+    todayEarnings: 0,
+    totalTrips: 0,
+    rating: providerProfile?.averageRating ?? 5.0,
+    activeJobCount: 0,
+    maxActiveJobs: 1,
+    isRider: user?.role === "INISHA_DELIVERY" || user?.role === "SHOP_DELIVERY",
+  });
+  const [countdown, setCountdown] = useState(90);
   const [showIncoming, setShowIncoming] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // New Provider Modal States
   const [attendanceVisible, setAttendanceVisible] = useState(false);
   const [bankVisible, setBankVisible] = useState(false);
   const [reportsVisible, setReportsVisible] = useState(false);
 
-  const isAvailable = providerProfile?.isAvailable ?? true;
+  const isAvailable = providerProfile?.isAvailable ?? user?.isOnline ?? true;
 
-  // 1. Dual Real-time Listeners: Firestore + WebSocket Dispatch
-  useEffect(() => {
-    let socketClient: any = null;
-    let unsubFirestore: any = null;
-
+  const syncPartnerOverview = async () => {
     try {
-      // A. Socket connection
-      const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
-      const io = require("socket.io-client").io;
-      socketClient = io(socketUrl, { transports: ["websocket"], autoConnect: true });
+      const [meRes, jobsRes] = await Promise.all([
+        apiClient.get("/partner/me").catch(() => null),
+        apiClient.get("/partner/jobs?status=all").catch(() => null),
+      ]);
+      const data = meRes?.data?.success ? meRes.data : jobsRes?.data?.success ? jobsRes.data : null;
+      if (!data) return;
 
-      socketClient.on("connect", () => {
-        socketClient.emit("provider:join", { providerId: providerProfile?.id || user?.id });
+      const p = data.partner || {};
+      setLiveStats({
+        walletBalance: Number(p.walletBalance ?? 0),
+        todayEarnings: Number(p.todayEarnings ?? 0),
+        totalTrips: Number(p.totalTrips ?? 0),
+        rating: Number(p.rating ?? 5.0),
+        activeJobCount: Number(p.activeJobCount ?? 0),
+        maxActiveJobs: Number(p.maxActiveJobs ?? (data.isRider ? 3 : 1)),
+        isRider: Boolean(data.isRider ?? p.type === "DELIVERY_RIDER"),
+      });
+      setAvailability(Boolean(p.isOnline));
+      updateProviderProfile({
+        walletBalance: Number(p.walletBalance ?? 0),
+        averageRating: Number(p.rating ?? 5.0),
+        isAvailable: Boolean(p.isOnline),
       });
 
-      socketClient.on("job:dispatch", (jobData: any) => {
-        if (!isAvailable || activeBooking) return;
+      const srvOffers = Array.isArray(jobsRes?.data?.offeredJobs)
+        ? jobsRes.data.offeredJobs
+        : Array.isArray(data.offeredJobs)
+        ? data.offeredJobs
+        : [];
+      const srvActive = Array.isArray(jobsRes?.data?.activeJobs)
+        ? jobsRes.data.activeJobs
+        : Array.isArray(data.activeJobs)
+        ? data.activeJobs
+        : [];
+      setOfferedJobsList(srvOffers);
+      setActiveJobsList(srvActive);
+
+      const firstOffer = srvOffers[0];
+      if (firstOffer) {
+        const rem = firstOffer.remainingOfferSeconds ?? 90;
+        setCountdown(Math.max(1, rem));
+        if (firstOffer.kind === "ORDER") {
+          setIncomingDelivery(firstOffer);
+          setIncomingBooking(null);
+        } else {
+          setIncomingBooking({ ...firstOffer, id: firstOffer.bookingId || firstOffer._id });
+          setIncomingDelivery(null);
+        }
+        setShowIncoming(true);
+      } else {
+        const srvBooking = data.activeBooking;
+        if (srvBooking && !["ASSIGNED", "COMPLETED", "CANCELLED"].includes(String(srvBooking.status).toUpperCase())) {
+          setActiveBooking({ ...srvBooking, id: srvBooking.bookingId || srvBooking._id });
+        }
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    syncPartnerOverview();
+    const timer = setInterval(syncPartnerOverview, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const handleToggleOnline = async (nextOnline: boolean) => {
+    setAvailability(nextOnline);
+    try {
+      await apiClient.put("/partner/availability", { isOnline: nextOnline });
+    } catch (err: any) {
+      if (err?.response?.status === 409 && err?.response?.data?.code === "ACTIVE_JOBS_EXIST") {
+        setAvailability(!nextOnline);
+        Alert.alert(
+          "Active Jobs Running",
+          err.response.data.message || "Complete active jobs before going offline.",
+          [
+            { text: "Stay Online", style: "cancel" },
+            {
+              text: "Go Offline Anyway",
+              style: "destructive",
+              onPress: async () => {
+                try {
+                  await apiClient.put("/partner/availability", {
+                    isOnline: false,
+                    confirmActiveOffline: true,
+                  });
+                  setAvailability(false);
+                } catch {}
+              },
+            },
+          ]
+        );
+        return;
+      }
+      setAvailability(!nextOnline);
+      Alert.alert("Sync Error", "Could not update Online/Offline duty status.");
+    }
+  };
+
+  const checkPendingDispatches = async () => {
+    await syncPartnerOverview();
+    try {
+      const res = await apiClient.get("/partner/jobs?status=offered");
+      const offers = res.data?.offeredJobs || [];
+      if (offers.length > 0) {
+        const first = offers[0];
+        setCountdown(Math.max(1, first.remainingOfferSeconds ?? 90));
+        if (first.kind === "ORDER") {
+          setIncomingDelivery(first);
+          setIncomingBooking(null);
+        } else {
+          setIncomingBooking({ ...first, id: first.bookingId || first._id });
+          setIncomingDelivery(null);
+        }
+        setShowIncoming(true);
+        return;
+      }
+      Alert.alert("Dispatches Up To Date", "No new job or delivery offers pending acceptance right now.");
+    } catch {
+      Alert.alert("Sync Notice", "Could not fetch dispatches right now.");
+    }
+  };
+
+  // 1. Authenticated Socket.io Listeners for Partner & Rider Dispatch (exclusive partner:<id> room)
+  useEffect(() => {
+    let socketClient: any = null;
+
+    try {
+      const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+      const io = require("socket.io-client").io;
+      socketClient = io(socketUrl, {
+        auth: token ? { token } : undefined,
+        transports: ["websocket", "polling"],
+        reconnection: true,
+        autoConnect: true,
+      });
+
+      const handleDispatchEvent = (jobData: any) => {
+        if (!jobData) return;
         try {
           Vibration.vibrate([0, 400, 200, 400, 200, 600]);
         } catch {}
 
-        sendNewJobDispatchNotification(
-          jobData?.id || "DISPATCH",
-          jobData?.serviceName || "New Inisha Doorstep Service",
-          jobData?.pricing?.providerEarnings || 1499
-        ).catch(() => {});
-
-        setIncomingBooking(jobData);
-        setCountdown(30);
+        if (jobData.kind === "ORDER" || jobData.orderNumber || jobData.orderId) {
+          sendNewJobDispatchNotification(
+            jobData.orderNumber || jobData.orderId || "ORDER",
+            `Delivery: ${jobData.shopName || "Order"}`,
+            Number(jobData.riderEarning ?? 35)
+          ).catch(() => {});
+          setIncomingDelivery(jobData);
+          setIncomingBooking(null);
+        } else {
+          sendNewJobDispatchNotification(
+            jobData?.bookingId || jobData?.id || "DISPATCH",
+            jobData?.serviceTitle || jobData?.serviceName || "New Doorstep Service",
+            Number(jobData?.pricing?.providerEarnings ?? jobData?.earnings ?? 0)
+          ).catch(() => {});
+          setIncomingBooking({
+            ...jobData,
+            id: jobData.bookingId || jobData._id || jobData.id,
+          });
+          setIncomingDelivery(null);
+        }
+        setCountdown(Number(jobData.timeoutSeconds || 90));
         setShowIncoming(true);
-      });
+        syncPartnerOverview();
+      };
 
-      // B. Firestore Real-Time Listener for New & Assigned Bookings
-      const q = query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(5));
-      unsubFirestore = onSnapshot(q, (snapshot) => {
-        if (!isAvailable || activeBooking) return;
+      socketClient.on("partner:job-assigned", handleDispatchEvent);
+      socketClient.on("job:dispatch", handleDispatchEvent);
+      socketClient.on("partner:booking:assigned", handleDispatchEvent);
+      socketClient.on("booking:assigned", handleDispatchEvent);
+      socketClient.on("order:assigned", (orderData: any) => handleDispatchEvent({ ...orderData, kind: "ORDER" }));
 
-        snapshot.docChanges().forEach((change) => {
-          if (change.type === "added" || change.type === "modified") {
-            const data = change.doc.data();
-            const isFresh = Date.now() - (data.createdAt || Date.now()) < 60000;
-            const isAssignedToMe =
-              data.providerId === providerProfile?.id ||
-              data.partnerId === providerProfile?.id ||
-              data.partnerPhone === user?.phoneNumber;
-
-            if (isFresh && (data.status === "PENDING" || data.status === "PENDING_PROVIDER" || isAssignedToMe)) {
-              try {
-                Vibration.vibrate([0, 400, 200, 400, 200, 600]);
-              } catch {}
-
-              const formattedJob: Partial<Booking> = {
-                id: change.doc.id,
-                customerId: data.customerId || "usr_customer",
-                customerName: data.customerName || "Verified Customer",
-                customerPhone: data.customerPhone || "+91 9876543210",
-                categoryId: data.categoryId || "cat_repair",
-                subcategoryId: data.subcategoryId || "sub_doorstep",
-                formValues: data.formValues || { service_type: data.serviceTitle || "Doorstep Service" },
-                selectedAddress: {
-                  formattedAddress: data.address || data.customerAddress || "Patna, Bihar",
-                  latitude: data.selectedAddress?.latitude || 25.5941,
-                  longitude: data.selectedAddress?.longitude || 85.1376,
-                },
-                pricing: {
-                  basePrice: data.amount || 499,
-                  tax: Math.round((data.amount || 499) * 0.18),
-                  commission: Math.round((data.amount || 499) * 0.15),
-                  couponDiscount: 0,
-                  addOnPrice: 0,
-                  providerEarnings: Math.round((data.amount || 499) * 0.85),
-                  finalAmount: data.amount || 499,
-                },
-                scheduledDate: data.scheduledDate || new Date().toISOString().split("T")[0],
-                scheduledTime: data.scheduledTime || "Immediate Doorstep Visit",
-                otp: data.otp,
-              };
-
-              setIncomingBooking(formattedJob);
-              setCountdown(30);
-              setShowIncoming(true);
-            }
-          }
-        });
+      socketClient.on("partner:job-withdrawn", (wData: any) => {
+        setShowIncoming(false);
+        setIncomingBooking(null);
+        setIncomingDelivery(null);
+        syncPartnerOverview();
+        Alert.alert(
+          "Job Withdrawn",
+          wData?.reason ? `Job #${wData.referenceId || ""} was withdrawn: ${wData.reason}` : "Job offer was withdrawn."
+        );
       });
     } catch {}
 
     return () => {
       try {
         socketClient?.disconnect();
-        if (unsubFirestore) unsubFirestore();
       } catch {}
     };
-  }, [isAvailable, providerProfile, user, activeBooking]);
-
-  const triggerIncomingOrder = () => {
-    try {
-      Vibration.vibrate([0, 400, 200, 400, 200, 600]);
-    } catch {}
-
-    const newRequest: Partial<Booking> = {
-      id: `bk_${Math.floor(100000 + Math.random() * 900000)}`,
-      customerId: "usr_verified",
-      customerName: "Verified Customer Request",
-      customerPhone: "+91 78570 23438",
-      categoryId: "cat_repair",
-      subcategoryId: "sub_doorstep_service",
-      formValues: {
-        service_type: "Doorstep Repair & Inspection",
-      },
-      selectedAddress: {
-        formattedAddress: "Service Location • Assigned City Area",
-        latitude: 25.5941,
-        longitude: 85.1376,
-      },
-      pricing: {
-        basePrice: 499,
-        tax: 90,
-        commission: 90,
-        couponDiscount: 0,
-        addOnPrice: 500,
-        providerEarnings: 899,
-        finalAmount: 1089,
-      },
-      scheduledDate: new Date().toISOString().split("T")[0],
-      scheduledTime: "Immediate Doorstep Visit",
-    };
-
-    sendNewJobDispatchNotification(
-      newRequest.id || "NEW",
-      "Doorstep Service Request",
-      newRequest.pricing?.providerEarnings || 899
-    ).catch(() => {});
-
-    setIncomingBooking(newRequest);
-    setCountdown(30);
-    setShowIncoming(true);
-  };
+  }, [isAvailable, providerProfile, user, token]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -214,46 +289,52 @@ export default function ProviderDashboardScreen() {
   }, [showIncoming, countdown]);
 
   const handleAccept = async () => {
+    if (incomingDelivery) {
+      const orderId = incomingDelivery.orderNumber || incomingDelivery.orderId || incomingDelivery._id;
+      if (!orderId) return;
+      setLoading(true);
+      try {
+        await apiClient.put(`/orders/${encodeURIComponent(String(orderId))}/rider-response`, { action: "ACCEPT" });
+        setShowIncoming(false);
+        setIncomingDelivery(null);
+        router.push("/(provider)/(tabs)/orders");
+      } catch (error: any) {
+        Alert.alert("Could Not Accept", error?.response?.data?.message || error?.message || "Failed to accept delivery.");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (!incomingBooking) return;
+
+    const targetId = (incomingBooking as any).bookingId || incomingBooking.id;
+    if (!targetId) return;
 
     setLoading(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      const res = await apiClient.post(
+        `/bookings/${encodeURIComponent(String(targetId))}/partner-response`,
+        { action: "ACCEPT" }
+      );
 
+      const serverBooking = res.data?.booking;
       const acceptedBooking: Booking = {
         ...(incomingBooking as Booking),
-        providerId: providerProfile?.id || "prov_mock123",
-        providerName: user?.name || "Service Tech",
-        providerPhone: user?.phoneNumber || "+91 99998 88877",
-        status: "ACCEPTED",
-        paymentMethod: "CASH_AFTER_SERVICE",
-        paymentStatus: "PENDING",
-        timeline: [
-          { status: "DRAFT", timestamp: new Date().toISOString(), note: "Booking Drafted" },
-          { status: "PENDING_PROVIDER", timestamp: new Date().toISOString(), note: "Searching for professional" },
-          { status: "ACCEPTED", timestamp: new Date().toISOString(), note: "Booking accepted by partner." },
-        ],
-        createdAt: new Date().toISOString(),
+        ...(serverBooking || {}),
+        id: serverBooking?.bookingId || serverBooking?._id || String(targetId),
+        providerId: providerProfile?.id || user?.id || "",
+        providerName: user?.name || "Service Partner",
+        providerPhone: user?.phoneNumber || "",
+        status: (serverBooking?.status || "ACCEPTED") as any,
+        timeline: Array.isArray(serverBooking?.timeline)
+          ? serverBooking.timeline
+          : [
+              { status: "ACCEPTED", timestamp: new Date().toISOString(), note: "Booking accepted by partner." },
+            ],
+        createdAt: serverBooking?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-
-      // Sync accepted status to Firestore
-      try {
-        if (incomingBooking.id) {
-          await updateDoc(doc(db, "bookings", incomingBooking.id), {
-            status: "ACCEPTED",
-            providerId: acceptedBooking.providerId,
-            providerName: acceptedBooking.providerName,
-            providerPhone: acceptedBooking.providerPhone,
-            partnerId: acceptedBooking.providerId,
-            partnerName: acceptedBooking.providerName,
-            partnerPhone: acceptedBooking.providerPhone,
-            updatedAt: Date.now(),
-          });
-        }
-      } catch (fsErr) {
-        console.warn("Firestore accept sync notice:", fsErr);
-      }
 
       setActiveBooking(acceptedBooking);
       addBookingToHistory(acceptedBooking);
@@ -261,16 +342,48 @@ export default function ProviderDashboardScreen() {
       setIncomingBooking(null);
 
       router.push("/(provider)/(tabs)/orders");
-    } catch (error) {
-      console.error("Accepting booking error:", error);
+    } catch (error: any) {
+      Alert.alert(
+        "Could Not Accept",
+        error?.response?.data?.message || error?.message || "Failed to accept assignment."
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  const handleReject = () => {
+  const handleReject = async () => {
+    const rejectReason = rejectReasonInput.trim() || "Declined by partner";
+    if (incomingDelivery) {
+      const orderId = incomingDelivery.orderNumber || incomingDelivery.orderId || incomingDelivery._id;
+      if (orderId) {
+        await apiClient
+          .put(`/orders/${encodeURIComponent(String(orderId))}/rider-response`, {
+            action: "REJECT",
+            reason: rejectReason,
+          })
+          .catch(() => {});
+      }
+      setShowIncoming(false);
+      setIncomingDelivery(null);
+      setRejectReasonInput("");
+      await syncPartnerOverview();
+      return;
+    }
+
+    const targetId = (incomingBooking as any)?.bookingId || incomingBooking?.id;
+    if (targetId) {
+      await apiClient
+        .post(`/bookings/${encodeURIComponent(String(targetId))}/partner-response`, {
+          action: "REJECT",
+          reason: rejectReason,
+        })
+        .catch(() => {});
+    }
     setShowIncoming(false);
     setIncomingBooking(null);
+    setRejectReasonInput("");
+    await syncPartnerOverview();
   };
 
   return (
@@ -285,8 +398,10 @@ export default function ProviderDashboardScreen() {
           <View style={styles.headerLeft}>
             <BrandLogo size="sm" showText={false} />
             <View style={{ marginLeft: 12 }}>
-              <Text style={styles.headerTitle}>Partner Panel</Text>
-              <Text style={styles.headerSubtitle}>Manage availability & live jobs</Text>
+              <Text style={styles.headerTitle}>{liveStats.isRider ? "Rider Hub" : "Partner Panel"}</Text>
+              <Text style={styles.headerSubtitle}>
+                {user?.name || "Partner"} • {user?.assignedPartnerId || user?.role}
+              </Text>
             </View>
           </View>
 
@@ -297,7 +412,7 @@ export default function ProviderDashboardScreen() {
             </Text>
             <Switch
               value={isAvailable}
-              onValueChange={setAvailability}
+              onValueChange={handleToggleOnline}
               trackColor={{ false: "#e2e8f0", true: "#ef4444" }}
               thumbColor={isAvailable ? "#ffffff" : "#94a3b8"}
             />
@@ -320,13 +435,16 @@ export default function ProviderDashboardScreen() {
 
         {/* Dashboard Stat Cards Grid */}
         <View style={styles.statsGrid}>
-          {/* Earnings Card */}
+          {/* Today's Earnings Card */}
           <View style={styles.statCard}>
             <View style={styles.statIconBox}>
               <Wallet size={22} color="#ef4444" />
             </View>
-            <Text style={styles.statLabel}>WALLET BALANCE</Text>
-            <Text style={styles.statValue}>₹{providerProfile?.walletBalance ?? 0}</Text>
+            <Text style={styles.statLabel}>TODAY'S EARNINGS</Text>
+            <Text style={styles.statValue}>₹{liveStats.todayEarnings}</Text>
+            <Text style={{ fontSize: 11, color: "#64748b", fontWeight: "700", marginTop: 2 }}>
+              Wallet: ₹{liveStats.walletBalance}
+            </Text>
           </View>
 
           {/* Jobs Card */}
@@ -334,9 +452,9 @@ export default function ProviderDashboardScreen() {
             <View style={styles.statIconBox}>
               <Briefcase size={22} color="#ef4444" />
             </View>
-            <Text style={styles.statLabel}>JOBS COMPLETED</Text>
+            <Text style={styles.statLabel}>TOTAL TRIPS</Text>
             <Text style={styles.statValue}>
-              {bookingHistory.filter((b) => b.status === "COMPLETED").length} Orders
+              {liveStats.totalTrips} {liveStats.isRider ? "Deliveries" : "Jobs"}
             </Text>
           </View>
         </View>
@@ -350,11 +468,79 @@ export default function ProviderDashboardScreen() {
             <View>
               <Text style={styles.statLabel}>RATING & REVIEWS</Text>
               <Text style={styles.ratingValue}>
-                {providerProfile?.averageRating ? `${providerProfile.averageRating.toFixed(2)} ★` : "5.00 ★"} ({providerProfile?.reviewCount ?? 0} Reviews)
+                {liveStats.rating.toFixed(2)} ★ ({providerProfile?.reviewCount ?? 0} Reviews)
               </Text>
             </View>
           </View>
         </View>
+
+        {/* New Offers & Active Jobs Queue Summary */}
+        {offeredJobsList.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text style={styles.sectionHeaderTitle}>New Offers ({offeredJobsList.length})</Text>
+            {offeredJobsList.map((offer: any, idx: number) => (
+              <TouchableOpacity
+                key={offer.id || idx}
+                onPress={() => {
+                  setCountdown(Math.max(1, offer.remainingOfferSeconds ?? 90));
+                  if (offer.kind === "ORDER") {
+                    setIncomingDelivery(offer);
+                    setIncomingBooking(null);
+                  } else {
+                    setIncomingBooking({ ...offer, id: offer.bookingId || offer._id });
+                    setIncomingDelivery(null);
+                  }
+                  setShowIncoming(true);
+                }}
+                style={{
+                  backgroundColor: "#fffbeb",
+                  borderWidth: 1.5,
+                  borderColor: "#fcd34d",
+                  borderRadius: 16,
+                  padding: 14,
+                  marginBottom: 8,
+                }}
+              >
+                <Text style={{ fontWeight: "900", color: "#92400e", fontSize: 13 }}>
+                  {offer.kind === "ORDER" ? `Delivery #${offer.orderNumber} (${offer.shopName})` : `${offer.readableTitle || offer.serviceTitle} (#${offer.bookingId})`}
+                </Text>
+                <Text style={{ fontSize: 11, color: "#78350f", marginTop: 3 }}>
+                  Tap to review pickup/drop & Accept ({offer.remainingOfferSeconds ?? 90}s left)
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {activeJobsList.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text style={styles.sectionHeaderTitle}>
+              Active Jobs ({activeJobsList.length}/{liveStats.maxActiveJobs})
+            </Text>
+            {activeJobsList.map((job: any, idx: number) => (
+              <TouchableOpacity
+                key={job.id || idx}
+                onPress={() => router.push("/(provider)/(tabs)/orders")}
+                style={{
+                  backgroundColor: idx === 0 ? "#f0fdf4" : "#f8fafc",
+                  borderWidth: 1.5,
+                  borderColor: idx === 0 ? "#86efac" : "#e2e8f0",
+                  borderRadius: 16,
+                  padding: 14,
+                  marginBottom: 8,
+                }}
+              >
+                <Text style={{ fontWeight: "900", color: "#0f172a", fontSize: 13 }}>
+                  {idx === 0 ? "▶ CURRENT: " : `#${idx + 1} QUEUED: `}
+                  {job.kind === "ORDER" ? `Order #${job.orderNumber} (${job.shopName})` : `${job.readableTitle || job.serviceTitle} (#${job.bookingId})`}
+                </Text>
+                <Text style={{ fontSize: 11, color: "#475569", marginTop: 3 }}>
+                  {job.customerName} • Status: {String(job.status || "").replace(/_/g, " ")}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
 
         {/* Quick Operational Management Grid */}
         <Text style={styles.sectionHeaderTitle}>Operational Tools & Services</Text>
@@ -398,17 +584,17 @@ export default function ProviderDashboardScreen() {
             <Text style={styles.toolSub}>IMPS settlement details & UPI</Text>
           </TouchableOpacity>
 
-          {/* Incoming Dispatch Simulator */}
+          {/* Sync Live Dispatches */}
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={triggerIncomingOrder}
+            onPress={checkPendingDispatches}
             style={styles.toolCard}
           >
             <View style={[styles.toolIconBox, { backgroundColor: "#fffbeb" }]}>
               <Zap size={22} color="#f59e0b" />
             </View>
-            <Text style={styles.toolTitle}>Test Dispatch</Text>
-            <Text style={styles.toolSub}>Simulate live customer order alert</Text>
+            <Text style={styles.toolTitle}>Check Dispatches</Text>
+            <Text style={styles.toolSub}>Sync assigned customer jobs live</Text>
           </TouchableOpacity>
         </View>
 
@@ -455,19 +641,28 @@ export default function ProviderDashboardScreen() {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.incomingSub}>⚡ NEW LIVE SERVICE REQUEST</Text>
+            <Text style={styles.incomingSub}>
+              {incomingDelivery ? "⚡ NEW DELIVERY DISPATCH" : "⚡ NEW LIVE SERVICE REQUEST"}
+            </Text>
             <Text style={styles.incomingTitle}>
-              {(incomingBooking as any)?.serviceName || incomingBooking?.formValues?.service_type || "Doorstep Service Request"}
+              {incomingDelivery
+                ? `Pickup: ${incomingDelivery.shopName} (${(incomingDelivery.items || []).length} items)`
+                : (incomingBooking as any)?.serviceTitle ||
+                  (incomingBooking as any)?.serviceName ||
+                  incomingBooking?.formValues?.service_type ||
+                  "Doorstep Service Request"}
             </Text>
 
-            {/* Address & Distance metadata */}
+            {/* Address & Payment metadata */}
             <View style={styles.requestDetailsBox}>
               <View style={styles.detailRow}>
                 <MapPin size={18} color="#ef4444" />
                 <View style={{ marginLeft: 10, flex: 1 }}>
-                  <Text style={styles.detailLabel}>CUSTOMER LOCATION</Text>
+                  <Text style={styles.detailLabel}>{incomingDelivery ? "DROP LOCATION" : "CUSTOMER LOCATION"}</Text>
                   <Text style={styles.detailValue}>
-                    {incomingBooking?.selectedAddress?.formattedAddress || "Customer Address • Inisha City Service"}
+                    {incomingDelivery
+                      ? `${incomingDelivery.deliveryAddress?.street || ""}, ${incomingDelivery.deliveryAddress?.city || ""}`
+                      : incomingBooking?.selectedAddress?.formattedAddress || "Customer Address"}
                   </Text>
                 </View>
               </View>
@@ -475,9 +670,13 @@ export default function ProviderDashboardScreen() {
               <View style={[styles.detailRow, { borderTopWidth: 1, borderTopColor: "#e2e8f0", paddingTop: 10, marginTop: 10 }]}>
                 <Wrench size={18} color="#ef4444" />
                 <View style={{ marginLeft: 10 }}>
-                  <Text style={styles.detailLabel}>CUSTOMER DETAILS</Text>
+                  <Text style={styles.detailLabel}>CUSTOMER & PAYMENT</Text>
                   <Text style={styles.detailValue}>
-                    {incomingBooking?.customerName || "Verified Customer"} ({incomingBooking?.customerPhone || "+91 Customer"})
+                    {incomingDelivery
+                      ? `${incomingDelivery.customerName} • ${incomingDelivery.paymentMethod || "COD"} (Collect ₹${
+                          incomingDelivery.paymentMethod === "COD" ? incomingDelivery.pricing?.total || 0 : 0
+                        })`
+                      : `${incomingBooking?.customerName || "Customer"} • ${incomingBooking?.paymentMethod || "CASH"}`}
                   </Text>
                 </View>
               </View>
@@ -486,11 +685,31 @@ export default function ProviderDashboardScreen() {
             {/* Payout Details */}
             <View style={styles.payoutCard}>
               <View>
-                <Text style={styles.payoutLabel}>GUARANTEED EARNINGS</Text>
-                <Text style={styles.payoutSub}>Credited immediately to partner wallet</Text>
+                <Text style={styles.payoutLabel}>YOUR EARNING</Text>
+                <Text style={styles.payoutSub}>Credited on completion</Text>
               </View>
-              <Text style={styles.payoutAmount}>₹{incomingBooking?.pricing?.providerEarnings || 899}</Text>
+              <Text style={styles.payoutAmount}>
+                ₹{incomingDelivery ? 35 : incomingBooking?.pricing?.providerEarnings ?? 0}
+              </Text>
             </View>
+
+            {/* Optional Reject Reason */}
+            <TextInput
+              value={rejectReasonInput}
+              onChangeText={setRejectReasonInput}
+              placeholder="Optional reason if declining (e.g. Too far / Vehicle issue)"
+              placeholderTextColor="#94a3b8"
+              style={{
+                borderWidth: 1,
+                borderColor: "#cbd5e1",
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                fontSize: 12,
+                color: "#0f172a",
+                marginBottom: 12,
+              }}
+            />
 
             {/* Accept / Decline Action Buttons */}
             <View style={styles.modalActions}>

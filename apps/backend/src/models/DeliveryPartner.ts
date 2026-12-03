@@ -44,6 +44,8 @@ export interface IDeliveryPartner extends Document {
   profilePhoto: string;
   isAvailable: boolean;
   isVerified: boolean;
+  isBlocked?: boolean;
+  mustChangePassword?: boolean;
   role: string;
   currentLocation?: {
     type: "Point";
@@ -155,6 +157,15 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
       default: true,
       index: true,
     },
+    isBlocked: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: true,
+    },
     role: {
       type: String,
       default: "delivery",
@@ -164,16 +175,18 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
       type: {
         type: String,
         enum: ["Point"],
-        default: "Point",
       },
       coordinates: {
         type: [Number],
-        default: [86.7381, 25.2425], // Sultanganj default
+        default: undefined,
+      },
+      updatedAt: {
+        type: Date,
       },
     },
     walletBalance: {
       type: Number,
-      default: 500,
+      default: 0,
     },
     totalDeliveries: {
       type: Number,
@@ -187,9 +200,12 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
   { timestamps: true }
 );
 
-// Hash password before saving using built-in Node crypto (PBKDF2-SHA512)
+// Hash password before saving using built-in Node crypto (PBKDF2-SHA512), skipping if already hashed
 DeliveryPartnerSchema.pre("save", function (next) {
   if (!this.isModified("password")) return next();
+  if (typeof this.password === "string" && this.password.includes(":") && this.password.length > 60) {
+    return next();
+  }
   try {
     this.password = hashDeliveryPassword(this.password);
     next();
@@ -202,7 +218,7 @@ DeliveryPartnerSchema.methods.comparePassword = async function (candidate: strin
   return verifyDeliveryPassword(candidate, this.password);
 };
 
-DeliveryPartnerSchema.index({ currentLocation: "2dsphere" });
+DeliveryPartnerSchema.index({ currentLocation: "2dsphere" }, { sparse: true });
 
 export const DeliveryPartner = mongoose.model<IDeliveryPartner>(
   "DeliveryPartner",

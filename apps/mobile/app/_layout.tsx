@@ -9,6 +9,9 @@ import { io } from "socket.io-client";
 import * as Updates from "expo-updates";
 import AppErrorBoundary from "../src/components/common/AppErrorBoundary";
 import { catalogKeys } from "../src/api/catalog";
+import { apiClient } from "../src/api/apiClient";
+import { useAuthStore } from "../src/store/useAuthStore";
+import { registerForPushNotificationsAsync } from "../src/utils/notifications";
 import "../global.css";
 
 const queryClient = new QueryClient({
@@ -22,10 +25,30 @@ const queryClient = new QueryClient({
 
 function CatalogSocketBridge() {
   const queryClient = useQueryClient();
+  const token = useAuthStore((s) => s.token);
+  const userId = useAuthStore((s) => s.user?.id || (s.user as any)?._id);
+
+  // Register Expo Push Notification Token whenever user logs in or opens app
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    (async () => {
+      try {
+        const pushToken = await registerForPushNotificationsAsync();
+        if (pushToken && active) {
+          await apiClient.post("/auth/push-token", { token: pushToken }).catch(() => {});
+        }
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, [token, userId]);
 
   useEffect(() => {
     const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
     const socket = io(socketUrl, {
+      auth: token ? { token } : undefined,
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -62,7 +85,7 @@ function CatalogSocketBridge() {
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [queryClient]);
+  }, [queryClient, token]);
 
   return null;
 }
@@ -138,6 +161,7 @@ export default function RootLayout() {
               <Stack.Screen name="track-booking/[id]" options={{ headerShown: false }} />
               <Stack.Screen name="track-order/[id]" options={{ headerShown: false }} />
               <Stack.Screen name="(provider)" options={{ headerShown: false }} />
+              <Stack.Screen name="(shop)" options={{ headerShown: false }} />
               <Stack.Screen name="+not-found" options={{ headerShown: false }} />
             </Stack>
           </SafeAreaProvider>

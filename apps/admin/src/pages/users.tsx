@@ -36,19 +36,6 @@ import {
   CheckCircle,
   Briefcase,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  doc,
-  setDoc,
-  updateDoc,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface UserProfile {
@@ -123,51 +110,9 @@ export interface Customer360Data {
   payments: Customer360PaymentItem[];
 }
 
-const defaultUsers: UserProfile[] = [
-  {
-    id: "usr_9876543210",
-    name: "Khushboo Sharma",
-    phone: "+91 9876543210",
-    email: "khushboo@inishacityservice.com",
-    role: "customer",
-    walletBalance: 250,
-    status: "ACTIVE",
-    createdAt: Date.now() - 86400000 * 2,
-    totalBookings: 3,
-    city: "Delhi NCR",
-    password: "user123",
-  },
-  {
-    id: "usr_9811223344",
-    name: "Amit Verma",
-    phone: "+91 9811223344",
-    email: "amit.verma@outlook.com",
-    role: "customer",
-    walletBalance: 120,
-    status: "ACTIVE",
-    createdAt: Date.now() - 86400000 * 5,
-    totalBookings: 1,
-    city: "Noida",
-    password: "user123",
-  },
-  {
-    id: "usr_9988776655",
-    name: "Sunil Sharma",
-    phone: "+91 9988776655",
-    email: "sunil.sharma@gmail.com",
-    role: "customer",
-    walletBalance: 350,
-    status: "ACTIVE",
-    createdAt: Date.now() - 86400000 * 8,
-    totalBookings: 4,
-    city: "Gurugram",
-    password: "user123",
-  },
-];
-
 export default function UserManagementPage() {
   const router = useRouter();
-  const [users, setUsers] = useState<UserProfile[]>(defaultUsers);
+  const [users, setUsers] = useState<UserProfile[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
@@ -204,58 +149,23 @@ export default function UserManagementPage() {
   const [copiedPass, setCopiedPass] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
 
-  const unsubRef = useRef<Unsubscribe | null>(null);
-
-  // 1. Fast On-Demand Data Loader
+  // Fetch Users directly from MongoDB backend
   const fetchUsers = async () => {
-    try {
-      const snap = await getDocs(query(collection(db, "users"), orderBy("createdAt", "desc"), limit(50)));
-      const list: UserProfile[] = [];
-      snap.forEach((docSnap) => {
-        const data = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          name: data.name || data.fullName || "Customer",
-          phone: data.phone || data.phoneNumber || "Verified User",
-          email: data.email || `${data.phone || docSnap.id}@user.inishacityservice.com`,
-          role: data.role || "customer",
-          walletBalance: Number(data.walletBalance || data.balance || 0),
-          status: data.isBlocked ? "BLOCKED" : (data.status || "ACTIVE").toUpperCase(),
-          createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : data.createdAt || Date.now(),
-          totalBookings: data.totalBookings || 0,
-          city: data.city || data.location?.city || "Delhi NCR",
-          password: data.password || "user123",
-        });
-      });
-
-      if (list.length > 0) {
-        setUsers(list);
-        setLoading(false);
-      } else {
-        await fetchBackendUsers();
-      }
-    } catch (err) {
-      console.warn("Firestore fetch notice, using backend:", err);
-      await fetchBackendUsers();
-    } finally {
-      setLoading(false);
-    }
+    await fetchBackendUsers();
   };
 
   const fetchBackendUsers = async () => {
     try {
       const res = await apiClient.get("/admin/users");
       const userList = res.data?.users || res.data?.data;
-      if (userList && userList.length > 0) {
-        setUsers(
-          userList.map((u: any) => ({
-            ...u,
-            password: u.password || "user123",
-          }))
-        );
+      if (Array.isArray(userList)) {
+        setUsers(userList);
+      } else {
+        setUsers([]);
       }
     } catch (e) {
-      console.warn("Backend users fallback notice:", e);
+      console.warn("Backend users fetch notice:", e);
+      setUsers([]);
     } finally {
       setLoading(false);
     }
@@ -271,89 +181,22 @@ export default function UserManagementPage() {
         id: user.id,
         name: user.name,
         phone: user.phone,
-        email: user.email || `${user.phone}@user.inishacityservice.com`,
-        address: user.address || `${user.city || "Patna"}, Bihar`,
-        city: user.city || "Patna",
-        walletBalance: user.walletBalance,
+        email: user.email || "",
+        address: user.address || "",
+        city: user.city || "",
+        walletBalance: user.walletBalance || 0,
         isBlocked: user.status === "BLOCKED",
         joinDate: user.createdAt,
         role: user.role || "customer",
       },
       summary: {
-        totalOrders: 1,
-        totalBookings: user.totalBookings || 2,
-        totalSpend: 730,
+        totalOrders: 0,
+        totalBookings: 0,
+        totalSpend: 0,
         cancelledCount: 0,
       },
-      history: [
-        {
-          id: `BK-${user.id.slice(-6).toUpperCase()}`,
-          type: "BOOKING",
-          title: "Men's Grooming - Hair Cutting & Beard Styling",
-          category: "Salon Services",
-          date: "28 Nov 2026",
-          timeSlot: "11:00 AM - 12:00 PM",
-          amount: 250,
-          paymentMethod: "UPI",
-          paymentStatus: "PAID",
-          partnerName: "Ramesh Kumar (INP-7001)",
-          partnerPhone: "+91 98123 45678",
-          status: "COMPLETED",
-          createdAt: Date.now() - 86400000,
-          timeline: [
-            { status: "PLACED", timestamp: Date.now() - 86400000, note: "Booking placed by customer" },
-            { status: "ASSIGNED", timestamp: Date.now() - 86400000 + 300000, note: "Assigned to Ramesh Kumar" },
-            { status: "ACCEPTED", timestamp: Date.now() - 86400000 + 600000, note: "Accepted by Ramesh Kumar" },
-            { status: "ON_THE_WAY", timestamp: Date.now() - 86400000 + 1200000, note: "Partner en route to customer doorstep" },
-            { status: "COMPLETED", timestamp: Date.now() - 86400000 + 3600000, note: "Service successfully completed" },
-          ],
-        },
-        {
-          id: `ORD-9884`,
-          type: "ORDER",
-          title: "Slippers for Men (Black, 10) x1",
-          category: "Inisha Store",
-          date: "25 Nov 2026",
-          timeSlot: "Doorstep Express Delivery",
-          amount: 231,
-          paymentMethod: "COD",
-          paymentStatus: "PENDING",
-          partnerName: "Amit Sharma (SHP-3021)",
-          partnerPhone: "+91 98765 12345",
-          status: "DELIVERED",
-          createdAt: Date.now() - 86400000 * 3,
-          timeline: [
-            { status: "PLACED", timestamp: Date.now() - 86400000 * 3, note: "Order placed by customer" },
-            { status: "ACCEPTED", timestamp: Date.now() - 86400000 * 3 + 300000, note: "Confirmed by Store" },
-            { status: "OUT_FOR_DELIVERY", timestamp: Date.now() - 86400000 * 3 + 1200000, note: "Out for delivery with Amit Sharma" },
-            { status: "DELIVERED", timestamp: Date.now() - 86400000 * 3 + 2400000, note: "Delivered (OTP: 9884 verified)" },
-          ],
-        },
-      ],
-      payments: [
-        {
-          id: `PAY-BK-${user.id.slice(-6).toUpperCase()}`,
-          referenceId: `BK-${user.id.slice(-6).toUpperCase()}`,
-          type: "BOOKING",
-          title: "Men's Grooming - Hair Cutting",
-          amount: 250,
-          method: "UPI",
-          status: "PAID",
-          transactionId: `UPI-UTR-${user.id.slice(-6).toUpperCase()}`,
-          timestamp: Date.now() - 86400000,
-        },
-        {
-          id: "PAY-ORD-9884",
-          referenceId: "ORD-9884",
-          type: "ORDER",
-          title: "Slippers for Men (Black, 10)",
-          amount: 231,
-          method: "COD",
-          status: "COLLECTED",
-          transactionId: "COD-CASH-DELIVERY",
-          timestamp: Date.now() - 86400000 * 3,
-        },
-      ],
+      history: [],
+      payments: [],
     });
   };
 
@@ -412,18 +255,6 @@ export default function UserManagementPage() {
     );
 
     try {
-      await Promise.race([
-        updateDoc(doc(db, "users", userId), {
-          isBlocked: nextBlocked,
-          status: nextStatus,
-        }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 2500)),
-      ]);
-    } catch (err) {
-      console.warn("Firestore block notice:", err);
-    }
-
-    try {
       await apiClient.put(`/admin/users/${userId}/status`, {
         isBlocked: nextBlocked,
         status: nextStatus,
@@ -442,34 +273,12 @@ export default function UserManagementPage() {
     const delta = walletActionType === "ADD" ? walletAmount : -walletAmount;
     const newBalance = Math.max(0, walletModalUser.walletBalance + delta);
     const targetUserId = walletModalUser.id;
-    const targetUserName = walletModalUser.name;
 
     setUsers((prev) =>
       prev.map((u) => (u.id === targetUserId ? { ...u, walletBalance: newBalance } : u))
     );
     setWalletModalUser(null);
     setIsProcessingWallet(false);
-
-    try {
-      await Promise.race([
-        updateDoc(doc(db, "users", targetUserId), {
-          walletBalance: newBalance,
-        }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 2500)),
-      ]);
-
-      await setDoc(doc(collection(db, "wallet_transactions")), {
-        userId: targetUserId,
-        userName: targetUserName,
-        amount: Math.abs(walletAmount),
-        type: walletActionType === "ADD" ? "CREDIT" : "DEBIT",
-        description: walletReason,
-        balanceAfter: newBalance,
-        createdAt: Date.now(),
-      });
-    } catch (err) {
-      console.warn("Firestore wallet notice:", err);
-    }
 
     try {
       await apiClient.put(`/admin/users/${targetUserId}/wallet`, {
@@ -517,26 +326,6 @@ export default function UserManagementPage() {
     setCreatedUserSuccess(newUser);
     setNewUserData({ name: "", phone: "", email: "", initialWallet: 50, password: "user123" });
     setIsCreatingUser(false);
-
-    // 2. Dual Background Persistence
-    try {
-      await Promise.race([
-        setDoc(doc(db, "users", userId), {
-          name: newUser.name,
-          phone: formattedPhone,
-          phoneNumber: formattedPhone,
-          email: newUser.email,
-          role: "customer",
-          walletBalance: initialBal,
-          password: userPass,
-          isBlocked: false,
-          createdAt: Date.now(),
-        }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 2500)),
-      ]);
-    } catch (fsErr) {
-      console.warn("Firestore customer create notice:", fsErr);
-    }
 
     try {
       await apiClient.post("/admin/users", {
@@ -1369,7 +1158,9 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                           Primary Delivery Address
                         </span>
                         <p className="font-semibold text-slate-800 mt-0.5 line-clamp-2">
-                          {customer360Data?.profile.address || `${customer360User.city || "Patna"}, Bihar`}
+                          {customer360Data?.profile?.address ||
+                            customer360User.city ||
+                            "Address not provided"}
                         </p>
                       </div>
                     </div>
@@ -1380,17 +1171,27 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                       </div>
                       <div>
                         <span className="font-bold text-slate-400 uppercase text-[10px] block">
-                          Registered / Joined On
+                          Registered / Joined & DOB
                         </span>
                         <p className="font-semibold text-slate-800 mt-0.5 font-mono">
-                          {customer360Data?.profile.joinDate
+                          {customer360Data?.profile?.joinDate
                             ? new Date(customer360Data.profile.joinDate).toLocaleDateString("en-IN", {
                                 day: "numeric",
                                 month: "short",
                                 year: "numeric",
                               })
-                            : "25 Nov 2026"}
+                            : "Unknown"}
                         </p>
+                        {((customer360Data?.profile as any)?.dob || (customer360Data?.profile as any)?.age) && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                            {(customer360Data?.profile as any)?.dob
+                              ? `DOB: ${(customer360Data?.profile as any).dob}`
+                              : ""}
+                            {(customer360Data?.profile as any)?.age
+                              ? ` (${(customer360Data?.profile as any).age} yrs)`
+                              : ""}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1733,44 +1534,55 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
               </div>
             )}
 
-            {/* Stepper Timeline Progression */}
+            {/* Stepper Timeline Progression (Strictly from stored DB timeline) */}
             <div className="py-2 space-y-4">
-              {(selectedTimelineItem.timeline && selectedTimelineItem.timeline.length > 0
-                ? selectedTimelineItem.timeline
-                : [
-                    { status: "PLACED", timestamp: selectedTimelineItem.createdAt, note: "Order placed by customer" },
-                    ...(selectedTimelineItem.partnerName
-                      ? [{ status: "ASSIGNED", timestamp: selectedTimelineItem.createdAt, note: `Assigned to ${selectedTimelineItem.partnerName}` }]
-                      : []),
-                    { status: selectedTimelineItem.status, timestamp: selectedTimelineItem.createdAt, note: "Current live stage" },
-                  ]
-              ).map((step, idx, arr) => (
-                <div key={idx} className="flex items-start gap-3 relative">
-                  {/* Vertical line connecting steps */}
-                  {idx < arr.length - 1 && (
-                    <div className="absolute left-3.5 top-6 bottom-0 w-0.5 bg-emerald-300" />
-                  )}
-                  <div className="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 z-10 shadow-sm">
-                    <CheckCircle2 size={15} />
-                  </div>
-                  <div className="flex-1 bg-slate-50 border border-slate-200 p-3 rounded-2xl">
-                    <div className="flex justify-between items-center">
-                      <span className="font-black text-xs text-slate-900 tracking-wide uppercase">
-                        {step.status}
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        {step.timestamp ? new Date(step.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : ""}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 mt-1">
-                      {step.note || `Stage updated to ${step.status}`}
-                    </p>
-                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                      {step.timestamp ? new Date(step.timestamp).toLocaleDateString("en-IN") : ""}
-                    </div>
-                  </div>
+              {!selectedTimelineItem.timeline || selectedTimelineItem.timeline.length === 0 ? (
+                <div className="text-center py-6 border border-dashed border-slate-200 rounded-2xl bg-slate-50 text-xs text-slate-500">
+                  No timeline events recorded yet.
                 </div>
-              ))}
+              ) : (
+                selectedTimelineItem.timeline.map((step: any, idx: number, arr: any[]) => (
+                  <div key={idx} className="flex items-start gap-3 relative">
+                    {/* Vertical line connecting steps */}
+                    {idx < arr.length - 1 && (
+                      <div className="absolute left-3.5 top-6 bottom-0 w-0.5 bg-emerald-300" />
+                    )}
+                    <div className="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 z-10 shadow-sm">
+                      <CheckCircle2 size={15} />
+                    </div>
+                    <div className="flex-1 bg-slate-50 border border-slate-200 p-3 rounded-2xl">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="font-black text-xs text-slate-900 tracking-wide uppercase">
+                          {step.status}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          {step.timestamp
+                            ? new Date(step.timestamp).toLocaleTimeString("en-IN", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : ""}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        {step.note || `Stage updated to ${step.status}`}
+                      </p>
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono mt-1">
+                        <span>
+                          {step.timestamp
+                            ? new Date(step.timestamp).toLocaleDateString("en-IN")
+                            : ""}
+                        </span>
+                        {step.by && (
+                          <span className="text-slate-600 font-semibold">
+                            by {typeof step.by === "string" ? step.by : step.by.name || step.by.role || "System"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
 
             <button

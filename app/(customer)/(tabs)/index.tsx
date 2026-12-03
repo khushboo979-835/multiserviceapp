@@ -37,16 +37,6 @@ import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanne
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
 import { sendNewJobDispatchNotification } from "../../../src/utils/notifications";
-import { db } from "../../../src/config/firebase";
-import {
-  collection,
-  doc,
-  setDoc,
-  onSnapshot,
-  query,
-  orderBy,
-  limit,
-} from "firebase/firestore";
 import AIChatSupportModal from "../../../src/components/common/AIChatSupportModal";
 import VoiceBookingModal from "../../../src/components/common/VoiceBookingModal";
 import ProductCatalogModal from "../../../src/components/ecommerce/ProductCatalogModal";
@@ -178,13 +168,8 @@ export default function CustomerHomeScreen() {
   const topDeals = ((productsQuery.data && productsQuery.data.length > 0) ? productsQuery.data : MOCK_PRODUCTS).filter(
     (p) => Number(p.price) > 0 && !p.name?.toLowerCase().includes("home")
   );
-  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops"); return res.data?.shops || []; } catch { return []; } }, staleTime: 60000 });
-  const localShops = (shopsQuery.data && shopsQuery.data.length > 0) ? shopsQuery.data : [
-    { shopId: "shop_bihar_sweets_101", name: "Patna Special Sweets & Chaat", category: "SWEETS_BAKERY", logoUrl: "https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=400&q=80", rating: 4.9, ratingsCount: 240, deliverySettings: { estimatedPrepMins: 15, baseDeliveryFee: 25 }, address: { street: "Kidwaipuri", city: "Patna" } },
-    { shopId: "shop_royal_biryani_102", name: "Royal Darbar Restaurant & Biryani", category: "RESTAURANT", logoUrl: "https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=400&q=80", rating: 4.8, ratingsCount: 412, deliverySettings: { estimatedPrepMins: 25, baseDeliveryFee: 30 }, address: { street: "Kankarbagh", city: "Patna" } },
-    { shopId: "shop_apna_grocery_103", name: "Apna Super Mart & Fresh Grocery", category: "GROCERY", logoUrl: "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&q=80", rating: 4.8, ratingsCount: 180, deliverySettings: { estimatedPrepMins: 15, baseDeliveryFee: 20 }, address: { street: "Bailey Road", city: "Danapur" } },
-    { shopId: "shop_chhotu_mobile_104", name: "Chhotu Mobile & Electronics Hub", category: "MOBILE_ELECTRONICS", logoUrl: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=400&q=80", rating: 5.0, ratingsCount: 520, deliverySettings: { estimatedPrepMins: 20, baseDeliveryFee: 30 }, address: { street: "Suruchi Complex", city: "Sultanganj" } }
-  ];
+  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops?activeOnly=true"); return res.data?.shops || []; } catch { return []; } }, staleTime: 60000 });
+  const localShops = Array.isArray(shopsQuery.data) ? shopsQuery.data : [];
 
   // Focus refetch for instant live sync
   useFocusEffect(
@@ -281,7 +266,7 @@ export default function CustomerHomeScreen() {
   const [callType, setCallType] = useState<"AUDIO" | "VIDEO">("AUDIO");
 
   // Preferences State
-  const [selectedCity, setSelectedCity] = useState("Sultanganj");
+  const [selectedCity, setSelectedCity] = useState("Select City");
   const [selectedLanguage, setSelectedLanguage] = useState<"en" | "hi" | "hinglish">("en");
 
   const [refreshing, setRefreshing] = useState(false);
@@ -291,27 +276,6 @@ export default function CustomerHomeScreen() {
     await Promise.all([categoriesQuery.refetch(), bannersQuery.refetch(), productsQuery.refetch()]);
     setRefreshing(false);
   };
-
-  useEffect(() => {
-    let unsubNotif = () => {};
-    try {
-      unsubNotif = onSnapshot(
-        query(collection(db, "broadcast_notifications"), orderBy("sentAt", "desc"), limit(1)),
-        (snap) => {
-          if (!snap.empty) {
-            const notif = snap.docs[0].data();
-            if (notif.sentAt && Date.now() - notif.sentAt < 120000) {
-              Alert.alert(notif.title || "Inisha Alert", notif.body || "");
-            }
-          }
-        }
-      );
-    } catch {}
-
-    return () => {
-      unsubNotif();
-    };
-  }, []);
 
   useEffect(() => {
     setActiveBannerIndex((index) => Math.min(index, Math.max(0, banners.length - 1)));
@@ -334,7 +298,7 @@ export default function CustomerHomeScreen() {
     }
   };
 
-  const userLocationCity = liveLocation?.city || selectedCity || "Sultanganj";
+  const userLocationCity = liveLocation?.city || selectedCity || "Select City";
 
   const handleCategoryPress = (category: Category) => {
     const norm = (category.name || category.slug || "").toLowerCase();
@@ -448,13 +412,11 @@ export default function CustomerHomeScreen() {
   };
 
   const handleFormSubmit = async (formValues: Record<string, any>) => {
-    setBookingLoading(true);
-    const newBookingId = `bk_${Math.floor(100000 + Math.random() * 900000)}`;
     const defaultAddr = liveLocation || LocationService.getFallbackLocation();
     const chosenServiceName =
       selectedSubcategory?.name ||
       draftBooking?.formValues?.service_name ||
-      "Doorstep Complete Service";
+      "Doorstep Service";
 
     const resolvedAddress = formValues.service_address || {
       formattedAddress: defaultAddr.formattedAddress,
@@ -465,78 +427,83 @@ export default function CustomerHomeScreen() {
 
     const resolvedCustomerName =
       (user?.name && user.name !== "Customer" ? user.name : "") || "Customer";
-    const resolvedCustomerPhone = user?.phoneNumber || "";
-
+    const resolvedCustomerPhone = (user?.phoneNumber || "").trim();
     const chosenPaymentMethod = (formValues.payment_method as any) || "CASH_AFTER_SERVICE";
+    const scheduledDate = formValues.preferred_date || new Date().toISOString().split("T")[0];
+    const scheduledTime = formValues.preferred_time || "Immediate Doorstep Visit";
 
-    const newBooking: Booking = {
-      id: newBookingId,
-      customerId: user?.id || (user as any)?._id || "usr_customer_live",
+    if (!resolvedCustomerPhone) {
+      Alert.alert("Login Required", "Please log in with your mobile number to book a service.");
+      return;
+    }
+    if (!resolvedAddress?.formattedAddress || !resolvedAddress?.latitude || !resolvedAddress?.longitude) {
+      Alert.alert("Location Required", "Please select or auto-detect your doorstep address with GPS.");
+      return;
+    }
+
+    setBookingLoading(true);
+    const idempotencyKey = `bk_idem_${user?.id || "u"}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const bookingPayload = {
+      idempotencyKey,
       customerName: resolvedCustomerName,
       customerPhone: resolvedCustomerPhone,
-      categoryId: draftBooking?.categoryId || selectedCategory?.id || "cat_repair",
-      subcategoryId: draftBooking?.subcategoryId || selectedSubcategory?.id || "sub_doorstep",
+      categoryId: draftBooking?.categoryId || selectedCategory?.id || "",
+      subcategoryId: draftBooking?.subcategoryId || selectedSubcategory?.id || "",
       serviceName: chosenServiceName,
       serviceTitle: chosenServiceName,
       formValues: formValues,
       selectedAddress: resolvedAddress,
-      status: "AWAITING_APPROVAL",
-      providerId: undefined,
-      providerName: undefined,
-      providerPhone: undefined,
-      providerVehicle: undefined,
-      assignedPartner: null,
-      otp: "",
       paymentMethod: chosenPaymentMethod,
-      paymentStatus: "PENDING",
-      pricing: {
-        basePrice: currentPrice,
-        tax: Math.round(currentPrice * 0.18),
-        commission: Math.round(currentPrice * 0.15),
-        couponDiscount: 0,
-        addOnPrice: 0,
-        providerEarnings: Math.round(currentPrice * 0.85),
-        finalAmount: Math.round(currentPrice * 1.18),
-      },
-      timeline: [
-        {
-          status: "AWAITING_APPROVAL",
-          timestamp: new Date().toISOString(),
-          note: "Doorstep Booking Placed. Waiting for Admin Approval.",
-        },
-      ],
-      scheduledDate: formValues.preferred_date || new Date().toISOString().split("T")[0],
-      scheduledTime: formValues.preferred_time || "Immediate Doorstep Visit",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      scheduledDate,
+      scheduledTime,
+      address: resolvedAddress.formattedAddress,
+      latitude: resolvedAddress.latitude,
+      longitude: resolvedAddress.longitude,
     };
 
     try {
-      // 1. Save to MongoDB Atlas via authenticated apiClient
-      let persistedBookingId = newBookingId;
-      try {
-        const res = await apiClient.post("/bookings", newBooking);
-        if (res.data?.success && res.data.booking) {
-          const b = res.data.booking;
-          persistedBookingId = b.bookingId || b._id || newBookingId;
-          newBooking.id = persistedBookingId;
-          (newBooking as any).bookingId = persistedBookingId;
+      let res: any = null;
+      let lastErr: any = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          res = await apiClient.post("/bookings", bookingPayload, {
+            timeout: 20000,
+            headers: { "X-Idempotency-Key": idempotencyKey },
+          });
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          const st = err?.response?.status;
+          const retryable = !err?.response || st >= 500 || err?.code === "ECONNABORTED";
+          if (!retryable || attempt === 3) throw lastErr;
+          await new Promise((r) => setTimeout(r, attempt * 1500));
         }
-      } catch (apiErr) {
-        console.warn("Backend booking dispatch sync:", apiErr);
       }
 
-      // 2. Save booking in local store
-      setActiveBooking(newBooking);
-      addBookingToHistory(newBooking);
+      if (!res?.data?.success || !res?.data?.booking?.bookingId) {
+        throw new Error(res?.data?.message || "Booking could not be confirmed by server.");
+      }
 
-      // 3. Close modal & stop loading
+      const b = res.data.booking;
+      const persistedBookingId = b.bookingId;
+      const confirmedBooking: Booking = {
+        ...b,
+        id: persistedBookingId,
+        bookingId: persistedBookingId,
+      };
+
+      // Save verified server booking in local store
+      setActiveBooking(confirmedBooking);
+      addBookingToHistory(confirmedBooking);
+
+      // Close modal & stop loading
       setIsFormOpen(false);
       setSelectedSubcategory(null);
       setSelectedCategory(null);
       setBookingLoading(false);
 
-      // 4. Navigate to Live Tracking screen
+      // Navigate to Live Tracking screen
       setTimeout(() => {
         try {
           router.push(`/(customer)/track-booking/${persistedBookingId}` as any);
@@ -547,44 +514,12 @@ export default function CustomerHomeScreen() {
           } as any);
         }
       }, 50);
-
-      // 5. Non-blocking Firestore mirror for real-time listeners
-      try {
-        setDoc(doc(db, "bookings", persistedBookingId), {
-          ...newBooking,
-          bookingId: persistedBookingId,
-          serviceName: chosenServiceName,
-          serviceTitle: chosenServiceName,
-          amount: newBooking.pricing.finalAmount,
-          customerName: newBooking.customerName,
-          customerPhone: newBooking.customerPhone,
-          address: resolvedAddress.formattedAddress,
-          status: "AWAITING_APPROVAL",
-          providerId: null,
-          providerName: null,
-          assignedPartner: null,
-          otp: "",
-          paymentMethod: chosenPaymentMethod,
-          paymentStatus: "PENDING",
-          createdAt: Date.now(),
-        }).catch(() => {});
-      } catch {}
-
-      // 6. Dispatch live socket event
-      try {
-        const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
-        const ioClient = require("socket.io-client").io;
-        const socket = ioClient(socketUrl, { transports: ["websocket"], autoConnect: true });
-        socket.emit("booking:create", newBooking);
-      } catch {}
-    } catch (err) {
-      console.error("Booking creation notice:", err);
-      setIsFormOpen(false);
+    } catch (err: any) {
       setBookingLoading(false);
-      router.push(`/(customer)/track-booking/${newBookingId}` as any);
-    } finally {
-      setIsFormOpen(false);
-      setBookingLoading(false);
+      Alert.alert(
+        "Booking Failed",
+        err?.response?.data?.message || err?.message || "Unable to place booking right now. Please try again."
+      );
     }
   };
 
@@ -926,7 +861,7 @@ export default function CustomerHomeScreen() {
               onPress={() =>
                 router.push({
                   pathname: "/(customer)/shops",
-                  params: { category: "RESTAURANT" },
+                  params: { vertical: "FOOD", category: "RESTAURANT" },
                 } as any)
               }
               style={[styles.visualHubCard, styles.hubThemeRed]}
@@ -963,7 +898,7 @@ export default function CustomerHomeScreen() {
               onPress={() =>
                 router.push({
                   pathname: "/(customer)/shops",
-                  params: { category: "GROCERY" },
+                  params: { vertical: "GROCERY", category: "GROCERY" },
                 } as any)
               }
               style={[styles.visualHubCard, styles.hubThemeGreen]}
@@ -1152,7 +1087,7 @@ export default function CustomerHomeScreen() {
               onPress={() => {
                 router.push({
                   pathname: "/(customer)/shops",
-                  params: { category: "RESTAURANT" },
+                  params: { vertical: "FOOD", category: "RESTAURANT" },
                 } as any);
               }}
               style={styles.circularCatItem}
@@ -1169,7 +1104,7 @@ export default function CustomerHomeScreen() {
               onPress={() => {
                 router.push({
                   pathname: "/(customer)/shops",
-                  params: { category: "GROCERY" },
+                  params: { vertical: "GROCERY", category: "GROCERY" },
                 } as any);
               }}
               style={styles.circularCatItem}
@@ -1647,8 +1582,8 @@ export default function CustomerHomeScreen() {
             setIsFormOpen(true);
           } else {
             Alert.alert(
-              `Doorstep Repair Registered`,
-              `Brand: ${brand} | Model: ${model || "Default"}. Our certified technician will assist you.`
+              "Service Catalog Unavailable",
+              `Could not load live repair catalog for ${brand}${model ? ` (${model})` : ""}. Please pull down to refresh and try again.`
             );
           }
         }}

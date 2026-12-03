@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -41,8 +41,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { LocationService } from "../../../src/services/location.service";
-import { db } from "../../../src/config/firebase";
-import { doc, setDoc } from "firebase/firestore";
 import { MOCK_COUPONS } from "../../../src/constants/mockData";
 import { Coupon } from "../../../src/types";
 import InishaHeader from "../../../src/components/common/InishaHeader";
@@ -78,14 +76,21 @@ export default function CartScreen() {
 
   const [couponInput, setCouponInput] = useState("");
   const [couponError, setCouponError] = useState("");
-  const [deliveryAddress, setDeliveryAddress] = useState(
-    "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213"
-  );
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [deliveryCoords, setDeliveryCoords] = useState<[number, number] | null>(null);
+  const [checkoutError, setCheckoutError] = useState("");
+  const idempotencyKeyRef = useRef<string | null>(null);
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
   const [addressInput, setAddressInput] = useState("");
   const [detectingGps, setDetectingGps] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "COD" | "WALLET">("UPI");
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+
+  // Reset idempotency key whenever cart contents change
+  useEffect(() => {
+    idempotencyKeyRef.current = null;
+    setCheckoutError("");
+  }, [items.length, paymentMethod]);
 
   // Load saved address from storage or user profile on mount
   useEffect(() => {
@@ -99,13 +104,14 @@ export default function CartScreen() {
           setDeliveryAddress(user.address.trim());
           setAddressInput(user.address.trim());
         } else {
-          const defaultAddr = "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213";
-          setDeliveryAddress(defaultAddr);
-          setAddressInput(defaultAddr);
+          const loc = await LocationService.getCurrentLocation().catch(() => null);
+          if (loc?.formattedAddress) {
+            setDeliveryAddress(loc.formattedAddress);
+            setAddressInput(loc.formattedAddress);
+            setDeliveryCoords([loc.longitude, loc.latitude]);
+          }
         }
-      } catch {
-        // Fallback
-      }
+      } catch {}
     }
     loadAddress();
   }, [user?.address]);
@@ -116,10 +122,10 @@ export default function CartScreen() {
       const loc = await LocationService.getCurrentLocation();
       if (loc?.formattedAddress) {
         setAddressInput(loc.formattedAddress);
+        setDeliveryCoords([loc.longitude, loc.latitude]);
       }
     } catch {
-      const fallback = LocationService.getFallbackLocation();
-      setAddressInput(fallback.formattedAddress);
+      Alert.alert("GPS Error", "Could not detect GPS location automatically. Please enter your street address manually.");
     } finally {
       setDetectingGps(false);
     }
@@ -217,47 +223,98 @@ export default function CartScreen() {
       return;
     }
 
+    if (!deliveryAddress.trim()) {
+      Alert.alert("Address Required", "Please set your delivery address before placing your order.");
+      setIsAddressModalOpen(true);
+      return;
+    }
+
+    const targetShopId = useCartStore.getState().currentShopId || (items[0]?.product as any)?.shopId;
+    if (!targetShopId) {
+      Alert.alert("Store Missing", "Could not verify the store for items in your cart. Please re-add your items from a verified store.");
+      return;
+    }
+
+    setCheckoutError("");
     setIsPlacingOrder(true);
     const paymentLabel =
       paymentMethod === "UPI"
-        ? "UPI Online (Paid)"
+        ? "UPI Online"
         : paymentMethod === "WALLET"
-        ? "Inisha Wallet (Debited)"
+        ? "Inisha Wallet"
         : "Cash on Delivery (COD)";
 
-    const targetShopId = useCartStore.getState().currentShopId || "shop_bihar_sweets_101";
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = `idem_${user.id || "u"}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    const idempotencyKey = idempotencyKeyRef.current;
 
     (async () => {
-      try {
-        const res = await apiClient.post("/orders/checkout", {
-          shopId: targetShopId,
-          items: items.map((i) => ({
-            productId: i.product.id,
-            name: i.product.name,
-            price: i.product.price,
-            quantity: i.quantity,
-            imageUrl: i.product.imageUrl,
-            foodType: i.product.foodAttributes?.isVeg !== undefined ? (i.product.foodAttributes.isVeg ? "VEG" : "NON_VEG") : undefined,
-          })),
-          deliveryAddress: {
-            street: deliveryAddress,
-            city: user.city || "Bhagalpur",
-            pincode: "813213",
-            phone: user.phoneNumber,
-          },
-          paymentMethod: paymentMethod === "COD" ? "COD" : paymentMethod === "WALLET" ? "WALLET" : "ONLINE",
-        });
+      let lastErr: any = null;
+      const maxAttempts = 3; // initial + 2 retries on network/cold-start
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const res = await apiClient.post(
+            "/orders/checkout",
+            {
+              shopId: targetShopId,
+              idempotencyKey,
+              items: items.map((i) => ({
+                productId: i.product.id,
+                name: i.product.name,
+                price: i.product.price,
+                quantity: i.quantity,
+                imageUrl: i.product.imageUrl,
+                foodType:
+                  i.product.foodAttributes?.isVeg !== undefined
+                    ? i.product.foodAttributes.isVeg
+                      ? "VEG"
+                      : "NON_VEG"
+                    : undefined,
+              })),
+              deliveryAddress: {
+                street: deliveryAddress.trim(),
+                city: user.city || "Patna",
+                pincode: "800001",
+                ...(deliveryCoords ? { coordinates: deliveryCoords } : {}),
+                phone: user.phoneNumber,
+              },
+              paymentMethod: paymentMethod === "COD" ? "COD" : paymentMethod === "WALLET" ? "WALLET" : "UPI",
+            },
+            { timeout: 20000, headers: { "X-Idempotency-Key": idempotencyKey } }
+          );
 
-        const backendOrder = res.data?.order;
-        const order = placeOrder(deliveryAddress, paymentLabel, backendOrder);
-        setIsPlacingOrder(false);
-        router.push(`/(customer)/track-order/${order.id}` as any);
-      } catch (checkoutErr: any) {
-        console.warn("Backend checkout API notice, using resilient fallback:", checkoutErr?.message);
-        const order = placeOrder(deliveryAddress, paymentLabel);
-        setIsPlacingOrder(false);
-        router.push(`/(customer)/track-order/${order.id}` as any);
+          const backendOrder = res.data?.order;
+          if (!res.data?.success || !backendOrder?.orderId) {
+            throw new Error(res.data?.message || "Order could not be confirmed by server.");
+          }
+
+          const order = placeOrder(deliveryAddress.trim(), paymentLabel, backendOrder);
+          idempotencyKeyRef.current = null;
+          setIsPlacingOrder(false);
+          router.push(`/(customer)/track-order/${order.id}` as any);
+          return;
+        } catch (err: any) {
+          lastErr = err;
+          const status = err?.response?.status;
+          const isRetryable = !err?.response || status >= 500 || err?.code === "ECONNABORTED";
+          if (!isRetryable || attempt === maxAttempts) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, attempt * 1500));
+        }
       }
+
+      setIsPlacingOrder(false);
+      const errMsg =
+        lastErr?.response?.data?.message ||
+        lastErr?.message ||
+        "Could not connect to server to place order. Your cart items are saved.";
+      setCheckoutError(errMsg);
+      Alert.alert("Order Not Placed", errMsg, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Retry", onPress: handlePlaceOrder },
+      ]);
     })();
   };
 
@@ -616,6 +673,20 @@ export default function CartScreen() {
           </View>
         </View>
 
+        {checkoutError ? (
+          <View style={{ backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 16, padding: 14, marginHorizontal: 16, marginTop: 10 }}>
+            <Text style={{ color: "#b91c1c", fontWeight: "800", fontSize: 13 }}>Checkout Error</Text>
+            <Text style={{ color: "#7f1d1d", fontSize: 12, marginTop: 3 }}>{checkoutError}</Text>
+            <TouchableOpacity
+              onPress={handlePlaceOrder}
+              disabled={isPlacingOrder}
+              style={{ marginTop: 10, alignSelf: "flex-start", backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 }}
+            >
+              <Text style={{ color: "#ffffff", fontWeight: "800", fontSize: 12 }}>Retry Order</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* Extra Bottom Spacing */}
         <View style={{ height: (Platform.OS === "android" ? Math.max(insets.bottom, 48) : Math.max(insets.bottom, 16)) + 90 }} />
       </ScrollView>
@@ -656,9 +727,9 @@ export default function CartScreen() {
         onClose={() => setIsAddressModalOpen(false)}
         currentLocation={{
           formattedAddress: deliveryAddress,
-          city: user?.city || "Bhagalpur",
-          latitude: 25.2425,
-          longitude: 86.7381,
+          city: user?.city || "",
+          latitude: 0,
+          longitude: 0,
         }}
         onSelectLocation={(loc) => {
           if (loc.formattedAddress) {

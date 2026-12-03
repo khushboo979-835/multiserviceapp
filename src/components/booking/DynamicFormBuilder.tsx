@@ -344,8 +344,8 @@ export default function DynamicFormBuilder({
                   handleInputChange(field.id, {
                     ...(value || {}),
                     formattedAddress: txt,
-                    latitude: value?.latitude || 28.4901,
-                    longitude: value?.longitude || 77.0805,
+                    latitude: value?.latitude,
+                    longitude: value?.longitude,
                   })
                 }
                 placeholder="Tap 'Auto-Detect GPS' or enter street, house/flat no."

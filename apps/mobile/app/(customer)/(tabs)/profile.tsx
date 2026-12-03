@@ -572,8 +572,8 @@ export default function ProfileScreen() {
         currentLocation={{
           formattedAddress: activeSavedAddr?.formattedAddress || user?.address || selectedCity,
           city: activeSavedAddr?.city || selectedCity,
-          latitude: activeSavedAddr?.latitude || 25.2425,
-          longitude: activeSavedAddr?.longitude || 86.7381,
+          latitude: activeSavedAddr?.latitude || 0,
+          longitude: activeSavedAddr?.longitude || 0,
         }}
         onSelectLocation={(loc) => {
           if (loc.city) {

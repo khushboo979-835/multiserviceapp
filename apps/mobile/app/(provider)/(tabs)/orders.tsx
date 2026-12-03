@@ -1,113 +1,258 @@
-import React, { useState, useEffect } from "react";
-import { View, Text, FlatList, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, StyleSheet } from "react-native";
+import React, { useState, useEffect, useCallback } from "react";
+import { View, Text, FlatList, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, StyleSheet, Linking, ScrollView } from "react-native";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { Booking, BookingStatus } from "../../../src/types";
-import { Clock, MapPin, ShieldAlert, ArrowRight, MessageSquare, CheckCircle2, User } from "lucide-react-native";
+import { Clock, MapPin, ShieldAlert, ArrowRight, MessageSquare, CheckCircle2, User, Phone, Navigation, Truck } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as Location from "expo-location";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import BrandLogo from "../../../src/components/common/BrandLogo";
-import { fetchWithTimeout } from "../../../src/api/fetchWithTimeout";
-import { db } from "../../../src/config/firebase";
-import { doc, updateDoc, collection, query, orderBy, onSnapshot, setDoc } from "firebase/firestore";
+import { apiClient } from "../../../src/api/apiClient";
+import { io, Socket } from "socket.io-client";
 
 export default function ProviderOrdersScreen() {
   const insets = useSafeAreaInsets();
   const { activeBooking, setActiveBooking, bookingHistory, setBookingHistory } = useBookingStore();
-  const { providerProfile, updateProviderProfile, user } = useAuthStore();
+  const { providerProfile, updateProviderProfile, user, token } = useAuthStore();
 
   const [activeTab, setActiveTab] = useState<"ACTIVE" | "HISTORY">("ACTIVE");
   const [otpModalVisible, setOtpModalVisible] = useState(false);
+  const [deliveryOtpVisible, setDeliveryOtpVisible] = useState(false);
   const [chatVisible, setChatVisible] = useState(false);
   const [enteredOtp, setEnteredOtp] = useState("");
   const [otpError, setOtpError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [activeDelivery, setActiveDelivery] = useState<any | null>(null);
+  const [allActiveDeliveries, setAllActiveDeliveries] = useState<any[]>([]);
+  const [allActiveBookings, setAllActiveBookings] = useState<any[]>([]);
+  const [unifiedHistory, setUnifiedHistory] = useState<any[]>([]);
 
-  // 1. Real-time Firestore sync for active booking assigned to this provider
+  const syncPartnerOrders = useCallback(async () => {
+    try {
+      const [meRes, jobsRes] = await Promise.all([
+        apiClient.get("/partner/me").catch(() => null),
+        apiClient.get("/partner/jobs?status=all").catch(() => null),
+      ]);
+      const data = jobsRes?.data?.success ? jobsRes.data : meRes?.data?.success ? meRes.data : null;
+      if (!data) return;
+
+      const jobs = Array.isArray(data.activeJobs) ? data.activeJobs : [];
+      const offers = Array.isArray(data.offeredJobs) ? data.offeredJobs : [];
+      const combinedOrders = [...jobs, ...offers].filter((j) => j.kind === "ORDER");
+      const combinedBookings = [...jobs, ...offers].filter((j) => j.kind === "BOOKING");
+
+      setAllActiveDeliveries(combinedOrders);
+      setAllActiveBookings(combinedBookings);
+      setActiveDelivery(combinedOrders[0] || meRes?.data?.activeDelivery || null);
+
+      if (combinedBookings[0]) {
+        const b = combinedBookings[0];
+        setActiveBooking({ ...b, id: b.bookingId || b._id });
+      } else if (meRes?.data?.activeBooking) {
+        const b = meRes.data.activeBooking;
+        setActiveBooking({ ...b, id: b.bookingId || b._id });
+      } else {
+        setActiveBooking(null);
+      }
+
+      if (Array.isArray(meRes?.data?.history)) {
+        setUnifiedHistory(meRes.data.history);
+      }
+    } catch {}
+  }, [setActiveBooking]);
+
+  useEffect(() => {
+    syncPartnerOrders();
+  }, [syncPartnerOrders]);
+
+  // Background/foreground GPS telemetry streamer (every 6s while on active delivery or job)
+  useEffect(() => {
+    const deliveryId = activeDelivery?.orderNumber || activeDelivery?.orderId || activeDelivery?._id;
+    const deliveryStatus = String(activeDelivery?.status || "").toUpperCase();
+    const shouldStreamDelivery = Boolean(
+      deliveryId && ["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(deliveryStatus)
+    );
+
+    const bookingId = (activeBooking as any)?.bookingId || activeBooking?.id;
+    const bookingStatus = String(activeBooking?.status || "").toUpperCase();
+    const shouldStreamBooking = Boolean(
+      bookingId && ["ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"].includes(bookingStatus)
+    );
+
+    if (!shouldStreamDelivery && !shouldStreamBooking) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const pushTelemetry = async () => {
+      if (cancelled) return;
+      try {
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const payload = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          heading: pos.coords.heading || 0,
+        };
+        if (shouldStreamDelivery && deliveryId) {
+          await apiClient.post(`/orders/${encodeURIComponent(String(deliveryId))}/telemetry`, payload).catch(() => {});
+        }
+        if (shouldStreamBooking && bookingId) {
+          await apiClient.post(`/bookings/${encodeURIComponent(String(bookingId))}/telemetry`, payload).catch(() => {});
+        }
+      } catch {}
+    };
+
+    (async () => {
+      const fg = await Location.requestForegroundPermissionsAsync().catch(() => null);
+      if (fg?.status !== "granted" || cancelled) return;
+      await Location.requestBackgroundPermissionsAsync().catch(() => {});
+      await pushTelemetry();
+      if (!cancelled) {
+        timer = setInterval(pushTelemetry, 6000);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [activeDelivery?.orderId, activeDelivery?.status, activeBooking?.id, activeBooking?.status]);
+
+  // 1. Authenticated Socket.io + Firestore sync + 15s fallback polling
   useEffect(() => {
     if (!activeBooking?.id) return;
+    let socketClient: Socket | null = null;
     try {
-      const unsub = onSnapshot(doc(db, "bookings", activeBooking.id), (docSnap) => {
-        if (docSnap.exists()) {
-          const d = docSnap.data();
-          if (d.status && d.status !== activeBooking.status) {
-            setActiveBooking({
-              ...activeBooking,
-              status: d.status as BookingStatus,
-              timeline: d.timeline || activeBooking.timeline,
-            });
-          }
+      const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+      socketClient = io(socketUrl, {
+        auth: token ? { token } : undefined,
+        transports: ["websocket", "polling"],
+        reconnection: true,
+      });
+      socketClient.on("connect", () => {
+        socketClient?.emit("booking:join-room", { bookingId: activeBooking.id });
+      });
+      socketClient.on("booking:status", (data: any) => {
+        if (data?.status && data.status !== activeBooking.status) {
+          setActiveBooking({
+            ...activeBooking,
+            status: data.status as BookingStatus,
+            timeline: data.timeline || activeBooking.timeline,
+          });
         }
       });
-      return () => unsub();
     } catch {}
-  }, [activeBooking?.id]);
 
-  const handleUpdateStatus = async (nextStatus: BookingStatus, note: string) => {
+    const syncBooking = async () => {
+      try {
+        const res = await apiClient.get(`/bookings/${encodeURIComponent(activeBooking.id)}`);
+        if (res.data?.success && res.data.booking) {
+          const b = res.data.booking;
+          setActiveBooking({
+            ...activeBooking,
+            ...b,
+            id: b.bookingId || b._id || activeBooking.id,
+            status: b.status as BookingStatus,
+            timeline: Array.isArray(b.timeline) ? b.timeline : activeBooking.timeline,
+          });
+        }
+      } catch {}
+    };
+    const poll = setInterval(syncBooking, 15000);
+
+    return () => {
+      clearInterval(poll);
+      socketClient?.disconnect();
+    };
+  }, [activeBooking?.id, token]);
+
+  const executeStatusUpdate = async (
+    nextStatus: BookingStatus,
+    note: string,
+    cashCollected?: boolean
+  ) => {
     if (!activeBooking) return;
 
     setLoading(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      const targetId = (activeBooking as any).bookingId || activeBooking.id;
+      const res = await apiClient.put(`/bookings/${encodeURIComponent(targetId)}/status`, {
+        status: nextStatus,
+        note,
+        cashCollected,
+      });
 
-      const updatedTimeline = [
-        ...activeBooking.timeline,
-        { status: nextStatus, timestamp: new Date().toISOString(), note },
-      ];
-
+      const serverBooking = res.data?.booking;
       const updatedBooking: Booking = {
         ...activeBooking,
-        status: nextStatus,
-        timeline: updatedTimeline,
+        ...(serverBooking || {}),
+        id: serverBooking?.bookingId || serverBooking?._id || activeBooking.id,
+        status: (serverBooking?.status || nextStatus) as BookingStatus,
+        paymentStatus: serverBooking?.paymentStatus || activeBooking.paymentStatus,
+        timeline: Array.isArray(serverBooking?.timeline)
+          ? serverBooking.timeline
+          : [
+              ...(activeBooking.timeline || []),
+              { status: nextStatus, timestamp: new Date().toISOString(), note },
+            ],
       };
-
-      // Sync status to Firestore in real-time
-      try {
-        await updateDoc(doc(db, "bookings", activeBooking.id), {
-          status: nextStatus,
-          timeline: updatedTimeline,
-          updatedAt: Date.now(),
-        });
-      } catch (fsErr) {
-        console.warn("Firestore update error:", fsErr);
-      }
 
       setActiveBooking(updatedBooking);
 
       if (nextStatus === "COMPLETED") {
-        const earnings = activeBooking.pricing.providerEarnings;
+        const earnings = updatedBooking.pricing?.providerEarnings || 0;
         if (providerProfile) {
           const newBal = (providerProfile.walletBalance || 0) + earnings;
           updateProviderProfile({
             walletBalance: newBal,
           });
-
-          // Also record transaction in Firestore
-          try {
-            const provId = providerProfile.id || `prov_${(user?.phoneNumber || "").replace(/\D/g, "").slice(-10)}`;
-            await updateDoc(doc(db, "providers", provId), {
-              walletBalance: newBal,
-            });
-            await setDoc(doc(collection(db, "wallet_transactions")), {
-              userId: provId,
-              userName: user?.name || "Service Partner",
-              amount: earnings,
-              type: "CREDIT",
-              description: `Earnings for Job #${activeBooking.id.slice(-6)}`,
-              createdAt: Date.now(),
-            });
-          } catch {}
         }
 
         setBookingHistory([updatedBooking, ...bookingHistory]);
         setActiveBooking(null);
-        Alert.alert("Job Completed!", `₹${earnings} has been credited to your Partner Wallet.`);
+        await syncPartnerOrders();
+        Alert.alert(
+          "Job Completed!",
+          cashCollected
+            ? `Cash payment verified. ₹${earnings} credited to your Partner Wallet.`
+            : `Service completed! ₹${earnings} credited to your Partner Wallet.`
+        );
       }
-    } catch (error) {
-      console.error("Status transition error:", error);
+    } catch (error: any) {
+      Alert.alert(
+        "Update Failed",
+        error?.response?.data?.message || error?.message || "Could not update job status."
+      );
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleUpdateStatus = async (nextStatus: BookingStatus, note: string) => {
+    if (!activeBooking) return;
+    const payMethod = String(activeBooking.paymentMethod || "").toUpperCase();
+    if (
+      nextStatus === "COMPLETED" &&
+      (payMethod === "CASH_AFTER_SERVICE" || payMethod === "COD" || payMethod === "CASH") &&
+      activeBooking.paymentStatus !== "SUCCESS"
+    ) {
+      const due = activeBooking.pricing?.finalAmount ?? 0;
+      Alert.alert(
+        "Confirm Cash Collected",
+        `Did you collect ₹${due} in cash from ${activeBooking.customerName || "the customer"}?`,
+        [
+          { text: "Not Yet", style: "cancel" },
+          {
+            text: "Yes, Cash Collected",
+            onPress: () => executeStatusUpdate("COMPLETED", note, true),
+          },
+        ]
+      );
+      return;
+    }
+
+    await executeStatusUpdate(nextStatus, note);
   };
 
   const handleVerifyOtp = async () => {
@@ -120,30 +265,281 @@ export default function ProviderOrdersScreen() {
     setLoading(true);
     setOtpError("");
     try {
-      const apiUrl = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-      const response = await fetchWithTimeout(`${apiUrl}/bookings/${encodeURIComponent(activeBooking.id)}/verify-start-otp`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ otp: enteredOtp.trim() }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok || data?.success !== true) {
-        setOtpError(data?.message || "Incorrect verification code. Ask the customer for the current code.");
+      const targetId = (activeBooking as any).bookingId || activeBooking.id;
+      const res = await apiClient.post(
+        `/bookings/${encodeURIComponent(targetId)}/verify-start-otp`,
+        { otp: enteredOtp.trim() }
+      );
+      if (!res.data?.success) {
+        setOtpError(res.data?.message || "Incorrect verification code. Ask the customer for the current code.");
         return;
       }
 
+      const b = res.data.booking;
       setOtpModalVisible(false);
       setEnteredOtp("");
-      await handleUpdateStatus("IN_PROGRESS", "Service OTP verified by provider. Work in progress.");
+      if (b) {
+        setActiveBooking({
+          ...activeBooking,
+          ...b,
+          id: b.bookingId || b._id || activeBooking.id,
+          status: (b.status || "IN_PROGRESS") as BookingStatus,
+          timeline: Array.isArray(b.timeline) ? b.timeline : activeBooking.timeline,
+        });
+      }
+      Alert.alert("OTP Verified", "Service work has officially started.");
     } catch (error: any) {
-      setOtpError(error?.name === "AbortError" ? "Verification timed out. Check the connection and retry." : "Could not verify the code. Check the connection and retry.");
+      setOtpError(
+        error?.response?.data?.message ||
+          "Could not verify the code. Check the connection and retry."
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  const handleDeliveryAction = async (
+    kind: "ACCEPT" | "REJECT" | "PICKED_UP" | "OUT_FOR_DELIVERY"
+  ) => {
+    if (!activeDelivery) return;
+    const id = activeDelivery.orderNumber || activeDelivery.orderId || activeDelivery._id;
+    setLoading(true);
+    try {
+      if (kind === "ACCEPT" || kind === "REJECT") {
+        await apiClient.put(`/orders/${encodeURIComponent(id)}/rider-response`, {
+          action: kind,
+          reason: kind === "REJECT" ? "Declined by rider" : undefined,
+        });
+      } else {
+        await apiClient.put(`/orders/${encodeURIComponent(id)}/status`, {
+          status: kind,
+        });
+      }
+      await syncPartnerOrders();
+    } catch (err: any) {
+      Alert.alert("Update Failed", err?.response?.data?.message || err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyDeliveryOtp = async () => {
+    if (!activeDelivery) return;
+    if (enteredOtp.trim().length < 4) {
+      setOtpError("Enter the 4-digit delivery OTP from the customer.");
+      return;
+    }
+
+    const submitVerify = async (cashCollected?: boolean) => {
+      const id = activeDelivery.orderNumber || activeDelivery.orderId || activeDelivery._id;
+      setLoading(true);
+      setOtpError("");
+      try {
+        const res = await apiClient.post(`/orders/${encodeURIComponent(id)}/verify-otp`, {
+          otp: enteredOtp.trim(),
+          cashCollected,
+        });
+        if (!res.data?.success) {
+          setOtpError(res.data?.message || "Invalid delivery OTP.");
+          return;
+        }
+        setDeliveryOtpVisible(false);
+        setEnteredOtp("");
+        await syncPartnerOrders();
+        Alert.alert("Delivery Completed!", "₹35 delivery payout credited to your wallet.");
+      } catch (err: any) {
+        setOtpError(err?.response?.data?.message || "Verification failed.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    const isCod =
+      activeDelivery.paymentMethod === "COD" &&
+      activeDelivery.paymentStatus !== "COMPLETED" &&
+      activeDelivery.paymentStatus !== "SUCCESS";
+
+    if (isCod) {
+      const amt = activeDelivery.pricing?.total || 0;
+      Alert.alert(
+        "Confirm COD Cash Collected",
+        `Have you collected ₹${amt} in cash from ${activeDelivery.customerName}?`,
+        [
+          { text: "Not Yet", style: "cancel" },
+          { text: "Yes, Cash Collected", onPress: () => submitVerify(true) },
+        ]
+      );
+    } else {
+      await submitVerify(false);
+    }
+  };
+
+  const renderActiveDelivery = () => {
+    if (!activeDelivery) return null;
+    const orderId = activeDelivery.orderNumber || activeDelivery.orderId || activeDelivery._id;
+    const st = String(activeDelivery.status || "RIDER_ASSIGNED").toUpperCase();
+    const dropStreet = activeDelivery.deliveryAddress?.street || "";
+    const dropCity = activeDelivery.deliveryAddress?.city || "";
+    const phone = activeDelivery.customerPhone || "";
+    const isCod = activeDelivery.paymentMethod === "COD" && activeDelivery.paymentStatus !== "COMPLETED";
+
+    return (
+      <View style={[styles.activeOrderCard, { marginBottom: 14 }]}>
+        <View style={styles.cardHeader}>
+          <View>
+            <Text style={styles.orderType}>Delivery Dispatch ({orderId})</Text>
+            <Text style={styles.orderId}>{activeDelivery.shopName}</Text>
+          </View>
+          <View style={styles.statusBadge}>
+            <Text style={styles.statusText}>{st.replace(/_/g, " ")}</Text>
+          </View>
+        </View>
+
+        <View style={styles.addressBox}>
+          <Truck size={18} color="#2563eb" />
+          <View style={{ marginLeft: 10, flex: 1 }}>
+            <Text style={styles.addressLabel}>PICKUP SHOP</Text>
+            <Text style={styles.addressValue}>{activeDelivery.pickupShop?.name || activeDelivery.shopName}</Text>
+            {activeDelivery.pickupShop?.address ? (
+              <Text style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>{activeDelivery.pickupShop.address}</Text>
+            ) : null}
+          </View>
+          {activeDelivery.pickupShop?.phone ? (
+            <TouchableOpacity
+              onPress={() => Linking.openURL(`tel:${activeDelivery.pickupShop.phone}`)}
+              style={{ paddingHorizontal: 8, paddingVertical: 6, backgroundColor: "#eff6ff", borderRadius: 8 }}
+            >
+              <Phone size={14} color="#2563eb" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        {Array.isArray(activeDelivery.items) && activeDelivery.items.length > 0 && (
+          <View style={{ backgroundColor: "#f8fafc", borderRadius: 12, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: "#e2e8f0" }}>
+            <Text style={[styles.addressLabel, { marginBottom: 4 }]}>ORDER ITEMS ({activeDelivery.items.length})</Text>
+            {activeDelivery.items.map((it: any, idx: number) => (
+              <Text key={idx} style={{ fontSize: 12, fontWeight: "700", color: "#334155", marginBottom: 2 }}>
+                • {it.quantity || 1}x {it.name} {it.variant ? `(${it.variant})` : ""}
+              </Text>
+            ))}
+          </View>
+        )}
+
+        <View style={styles.addressBox}>
+          <MapPin size={18} color="#ef4444" />
+          <View style={{ marginLeft: 10, flex: 1 }}>
+            <Text style={styles.addressLabel}>DROP LOCATION • {activeDelivery.customerName}</Text>
+            <Text style={styles.addressValue}>
+              {activeDelivery.dropLocation?.address || `${dropStreet}${dropCity ? `, ${dropCity}` : ""}`}
+            </Text>
+            {activeDelivery.orderNotes ? (
+              <Text style={{ fontSize: 11, color: "#b45309", marginTop: 2 }}>Note: {activeDelivery.orderNotes}</Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+          {phone ? (
+            <TouchableOpacity
+              onPress={() => Linking.openURL(`tel:${phone}`)}
+              style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#f1f5f9", paddingVertical: 10, borderRadius: 12 }}
+            >
+              <Phone size={15} color="#0f172a" />
+              <Text style={{ fontWeight: "800", fontSize: 12, color: "#0f172a" }}>Call Customer</Text>
+            </TouchableOpacity>
+          ) : null}
+          {activeDelivery.pickupShop?.latitude && activeDelivery.pickupShop?.longitude ? (
+            <TouchableOpacity
+              onPress={() =>
+                Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${activeDelivery.pickupShop.latitude},${activeDelivery.pickupShop.longitude}`)
+              }
+              style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#f0fdf4", paddingVertical: 10, borderRadius: 12 }}
+            >
+              <Navigation size={15} color="#16a34a" />
+              <Text style={{ fontWeight: "800", fontSize: 12, color: "#16a34a" }}>Pickup Map</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => {
+              const dLat = activeDelivery.dropLocation?.latitude;
+              const dLng = activeDelivery.dropLocation?.longitude;
+              const url =
+                dLat && dLng
+                  ? `https://www.google.com/maps/dir/?api=1&destination=${dLat},${dLng}`
+                  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${dropStreet} ${dropCity}`)}`;
+              Linking.openURL(url);
+            }}
+            style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#eff6ff", paddingVertical: 10, borderRadius: 12 }}
+          >
+            <Navigation size={15} color="#2563eb" />
+            <Text style={{ fontWeight: "800", fontSize: 12, color: "#2563eb" }}>Drop Map</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.payoutStrip}>
+          <Text style={styles.timeTagText}>
+            {isCod ? `Collect Cash: ₹${activeDelivery.pricing?.total || 0}` : "Prepaid UPI Order"}
+          </Text>
+          <Text style={styles.payoutValue}>Your Fee: ₹35</Text>
+        </View>
+
+        {st === "RIDER_ASSIGNED" && (
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TouchableOpacity
+              onPress={() => handleDeliveryAction("REJECT")}
+              disabled={loading}
+              style={[styles.primaryActionBtn, { flex: 1, backgroundColor: "#f1f5f9" }]}
+            >
+              <Text style={{ color: "#334155", fontWeight: "800" }}>Decline</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => handleDeliveryAction("ACCEPT")}
+              disabled={loading}
+              style={[styles.primaryActionBtn, { flex: 1 }]}
+            >
+              <Text style={styles.primaryActionText}>Accept Delivery</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {st === "RIDER_ACCEPTED" && (
+          <TouchableOpacity
+            onPress={() => handleDeliveryAction("PICKED_UP")}
+            disabled={loading}
+            style={styles.primaryActionBtn}
+          >
+            <Text style={styles.primaryActionText}>Confirm Picked Up from Shop</Text>
+          </TouchableOpacity>
+        )}
+
+        {st === "PICKED_UP" && (
+          <TouchableOpacity
+            onPress={() => handleDeliveryAction("OUT_FOR_DELIVERY")}
+            disabled={loading}
+            style={[styles.primaryActionBtn, { backgroundColor: "#2563eb" }]}
+          >
+            <Text style={styles.primaryActionText}>Start Out For Delivery</Text>
+          </TouchableOpacity>
+        )}
+
+        {st === "OUT_FOR_DELIVERY" && (
+          <TouchableOpacity
+            onPress={() => {
+              setOtpError("");
+              setEnteredOtp("");
+              setDeliveryOtpVisible(true);
+            }}
+            style={[styles.primaryActionBtn, { backgroundColor: "#16a34a" }]}
+          >
+            <Text style={styles.primaryActionText}>Enter Delivery OTP & Complete</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  };
+
   const renderActiveBooking = () => {
-    if (!activeBooking) {
+    if (!activeBooking && !activeDelivery) {
       return (
         <View style={styles.emptyContainer}>
           <View style={styles.emptyIconCircle}>
@@ -151,21 +547,25 @@ export default function ProviderOrdersScreen() {
           </View>
           <Text style={styles.emptyTitle}>No Ongoing Job</Text>
           <Text style={styles.emptySubtitle}>
-            Toggle your availability to ONLINE on the Dashboard to receive customer requests.
+            Toggle your availability to ONLINE on the Dashboard to receive customer requests or deliveries.
           </Text>
         </View>
       );
     }
 
-    const { status, selectedAddress, id, pricing, scheduledTime, customerName, customerPhone } = activeBooking;
+    if (!activeBooking && activeDelivery) {
+      return <ScrollView showsVerticalScrollIndicator={false}>{renderActiveDelivery()}</ScrollView>;
+    }
+
+    const { status, selectedAddress, id, pricing, scheduledTime, customerName, customerPhone } = activeBooking!;
 
     return (
       <View style={styles.activeOrderCard}>
         {/* Header */}
         <View style={styles.cardHeader}>
           <View>
-            <Text style={styles.orderType}>Doorstep Service Order</Text>
-            <Text style={styles.orderId}>Booking ID: #{id.slice(-6)}</Text>
+            <Text style={styles.orderType}>{(activeBooking as any).readableTitle || (activeBooking as any).serviceTitle || "Doorstep Service Order"}</Text>
+            <Text style={styles.orderId}>Booking ID: {(activeBooking as any).bookingId || `#${id.slice(-6)}`}</Text>
           </View>
           <View style={styles.statusBadge}>
             <Text style={styles.statusText}>{status.replace(/_/g, " ")}</Text>
@@ -180,30 +580,67 @@ export default function ProviderOrdersScreen() {
             </View>
             <View>
               <Text style={styles.custName}>{customerName || "Customer"}</Text>
-              <Text style={styles.custPhone}>{customerPhone || "+91 9876543210"}</Text>
+              {customerPhone ? (
+                <TouchableOpacity onPress={() => Linking.openURL(`tel:${customerPhone}`)}>
+                  <Text style={[styles.custPhone, { color: "#2563eb", textDecorationLine: "underline" }]}>
+                    📞 {customerPhone} (Tap to call)
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
-          <TouchableOpacity onPress={() => setChatVisible(true)} style={styles.chatBtn}>
-            <MessageSquare size={16} color="#ffffff" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => {
+                const lat = Number(selectedAddress?.latitude);
+                const lng = Number(selectedAddress?.longitude);
+                const url =
+                  lat && lng
+                    ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+                    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(selectedAddress?.formattedAddress || "")}`;
+                Linking.openURL(url);
+              }}
+              style={[styles.chatBtn, { backgroundColor: "#2563eb" }]}
+            >
+              <Navigation size={16} color="#ffffff" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setChatVisible(true)} style={styles.chatBtn}>
+              <MessageSquare size={16} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Address */}
+        {/* Address & Live Distance */}
         <View style={styles.addressBox}>
           <MapPin size={18} color="#ef4444" />
           <View style={{ marginLeft: 10, flex: 1 }}>
             <Text style={styles.addressLabel}>CUSTOMER LOCATION</Text>
             <Text style={styles.addressValue}>{selectedAddress.formattedAddress}</Text>
+            {selectedAddress.landmark ? (
+              <Text style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>Landmark: {selectedAddress.landmark}</Text>
+            ) : null}
+            {(activeBooking as any).liveDistanceKm != null ? (
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#16a34a", marginTop: 2 }}>
+                📍 {(activeBooking as any).liveDistanceKm} km away from your GPS
+              </Text>
+            ) : null}
           </View>
         </View>
 
-        {/* Timing and Payout */}
+        {/* Timing, Payment Mode and Payout */}
         <View style={styles.payoutStrip}>
           <View style={styles.timeTag}>
             <Clock size={16} color="#ef4444" />
-            <Text style={styles.timeTagText}>{scheduledTime}</Text>
+            <Text style={styles.timeTagText}>
+              {(activeBooking as any).scheduledDate || "Today"} • {scheduledTime}
+            </Text>
           </View>
-          <Text style={styles.payoutValue}>Your Payout: ₹{pricing.providerEarnings}</Text>
+          <Text style={styles.payoutValue}>
+            Your Payout: ₹{pricing.providerEarnings} •{" "}
+            {activeBooking?.paymentMethod === "UPI" && activeBooking?.paymentStatus === "SUCCESS"
+              ? "UPI Paid"
+              : `Collect ₹${pricing.finalAmount}`}
+          </Text>
         </View>
 
         {/* Action Button Workflow */}
@@ -272,15 +709,19 @@ export default function ProviderOrdersScreen() {
     );
   };
 
-  const renderHistoryItem = ({ item }: { item: Booking }) => (
+  const renderHistoryItem = ({ item }: { item: any }) => (
     <View style={styles.historyCard}>
       <View style={styles.historyHeader}>
-        <Text style={styles.historyOrderTitle}>Order #{item.id.slice(-6)}</Text>
-        <Text style={styles.historyEarnText}>+₹{item.pricing?.providerEarnings}</Text>
+        <Text style={styles.historyOrderTitle}>
+          {item.title || `Job #${String(item.id || "").slice(-6)}`}
+        </Text>
+        <Text style={styles.historyEarnText}>+₹{item.earning ?? item.pricing?.providerEarnings ?? 0}</Text>
       </View>
       <View style={styles.historyFooter}>
-        <Text style={styles.historyDate}>{item.scheduledDate || "Recent"} • Completed</Text>
-        <Text style={styles.historyTotal}>Earned: ₹{item.pricing?.providerEarnings}</Text>
+        <Text style={styles.historyDate}>
+          {item.id} • {item.date ? new Date(item.date).toLocaleDateString() : item.scheduledDate || "Recent"} • {item.paymentMethod || "COD"} ({item.paymentStatus || "COMPLETED"})
+        </Text>
+        <Text style={styles.historyTotal}>₹{item.amount ?? item.pricing?.finalAmount ?? 0}</Text>
       </View>
     </View>
   );
@@ -321,16 +762,72 @@ export default function ProviderOrdersScreen() {
 
       {/* Tab Content */}
       {activeTab === "ACTIVE" ? (
-        renderActiveBooking()
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {(allActiveDeliveries.length > 1 || allActiveBookings.length > 1) && (
+            <View style={{ marginBottom: 12 }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#475569", marginBottom: 6 }}>
+                ACTIVE QUEUE ({allActiveDeliveries.length + allActiveBookings.length} JOBS)
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {allActiveDeliveries.map((del, idx) => {
+                  const sel = (activeDelivery?.orderNumber || activeDelivery?._id) === (del.orderNumber || del._id);
+                  return (
+                    <TouchableOpacity
+                      key={del.orderNumber || idx}
+                      onPress={() => setActiveDelivery(del)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 12,
+                        marginRight: 8,
+                        backgroundColor: sel ? "#0f172a" : "#f1f5f9",
+                      }}
+                    >
+                      <Text style={{ color: sel ? "#fff" : "#334155", fontWeight: "800", fontSize: 11 }}>
+                        {idx === 0 ? "▶ " : ""}{del.orderNumber} ({del.status})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+                {allActiveBookings.map((bk, idx) => {
+                  const sel = activeBooking?.id === (bk.bookingId || bk._id);
+                  return (
+                    <TouchableOpacity
+                      key={bk.bookingId || idx}
+                      onPress={() => setActiveBooking({ ...bk, id: bk.bookingId || bk._id })}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 12,
+                        marginRight: 8,
+                        backgroundColor: sel ? "#ef4444" : "#f1f5f9",
+                      }}
+                    >
+                      <Text style={{ color: sel ? "#fff" : "#334155", fontWeight: "800", fontSize: 11 }}>
+                        {idx === 0 ? "▶ " : ""}{bk.bookingId} ({bk.status})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+          {renderActiveDelivery()}
+          {activeBooking ? renderActiveBooking() : !activeDelivery ? renderActiveBooking() : null}
+        </ScrollView>
       ) : (
         <FlatList
-          data={bookingHistory.filter((b) => b.status === "COMPLETED")}
+          data={
+            unifiedHistory.length > 0
+              ? unifiedHistory
+              : bookingHistory.filter((b) => b.status === "COMPLETED")
+          }
           keyExtractor={(item) => item.id}
           renderItem={renderHistoryItem}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             <View style={{ paddingVertical: 40, alignItems: "center" }}>
-              <Text style={{ color: "#94a3b8", fontWeight: "700" }}>No completed jobs yet.</Text>
+              <Text style={{ color: "#94a3b8", fontWeight: "700" }}>No completed jobs or deliveries yet.</Text>
             </View>
           }
         />
@@ -374,6 +871,48 @@ export default function ProviderOrdersScreen() {
               </TouchableOpacity>
               <TouchableOpacity onPress={handleVerifyOtp} style={styles.confirmVerifyBtn}>
                 <Text style={styles.confirmVerifyText}>Verify & Start</Text>
+                <ArrowRight size={16} color="#fff" style={{ marginLeft: 6 }} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Delivery OTP Verification Modal */}
+      <Modal visible={deliveryOtpVisible} transparent={true} animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.otpModalCard}>
+            <View style={styles.otpIconBox}>
+              <ShieldAlert size={28} color="#16a34a" />
+            </View>
+            <Text style={styles.otpModalTitle}>Delivery Completion OTP</Text>
+            <Text style={styles.otpModalSub}>Ask the customer for the 4-digit delivery OTP shown in their app.</Text>
+            <TextInput
+              placeholder="Enter 4-digit code"
+              placeholderTextColor="#94a3b8"
+              keyboardType="number-pad"
+              maxLength={6}
+              value={enteredOtp}
+              onChangeText={(text) => {
+                setEnteredOtp(text.replace(/[^0-9]/g, ""));
+                if (otpError) setOtpError("");
+              }}
+              style={styles.otpInput}
+              autoFocus
+            />
+            {otpError ? <Text style={styles.otpError}>{otpError}</Text> : null}
+            <View style={styles.modalButtonsRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  setDeliveryOtpVisible(false);
+                  setEnteredOtp("");
+                }}
+                style={styles.cancelBtn}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleVerifyDeliveryOtp} style={[styles.confirmVerifyBtn, { backgroundColor: "#16a34a" }]}>
+                <Text style={styles.confirmVerifyText}>Verify & Deliver</Text>
                 <ArrowRight size={16} color="#fff" style={{ marginLeft: 6 }} />
               </TouchableOpacity>
             </View>

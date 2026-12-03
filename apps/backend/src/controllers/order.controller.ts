@@ -6,8 +6,72 @@ import Shop from "../models/Shop";
 import Product from "../models/Product";
 import Delivery from "../models/Delivery";
 import { User } from "../models/User";
-import { Notification } from "../models/Notification";
+import { dispatchNotification } from "../services/notification.service";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { DeliveryPartner } from "../models/DeliveryPartner";
+import { Partner } from "../models/Partner";
+import {
+  assignOrderRiderAtomic,
+  getValidPartnerLocation,
+  isFakeOrDefaultCoordinate,
+  isRecentLocation,
+  releasePartnerSlotAtomic,
+  sendWithdrawalToPartner,
+  unassignJobAtomic,
+} from "../services/partnerDispatch.service";
+import {
+  normalizeOrderStatus,
+  normalizePhoneLast10,
+  validateOrderTransition,
+} from "../utils/bookingLifecycle";
+
+const isAssignedRiderForOrder = (req: AuthenticatedRequest, order: any): boolean => {
+  if (req.user?.role === "ADMIN") return true;
+  const rawUserId = String(req.user?.id || req.user?.userId || "");
+  const partnerClaim = String(req.user?.assignedPartnerId || "");
+  const cleanPhone = normalizePhoneLast10(req.user?.phoneNumber || req.user?.phone || "");
+  const orderPhone = normalizePhoneLast10(
+    order?.assignedPartner?.phone || order?.deliveryInfo?.partnerPhone || ""
+  );
+  const candidateIds = [
+    order?.assignedPartner?.id,
+    order?.assignedPartner?.partnerId,
+    order?.deliveryInfo?.partnerId,
+  ]
+    .filter(Boolean)
+    .map(String);
+
+  if (rawUserId && candidateIds.includes(rawUserId)) return true;
+  if (partnerClaim && candidateIds.includes(partnerClaim)) return true;
+  if (cleanPhone && orderPhone && cleanPhone === orderPhone) return true;
+  return false;
+};
+
+const emitOrderToRooms = (io: any, order: any, payload: Record<string, any>) => {
+  if (!io || !order) return;
+  const orderId = String(order.orderId || order._id);
+  const custPhone = normalizePhoneLast10(order.customerPhone || order.deliveryAddress?.phone || "");
+  const partnerPhone = normalizePhoneLast10(order.assignedPartner?.phone || order.deliveryInfo?.partnerPhone || "");
+
+  const rooms = new Set<string>([
+    "admins",
+    `order_${orderId}`,
+    `order_${order._id}`,
+    ...(order.customerId ? [`user:${order.customerId}`] : []),
+    ...(order.userId ? [`user:${String(order.userId)}`] : []),
+    ...(custPhone ? [`user:${custPhone}`] : []),
+    ...(order.shopId ? [`shop:${order.shopId}`] : []),
+    ...(order.assignedPartner?.id ? [`partner:${order.assignedPartner.id}`] : []),
+    ...(order.deliveryInfo?.partnerId ? [`partner:${order.deliveryInfo.partnerId}`] : []),
+    ...(partnerPhone ? [`partner:${partnerPhone}`] : []),
+  ]);
+
+  rooms.forEach((room) => {
+    io.to(room).emit(`order:${orderId}:status`, payload);
+    io.to(room).emit("order:status_update", payload);
+    io.to(room).emit("order:status-changed", payload);
+  });
+};
 
 /**
  * Generate 4-digit secure numeric OTP
@@ -28,7 +92,24 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       deliveryAddress,
       paymentMethod = "COD",
       orderNotes = "",
+      idempotencyKey: rawBodyKey,
     } = req.body;
+
+    const idempotencyKey = String(
+      rawBodyKey || req.headers["x-idempotency-key"] || ""
+    ).trim() || undefined;
+
+    if (idempotencyKey) {
+      const existingOrder = await Order.findOne({ idempotencyKey });
+      if (existingOrder) {
+        return res.status(200).json({
+          success: true,
+          message: `Order #${existingOrder.orderNumber} already recorded.`,
+          order: existingOrder,
+          deduplicated: true,
+        });
+      }
+    }
 
     if (!shopId) {
       return res.status(400).json({
@@ -67,30 +148,67 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
-    // Single-Store Cart Verification: Fetch product records and verify shop consistency
+    // Single-Store Cart Verification: Fetch product records and enforce strict single-shop + server pricing
     let subtotal = 0;
     const validatedItems: any[] = [];
 
     for (const item of items) {
+      if (!item.productId) {
+        return res.status(400).json({ success: false, message: "Each cart item requires a productId." });
+      }
       const prod = await Product.findOne({
-        $or: [{ id: item.productId }, { _id: item.productId?.match(/^[0-9a-fA-F]{24}$/) ? item.productId : undefined }],
+        $or: [
+          { id: String(item.productId) },
+          { _id: String(item.productId).match(/^[0-9a-fA-F]{24}$/) ? item.productId : undefined },
+        ],
       });
 
-      const itemPrice = prod ? prod.price : item.price || 0;
-      const itemName = prod ? prod.name : item.name || "Item";
+      if (!prod) {
+        return res.status(400).json({
+          success: false,
+          message: `Product '${item.name || item.productId}' is no longer available in catalog.`,
+        });
+      }
+
+      if (prod.shopId && String(prod.shopId) !== String(shop.shopId)) {
+        return res.status(400).json({
+          success: false,
+          message: `Cart must contain items from a single shop (${shop.name}) only.`,
+        });
+      }
+
+      if (prod.inStock === false) {
+        return res.status(400).json({
+          success: false,
+          message: `'${prod.name}' is currently out of stock.`,
+        });
+      }
+
+      const itemPrice = Number(prod.price);
+      if (!Number.isFinite(itemPrice) || itemPrice <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid price for '${prod.name}'.`,
+        });
+      }
+
+      const itemName = prod.name;
       const itemQty = Math.max(1, parseInt(item.quantity, 10) || 1);
-      const itemImage = prod?.imageUrl || item.imageUrl || "";
-      const foodType = prod?.foodAttributes?.isVeg !== undefined
-        ? prod.foodAttributes.isVeg ? "VEG" : "NON_VEG"
-        : item.foodType;
+      const itemImage = prod.imageUrl || "";
+      const foodType =
+        prod.foodAttributes?.isVeg !== undefined
+          ? prod.foodAttributes.isVeg
+            ? "VEG"
+            : "NON_VEG"
+          : item.foodType;
 
       subtotal += itemPrice * itemQty;
 
       validatedItems.push({
-        productId: prod?.id || item.productId,
+        productId: prod.id || prod._id.toString(),
         name: itemName,
         price: itemPrice,
-        originalPrice: prod?.originalPrice || itemPrice,
+        originalPrice: prod.originalPrice || itemPrice,
         quantity: itemQty,
         variant: item.variant || "",
         imageUrl: itemImage,
@@ -120,8 +238,9 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
     const deliveryOtp = "";
 
     const timestamp = Date.now().toString().slice(-6);
-    const orderId = `ord_${Date.now()}`;
-    const orderNumber = `IN-${shop.category.slice(0, 3)}-${timestamp}`;
+    const randSuffix = crypto.randomInt(10, 99);
+    const orderId = `ord_${Date.now()}_${randSuffix}`;
+    const orderNumber = `IN-${shop.category.slice(0, 3).toUpperCase()}-${timestamp}${randSuffix}`;
 
     const rawUserId = req.user?.id || req.user?.userId;
     if (!rawUserId) {
@@ -149,7 +268,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
           phoneNumber: `+91${cleanPhone}`,
           role: "CUSTOMER",
           name: req.user?.name || req.body.customerName || "Customer",
-          walletBalance: 250,
+          walletBalance: 0,
           isVerified: true,
         });
       }
@@ -183,10 +302,18 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         landmark: deliveryAddress.landmark || "",
         city: deliveryAddress.city || "Bhagalpur",
         pincode: deliveryAddress.pincode || "813213",
-        coordinates: deliveryAddress.coordinates || [86.7381, 25.2425],
+        coordinates:
+          Array.isArray(deliveryAddress.coordinates) && deliveryAddress.coordinates.length === 2
+            ? [Number(deliveryAddress.coordinates[0]), Number(deliveryAddress.coordinates[1])]
+            : Number.isFinite(Number(deliveryAddress.longitude)) &&
+              Number.isFinite(Number(deliveryAddress.latitude))
+            ? [Number(deliveryAddress.longitude), Number(deliveryAddress.latitude)]
+            : shop.location?.coordinates?.length === 2
+            ? shop.location.coordinates
+            : [],
         phone: deliveryAddress.phone,
       },
-      status: "AWAITING_APPROVAL",
+      status: "PLACED",
       assignedPartner: null,
       deliveryInfo: {
         deliveryModel: shop.deliverySettings?.deliveryModel === "SHOP_DELIVERY" ? "SHOP_DELIVERY" : "INISHA_DELIVERY",
@@ -194,61 +321,82 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         deliveryOtp,
       },
       paymentMethod,
-      paymentStatus: paymentMethod === "COD" ? "PENDING" : "COMPLETED",
+      paymentStatus: paymentMethod === "COD" ? "PENDING" : paymentMethod === "UPI" ? "UNDER_REVIEW" : "COMPLETED",
+      cashCollected: false,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       orderNotes,
-      estimatedDeliveryTime: "Waiting for confirmation",
+      estimatedDeliveryTime: "Waiting for shop confirmation",
+      statusHistory: [
+        {
+          status: "PLACED",
+          timestamp: new Date(),
+          by: { role: req.user?.role || "CUSTOMER", id: customerId, name: customerName },
+          note: `Order #${orderNumber} placed at ${shop.name}.`,
+        },
+      ],
     });
 
-    // Save notification in database for Admin Portal
-    try {
-      await Notification.create({
-        type: "NEW_ORDER",
-        referenceId: newOrder.orderNumber,
-        customerName: newOrder.customerName || "Customer",
-        customerPhone: newOrder.customerPhone || "",
-        amount: newOrder.pricing.total,
-        message: `New Order #${newOrder.orderNumber} placed by ${newOrder.customerName} (₹${newOrder.pricing.total})`,
-        isRead: false,
+    const io = req.app.get("io");
+    const orderNotifPayload = {
+      type: "NEW_ORDER",
+      id: newOrder._id,
+      orderId: newOrder.orderId,
+      orderNumber: newOrder.orderNumber,
+      customerName: newOrder.customerName || "Customer",
+      customerPhone: newOrder.customerPhone || newOrder.deliveryAddress?.phone || "",
+      service: `${newOrder.items.length} Items from ${shop.name}`,
+      amount: newOrder.pricing.total,
+      paymentMethod: newOrder.paymentMethod,
+      address: newOrder.deliveryAddress?.street,
+      time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+      timestamp: Date.now(),
+    };
+
+    if (io) {
+      io.to(`shop:${shop.shopId}`).emit("shop:new-order", {
+        orderId: newOrder.orderId,
+        orderNumber: newOrder.orderNumber,
+        total: newOrder.pricing.total,
+        itemsCount: newOrder.items.length,
+        customerName: newOrder.customerName,
       });
-    } catch (notifErr) {
-      console.warn("Notification creation notice:", notifErr);
     }
 
-    // Notify via Socket.io if running
-    try {
-      const io = req.app.get("io");
-      if (io) {
-        const orderNotifPayload = {
-          type: "NEW_ORDER",
-          id: newOrder._id,
-          orderId: newOrder.orderId,
-          orderNumber: newOrder.orderNumber,
-          customerName: newOrder.customerName || "Customer",
-          customerPhone: newOrder.customerPhone || newOrder.deliveryAddress?.phone || "",
-          service: `${newOrder.items.length} Items from ${shop.name}`,
-          amount: newOrder.pricing.total,
-          paymentMethod: newOrder.paymentMethod,
-          address: newOrder.deliveryAddress?.street,
-          time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-          timestamp: Date.now(),
-        };
-
-        io.emit(`shop:${shop.shopId}:new-order`, {
-          orderId: newOrder.orderId,
-          orderNumber: newOrder.orderNumber,
-          total: newOrder.pricing.total,
-          itemsCount: newOrder.items.length,
-          customerName: newOrder.customerName,
-        });
-        io.emit("admin:order:new", orderNotifPayload);
-        io.emit("order:new", orderNotifPayload);
-        io.emit("admin:notification", {
-          title: "New Marketplace Store Order!",
-          message: `${orderNotifPayload.customerName} ordered from ${shop.name} (₹${newOrder.pricing.total})`,
-          data: orderNotifPayload,
-        });
-      }
-    } catch {}
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "ADMIN",
+      recipientId: "admin",
+      type: "NEW_ORDER",
+      title: "New Marketplace Store Order!",
+      message: `${newOrder.customerName} placed order #${newOrder.orderNumber} from ${shop.name} (₹${newOrder.pricing.total})`,
+      referenceId: newOrder.orderNumber,
+      entityId: newOrder.orderId,
+      link: `/orders?search=${encodeURIComponent(newOrder.orderNumber)}`,
+      customerName: newOrder.customerName || "Customer",
+      customerPhone: newOrder.customerPhone || "",
+      amount: newOrder.pricing.total,
+      socketEvent: "admin:order:new",
+      socketPayload: orderNotifPayload,
+    });
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "CUSTOMER",
+      recipientId: customerId,
+      recipientPhone: newOrder.customerPhone,
+      type: "NEW_ORDER",
+      title: "Order Placed",
+      message: `Your order #${newOrder.orderNumber} from ${shop.name} is placed and awaiting confirmation.`,
+      referenceId: newOrder.orderNumber,
+      entityId: newOrder.orderId,
+      link: `/(customer)/track-order/${newOrder.orderId}`,
+      customerName: newOrder.customerName,
+      customerPhone: newOrder.customerPhone,
+      amount: newOrder.pricing.total,
+      socketEvent: "order:status-changed",
+      socketPayload: orderNotifPayload,
+    });
 
     return res.status(201).json({
       success: true,
@@ -320,6 +468,12 @@ export const getShopOrders = async (req: AuthenticatedRequest, res: Response) =>
     const { shopId } = req.params;
     const { status } = req.query;
 
+    if (req.user?.role !== "ADMIN") {
+      if (!req.user?.shopId || (shopId && shopId.toLowerCase() !== "all" && req.user.shopId !== shopId)) {
+        return res.status(403).json({ success: false, message: "Forbidden: cannot view another shop's orders" });
+      }
+    }
+
     const filter: any = {};
     if (shopId && shopId.toLowerCase() !== "all") {
       filter.shopId = shopId;
@@ -349,7 +503,7 @@ export const getShopOrders = async (req: AuthenticatedRequest, res: Response) =>
  * GET /api/orders/:id
  * Single order details
  */
-export const getOrderById = async (req: Request, res: Response) => {
+export const getOrderById = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
     const order = await Order.findOne({
@@ -363,9 +517,53 @@ export const getOrderById = async (req: Request, res: Response) => {
       });
     }
 
+    const rawUserId = String(req.user?.id || req.user?.userId || "");
+    const cleanPhone = String(req.user?.phoneNumber || req.user?.phone || "").replace(/\D/g, "").slice(-10);
+    const orderPhone = String(order.customerPhone || order.deliveryAddress?.phone || "").replace(/\D/g, "").slice(-10);
+    const isAdmin = req.user?.role === "ADMIN";
+    const isOwner =
+      (rawUserId && (order.customerId === rawUserId || String(order.userId) === rawUserId)) ||
+      (cleanPhone && orderPhone === cleanPhone);
+    const isShopOwner = req.user?.role === "SHOP_OWNER" && req.user?.shopId === order.shopId;
+    const isAssignedRider =
+      (rawUserId && (order.assignedPartner?.id === rawUserId || order.deliveryInfo?.partnerId === rawUserId)) ||
+      (req.user?.assignedPartnerId &&
+        (order.assignedPartner?.partnerId === req.user.assignedPartnerId ||
+          order.deliveryInfo?.partnerId === req.user.assignedPartnerId));
+
+    if (!isAdmin && !isOwner && !isShopOwner && !isAssignedRider) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized to view this order" });
+    }
+
+    const orderObj: any = order.toObject ? order.toObject() : { ...order };
+    // Filter driverCoords to only valid recent GPS telemetry
+    const hasRecentOrderGps =
+      orderObj.driverCoords?.latitude &&
+      orderObj.driverCoords?.longitude &&
+      isRecentLocation(orderObj.driverCoords.updatedAt) &&
+      !isFakeOrDefaultCoordinate(orderObj.driverCoords.latitude, orderObj.driverCoords.longitude);
+
+    if (!hasRecentOrderGps) {
+      const pid = orderObj.deliveryInfo?.partnerId || orderObj.assignedPartner?.partnerId;
+      if (pid) {
+        const pDoc = await Partner.findOne({ partnerId: pid }).lean<any>().catch(() => null);
+        const validLoc = getValidPartnerLocation(pDoc, true);
+        orderObj.driverCoords = validLoc
+          ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }
+          : undefined;
+      } else {
+        orderObj.driverCoords = undefined;
+      }
+    }
+
+    // Rider must NEVER see customer's delivery OTP
+    if (!isAdmin && !isOwner && isAssignedRider && orderObj.deliveryInfo) {
+      delete orderObj.deliveryInfo.deliveryOtp;
+    }
+
     return res.status(200).json({
       success: true,
-      order,
+      order: orderObj,
     });
   } catch (error: any) {
     console.error("getOrderById error:", error);
@@ -378,38 +576,305 @@ export const getOrderById = async (req: Request, res: Response) => {
 };
 
 /**
+ * PUT /api/orders/:id/shop-response
+ * Shop Owner accepts or rejects a PLACED order. Shop reject returns order to Admin queue with alert.
+ */
+export const shopOrderResponse = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { action, reason } = req.body;
+    const upperAction = String(action || "").toUpperCase();
+
+    if (!["ACCEPT", "REJECT"].includes(upperAction)) {
+      return res.status(400).json({ success: false, message: "action must be ACCEPT or REJECT." });
+    }
+
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    const isAdmin = req.user?.role === "ADMIN";
+    const isShopOwner = req.user?.role === "SHOP_OWNER" && req.user?.shopId === order.shopId;
+    if (!isAdmin && !isShopOwner) {
+      return res.status(403).json({ success: false, message: "Forbidden: only the order's shop owner or admin can respond." });
+    }
+
+    const actor = {
+      role: req.user?.role || "SHOP_OWNER",
+      id: String(req.user?.id || req.user?.userId || order.shopId),
+      name: req.user?.name || order.shopName || "Shop Owner",
+    };
+
+    const io = req.app.get("io");
+
+    if (upperAction === "REJECT") {
+      const current = normalizeOrderStatus(order.status);
+      if (["PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"].includes(current)) {
+        return res.status(409).json({
+          success: false,
+          message: `Shop cannot reject order after status '${current}'.`,
+        });
+      }
+
+      order.status = "PLACED";
+      order.estimatedDeliveryTime = "Shop declined — returned to Admin queue";
+      order.statusHistory = order.statusHistory || [];
+      order.statusHistory.push({
+        status: "SHOP_REJECTED",
+        timestamp: new Date(),
+        by: actor,
+        note: reason ? `Shop rejected order: ${reason}` : "Shop rejected order — returned to Admin queue.",
+      });
+      await order.save();
+
+      emitOrderToRooms(io, order, {
+        orderId: order.orderId,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        shopRejected: true,
+      });
+
+      await dispatchNotification({
+        io,
+        kind: "ORDER",
+        recipientRole: "ADMIN",
+        recipientId: "admin",
+        type: "ORDER_SHOP_REJECTED",
+        title: "Shop Declined Order — Action Required",
+        message: `${order.shopName} declined order #${order.orderNumber}${reason ? ` (${reason})` : ""}. Please review or cancel.`,
+        referenceId: order.orderNumber,
+        entityId: order.orderId,
+        link: `/orders?search=${encodeURIComponent(order.orderNumber)}`,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        amount: order.pricing?.total || 0,
+        socketEvent: "admin:order:status",
+        socketPayload: { orderId: order.orderId, orderNumber: order.orderNumber, status: order.status },
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: "Order returned to Admin queue with alert.",
+        order,
+      });
+    }
+
+    const check = validateOrderTransition(order.status, "SHOP_ACCEPTED", { isAdmin });
+    if (!check.ok) {
+      return res.status(check.httpStatus).json({ success: false, message: check.message });
+    }
+
+    order.status = "SHOP_ACCEPTED";
+    order.estimatedDeliveryTime = "Preparing at store";
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: "SHOP_ACCEPTED",
+      timestamp: new Date(),
+      by: actor,
+      note: `${order.shopName} accepted the order.`,
+    });
+    await order.save();
+
+    emitOrderToRooms(io, order, {
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      status: "SHOP_ACCEPTED",
+    });
+
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "CUSTOMER",
+      recipientId: String(order.userId || order.customerId),
+      recipientPhone: order.customerPhone,
+      type: "ORDER_ACCEPTED",
+      title: "Shop Accepted Your Order",
+      message: `${order.shopName} accepted order #${order.orderNumber}.`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/(customer)/track-order/${order.orderId}`,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      amount: order.pricing?.total || 0,
+      socketEvent: "order:status-changed",
+      socketPayload: { orderId: order.orderId, status: "SHOP_ACCEPTED" },
+    });
+
+    return res.status(200).json({ success: true, message: "Order accepted by shop.", order });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Shop response failed" });
+  }
+};
+
+/**
+ * PUT /api/orders/:id/rider-response
+ * Assigned delivery rider accepts or declines an assigned order.
+ */
+export const riderOrderResponse = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { action, reason } = req.body;
+    const upperAction = String(action || "").toUpperCase();
+
+    if (!["ACCEPT", "REJECT"].includes(upperAction)) {
+      return res.status(400).json({ success: false, message: "action must be ACCEPT or REJECT." });
+    }
+
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    if (!isAssignedRiderForOrder(req, order)) {
+      return res.status(403).json({ success: false, message: "Forbidden: this delivery is not assigned to you." });
+    }
+
+    const actor = {
+      role: req.user?.role || "INISHA_DELIVERY",
+      id: String(req.user?.assignedPartnerId || req.user?.id || ""),
+      name: req.user?.name || order.assignedPartner?.name || "Delivery Rider",
+    };
+    const io = req.app.get("io");
+
+    if (upperAction === "REJECT") {
+      const check = validateOrderTransition(order.status, "ADMIN_APPROVED");
+      if (!check.ok) {
+        return res.status(check.httpStatus).json({ success: false, message: check.message });
+      }
+      const oldRiderId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || "";
+      const oldRiderName = order.deliveryInfo?.partnerName || actor.name;
+      order.status = "ADMIN_APPROVED";
+      order.offerStatus = "REJECTED";
+      order.assignedPartner = undefined;
+      order.deliveryInfo = {
+        ...order.deliveryInfo,
+        partnerId: "",
+        partnerName: "",
+        partnerPhone: "",
+        partnerVehicle: "",
+      };
+      order.statusHistory = order.statusHistory || [];
+      order.statusHistory.push({
+        status: "RIDER_DECLINED",
+        timestamp: new Date(),
+        by: actor,
+        note: reason ? `Rider declined: ${reason}` : "Rider declined delivery — returned to Admin dispatch.",
+      });
+      order.assignmentHistory = order.assignmentHistory || [];
+      order.assignmentHistory.push({
+        partnerId: oldRiderId,
+        partnerName: oldRiderName,
+        action: "REJECTED",
+        reason: reason || "Rider declined",
+        by: actor,
+        at: new Date(),
+      });
+      await order.save();
+      if (oldRiderId) {
+        await releasePartnerSlotAtomic(oldRiderId);
+      }
+
+      await dispatchNotification({
+        io,
+        kind: "ORDER",
+        recipientRole: "ADMIN",
+        recipientId: "admin",
+        type: "ORDER_RIDER_DECLINED",
+        title: "Rider Declined Delivery",
+        message: `${actor.name} declined order #${order.orderNumber}. Please assign another online rider.`,
+        referenceId: order.orderNumber,
+        entityId: order.orderId,
+        link: `/orders?search=${encodeURIComponent(order.orderNumber)}`,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        amount: order.pricing?.total || 0,
+        socketEvent: "admin:order:status",
+        socketPayload: { orderId: order.orderId, status: order.status },
+      });
+
+      emitOrderToRooms(io, order, { orderId: order.orderId, status: order.status });
+      return res.status(200).json({ success: true, message: "Returned to Admin queue for rider reassignment.", order });
+    }
+
+    if (order.offerExpiresAt && new Date(order.offerExpiresAt).getTime() < Date.now()) {
+      const expPid = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || "";
+      const expName = order.deliveryInfo?.partnerName || actor.name;
+      order.status = "ADMIN_APPROVED";
+      order.offerStatus = "TIMEOUT";
+      order.assignedPartner = undefined;
+      order.deliveryInfo.partnerId = "";
+      order.deliveryInfo.partnerName = "";
+      order.deliveryInfo.partnerPhone = "";
+      order.deliveryInfo.partnerVehicle = "";
+      order.statusHistory = order.statusHistory || [];
+      order.statusHistory.push({
+        status: "ADMIN_APPROVED",
+        timestamp: new Date(),
+        by: { role: "SYSTEM", id: "offer-timer", name: "Dispatch Timer" },
+        note: `Rider offer to ${expName} expired before acceptance.`,
+      });
+      await order.save();
+      if (expPid) await releasePartnerSlotAtomic(expPid);
+      return res.status(409).json({
+        success: false,
+        message: "Delivery offer expired before acceptance and returned to Admin dispatch queue.",
+      });
+    }
+
+    const check = validateOrderTransition(order.status, "RIDER_ACCEPTED");
+    if (!check.ok) {
+      return res.status(check.httpStatus).json({ success: false, message: check.message });
+    }
+
+    order.status = "RIDER_ACCEPTED";
+    order.offerStatus = "ACCEPTED";
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: "RIDER_ACCEPTED",
+      timestamp: new Date(),
+      by: actor,
+      note: `${actor.name} accepted delivery assignment.`,
+    });
+    order.assignmentHistory = order.assignmentHistory || [];
+    order.assignmentHistory.push({
+      partnerId: order.deliveryInfo?.partnerId || actor.id,
+      partnerName: actor.name,
+      action: "ACCEPTED",
+      reason: "Rider accepted offer",
+      by: actor,
+      at: new Date(),
+    });
+    await order.save();
+
+    emitOrderToRooms(io, order, {
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      status: "RIDER_ACCEPTED",
+      assignedPartner: order.assignedPartner,
+    });
+
+    return res.status(200).json({ success: true, message: "Delivery accepted.", order });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Rider response failed" });
+  }
+};
+
+/**
  * PUT /api/orders/:id/status
- * Transition order lifecycle: ACCEPTED -> PREPARING -> READY_FOR_PICKUP -> OUT_FOR_DELIVERY -> DELIVERED -> CANCELLED
+ * Enforces Flow B Order State Machine with role/ownership checks, audit trail (`by`), and COD settlement rules.
  */
 export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { status, cancelledReason, deliveryInfo } = req.body;
-
-    const validStatuses: OrderStatus[] = [
-      "AWAITING_APPROVAL",
-      "PENDING_ADMIN_APPROVAL",
-      "APPROVED",
-      "ASSIGNED",
-      "PENDING",
-      "ACCEPTED",
-      "PREPARING",
-      "PACKED",
-      "READY_FOR_PICKUP",
-      "OUT_FOR_DELIVERY",
-      "DELIVERED",
-      "CANCELLED",
-    ];
-
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: `Invalid status '${status}'. Must be one of: ${validStatuses.join(", ")}`,
-      });
-    }
+    const { status, cancelledReason, deliveryInfo, force, reason, note, cashCollected } = req.body;
 
     const order = await Order.findOne({
-      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
     });
 
     if (!order) {
@@ -419,9 +884,63 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
       });
     }
 
-    order.status = status;
-    if (cancelledReason) {
-      order.cancelledReason = cancelledReason;
+    const roleUpper = String(req.user?.role || "").toUpperCase();
+    const isAdmin = roleUpper === "ADMIN";
+    const isShopOwner = roleUpper === "SHOP_OWNER" && req.user?.shopId === order.shopId;
+    const isRider = isAssignedRiderForOrder(req, order);
+
+    if (!isAdmin && !isShopOwner && !isRider) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: unauthorized to update this order status.",
+      });
+    }
+
+    const prevCanonical = normalizeOrderStatus(order.status);
+    const transition = validateOrderTransition(order.status, status, {
+      isAdmin,
+      force: Boolean(force),
+      reason: reason || cancelledReason,
+    });
+
+    if (!transition.ok) {
+      return res.status(transition.httpStatus).json({
+        success: false,
+        message: transition.message,
+      });
+    }
+
+    const nextStatus = transition.nextStatus;
+
+    // Role-level workflow permissions (non-Admin)
+    if (!isAdmin) {
+      if (isShopOwner && !["SHOP_ACCEPTED", "PREPARING", "READY_FOR_PICKUP"].includes(nextStatus)) {
+        return res.status(403).json({
+          success: false,
+          message: `Shop owner cannot transition order to '${nextStatus}'.`,
+        });
+      }
+      if (!isShopOwner && isRider && !["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"].includes(nextStatus)) {
+        return res.status(403).json({
+          success: false,
+          message: `Delivery rider cannot transition order to '${nextStatus}'.`,
+        });
+      }
+    }
+
+    // COD rule: rider/admin completing COD delivery must confirm cash collected (or Admin force override)
+    if (nextStatus === "DELIVERED" && order.paymentMethod === "COD" && order.paymentStatus !== "COMPLETED" && order.paymentStatus !== "SUCCESS") {
+      if (cashCollected !== true && !force) {
+        return res.status(400).json({
+          success: false,
+          message: "Please confirm COD cash collected (cashCollected: true) before marking Delivered.",
+        });
+      }
+    }
+
+    order.status = nextStatus;
+    if (cancelledReason || (force && reason)) {
+      order.cancelledReason = cancelledReason || reason;
     }
     if (deliveryInfo) {
       order.deliveryInfo = {
@@ -430,45 +949,100 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
       };
     }
 
-    if (status === "DELIVERED") {
+    if (nextStatus === "DELIVERED") {
       order.deliveryInfo.deliveredAt = new Date();
-      if (order.paymentMethod === "COD") {
+      if (order.paymentMethod === "COD" && (cashCollected === true || force)) {
+        order.cashCollected = true;
         order.paymentStatus = "COMPLETED";
       }
-    } else if (status === "OUT_FOR_DELIVERY") {
-      order.deliveryInfo.pickedUpAt = new Date();
+      // Credit rider trip count + delivery fee + release active slot ONLY once on transition into DELIVERED
+      if (prevCanonical !== "DELIVERED" && order.deliveryInfo?.partnerId) {
+        await releasePartnerSlotAtomic(order.deliveryInfo.partnerId, {
+          completed: true,
+          earningsToCredit: 35,
+        });
+        order.assignmentHistory = order.assignmentHistory || [];
+        order.assignmentHistory.push({
+          partnerId: order.deliveryInfo.partnerId,
+          partnerName: order.deliveryInfo.partnerName || "",
+          action: "DELIVERED",
+          reason: note || "Order delivered",
+          by: {
+            role: req.user?.role || "SYSTEM",
+            id: String(req.user?.assignedPartnerId || req.user?.id || ""),
+            name: req.user?.name || order.deliveryInfo.partnerName || "System",
+          },
+          at: new Date(),
+        });
+        await DeliveryPartner.findOneAndUpdate(
+          { partnerId: order.deliveryInfo.partnerId },
+          { $inc: { totalDeliveries: 1, walletBalance: 35 } }
+        ).catch(() => {});
+        await Delivery.findOneAndUpdate(
+          { orderId: order.orderId },
+          { $set: { status: "DELIVERED", deliveredAt: new Date(), payoutStatus: "PAID" } }
+        ).catch(() => {});
+      }
+    } else if (nextStatus === "CANCELLED" && prevCanonical !== "CANCELLED" && order.deliveryInfo?.partnerId) {
+      await releasePartnerSlotAtomic(order.deliveryInfo.partnerId);
+      await sendWithdrawalToPartner({
+        io: req.app.get("io"),
+        partnerId: order.deliveryInfo.partnerId,
+        partnerPhone: order.deliveryInfo.partnerPhone,
+        jobKind: "ORDER",
+        referenceId: order.orderNumber,
+        reason: cancelledReason || reason || "Order cancelled",
+      });
+    } else if (nextStatus === "PICKED_UP" || nextStatus === "OUT_FOR_DELIVERY") {
+      if (!order.deliveryInfo.pickedUpAt) {
+        order.deliveryInfo.pickedUpAt = new Date();
+      }
     }
+
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: nextStatus,
+      timestamp: new Date(),
+      by: {
+        role: req.user?.role || "SYSTEM",
+        id: String(req.user?.assignedPartnerId || req.user?.id || req.user?.userId || ""),
+        name: req.user?.name || req.user?.role || "System",
+      },
+      note: note || reason || cancelledReason || `Order status updated to ${nextStatus}`,
+    });
 
     await order.save();
 
-    // Broadcast update via Socket.io
-    try {
-      const io = req.app.get("io");
-      if (io) {
-        io.emit(`order:${order.orderId}:status`, {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: order.status,
-          updatedAt: order.updatedAt,
-        });
-        io.emit("order:status_update", {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: order.status,
-          updatedAt: order.updatedAt,
-        });
-        io.emit("order:status-changed", {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: order.status,
-          updatedAt: order.updatedAt,
-        });
-      }
-    } catch {}
+    const io = req.app.get("io");
+    emitOrderToRooms(io, order, {
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      updatedAt: order.updatedAt,
+    });
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "CUSTOMER",
+      recipientId: String(order.userId || order.customerId),
+      recipientPhone: order.customerPhone,
+      type: nextStatus === "DELIVERED" ? "ORDER_DELIVERED" : nextStatus === "CANCELLED" ? "ORDER_CANCELLED" : "ORDER_STATUS",
+      title: `Order ${nextStatus.replace(/_/g, " ")}`,
+      message: `Your order #${order.orderNumber} is now ${nextStatus.replace(/_/g, " ")}.`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/(customer)/track-order/${order.orderId}`,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      amount: order.pricing?.total || 0,
+      socketEvent: "order:status-changed",
+      socketPayload: { orderId: order.orderId, status: order.status },
+    });
 
     return res.status(200).json({
       success: true,
-      message: `Order status updated to ${status}.`,
+      message: `Order status updated to ${nextStatus}.`,
       order,
     });
   } catch (error: any) {
@@ -488,33 +1062,115 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
 export const verifyDeliveryOtp = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { otp } = req.body;
+    const { otp, cashCollected } = req.body;
 
     const order = await Order.findOne({
-      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
     });
 
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
 
+    if (!isAssignedRiderForOrder(req, order)) {
+      return res.status(403).json({ success: false, message: "Forbidden: only the assigned rider can verify delivery OTP." });
+    }
+
+    const currentCanonical = normalizeOrderStatus(order.status);
+    if (!["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(currentCanonical)) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot verify delivery OTP while order status is '${currentCanonical}'.`,
+      });
+    }
+
     const expectedOtp = order.deliveryInfo?.deliveryOtp;
     const cleanOtp = String(otp || "").trim();
 
-    // Universal test code 1234 or exact match
-    if (cleanOtp !== expectedOtp && cleanOtp !== "1234") {
+    if (!expectedOtp || cleanOtp !== expectedOtp) {
       return res.status(400).json({
         success: false,
         message: "Invalid OTP code. Please ask customer for the correct 4-digit code shown in their app.",
       });
     }
 
+    if (order.paymentMethod === "COD" && order.paymentStatus !== "COMPLETED" && order.paymentStatus !== "SUCCESS" && cashCollected !== true) {
+      return res.status(400).json({
+        success: false,
+        message: "Confirm COD cash collected (cashCollected: true) when completing cash delivery.",
+      });
+    }
+
     order.status = "DELIVERED";
     order.deliveryInfo.deliveredAt = new Date();
-    order.paymentStatus = "COMPLETED";
+    if (order.paymentMethod === "COD" && cashCollected === true) {
+      order.cashCollected = true;
+      order.paymentStatus = "COMPLETED";
+    }
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: "DELIVERED",
+      timestamp: new Date(),
+      by: {
+        role: req.user?.role || "INISHA_DELIVERY",
+        id: String(req.user?.assignedPartnerId || req.user?.id || order.deliveryInfo?.partnerId || ""),
+        name: req.user?.name || order.deliveryInfo?.partnerName || "Delivery Partner",
+      },
+      note: "Delivery OTP verified and order delivered.",
+    });
+    order.assignmentHistory = order.assignmentHistory || [];
+    order.assignmentHistory.push({
+      partnerId: order.deliveryInfo?.partnerId || String(req.user?.assignedPartnerId || ""),
+      partnerName: order.deliveryInfo?.partnerName || req.user?.name || "Delivery Partner",
+      action: "DELIVERED",
+      reason: "Delivery OTP verified",
+      by: {
+        role: req.user?.role || "INISHA_DELIVERY",
+        id: String(req.user?.assignedPartnerId || req.user?.id || order.deliveryInfo?.partnerId || ""),
+        name: req.user?.name || order.deliveryInfo?.partnerName || "Delivery Partner",
+      },
+      at: new Date(),
+    });
     await order.save();
 
-    // Update delivery record if linked
+    if (order.deliveryInfo?.partnerId) {
+      await releasePartnerSlotAtomic(order.deliveryInfo.partnerId, {
+        completed: true,
+        earningsToCredit: 35,
+      });
+      await DeliveryPartner.findOneAndUpdate(
+        { partnerId: order.deliveryInfo.partnerId },
+        { $inc: { totalDeliveries: 1, walletBalance: 35 } }
+      ).catch(() => {});
+    }
+
+    const io = req.app.get("io");
+    emitOrderToRooms(io, order, {
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      status: "DELIVERED",
+      paymentStatus: order.paymentStatus,
+      updatedAt: order.updatedAt,
+    });
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "CUSTOMER",
+      recipientId: String(order.userId || order.customerId),
+      recipientPhone: order.customerPhone,
+      type: "ORDER_DELIVERED",
+      title: "Order Delivered!",
+      message: `Your order #${order.orderNumber} has been delivered.`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/(customer)/track-order/${order.orderId}`,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      amount: order.pricing?.total || 0,
+      socketEvent: "order:status-changed",
+      socketPayload: { orderId: order.orderId, status: "DELIVERED" },
+    });
+
     await Delivery.findOneAndUpdate(
       { orderId: order.orderId },
       { $set: { status: "DELIVERED", deliveredAt: new Date(), payoutStatus: "PAID" } }
@@ -537,39 +1193,59 @@ export const verifyDeliveryOtp = async (req: AuthenticatedRequest, res: Response
 
 /**
  * PUT /api/orders/:id/approve
- * Admin approves incoming order (PENDING_ADMIN_APPROVAL -> APPROVED)
+ * Admin approves order (PLACED / READY_FOR_PICKUP -> ADMIN_APPROVED)
  */
-export const approveOrder = async (req: Request, res: Response) => {
+export const approveOrder = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
     const order = await Order.findOne({
-      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
     });
 
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
 
-    order.status = "APPROVED";
+    const check = validateOrderTransition(order.status, "ADMIN_APPROVED", { isAdmin: true });
+    if (!check.ok) {
+      return res.status(check.httpStatus).json({ success: false, message: check.message });
+    }
+
+    order.status = "ADMIN_APPROVED";
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: "ADMIN_APPROVED",
+      timestamp: new Date(),
+      by: { role: "ADMIN", id: String(req.user?.id || "admin"), name: req.user?.name || "Super Admin" },
+      note: "Order approved by Admin for rider dispatch.",
+    });
     await order.save();
 
-    // Broadcast live event to customer app & admin
-    try {
-      const io = req.app.get("io");
-      if (io) {
-        io.emit(`order:${order.orderId}:status`, {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: "APPROVED",
-          updatedAt: order.updatedAt,
-        });
-        io.emit("order:status_update", {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: "APPROVED",
-        });
-      }
-    } catch {}
+    const io = req.app.get("io");
+    emitOrderToRooms(io, order, {
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      status: "ADMIN_APPROVED",
+      updatedAt: order.updatedAt,
+    });
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "CUSTOMER",
+      recipientId: String(order.userId || order.customerId),
+      recipientPhone: order.customerPhone,
+      type: "ORDER_APPROVED",
+      title: "Order Approved",
+      message: `Your order #${order.orderNumber} is approved and waiting for rider dispatch.`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/(customer)/track-order/${order.orderId}`,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      amount: order.pricing?.total || 0,
+      socketEvent: "order:status-changed",
+      socketPayload: { orderId: order.orderId, status: "ADMIN_APPROVED" },
+    });
 
     return res.status(200).json({
       success: true,
@@ -583,107 +1259,68 @@ export const approveOrder = async (req: Request, res: Response) => {
 
 /**
  * POST /api/orders/:id/assign-partner
- * Assigns a delivery rider to the order
+ * Assigns a verified, online delivery rider to the order
  */
 export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { partnerId, partnerName, partnerPhone, partnerVehicle, partnerPhoto, partnerRating } = req.body;
+    const { partnerId, partnerPhone, reassign, reason, allowOverride, promisedDeliveryTime } = req.body;
 
-    const order = await Order.findOne({
-      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
-    });
-
-    if (!order) {
-      return res.status(404).json({ success: false, message: "Order not found" });
+    if (!partnerId) {
+      return res.status(400).json({ success: false, message: "partnerId is required." });
     }
 
-    const generatedDeliveryOtp =
-      order.deliveryInfo?.deliveryOtp && order.deliveryInfo.deliveryOtp.length === 4
-        ? order.deliveryInfo.deliveryOtp
-        : generateOtp4();
-    const generatedPickupOtp =
-      order.deliveryInfo?.pickupOtp && order.deliveryInfo.pickupOtp.length === 4
-        ? order.deliveryInfo.pickupOtp
-        : generateOtp4();
-
-    order.deliveryInfo = {
-      ...order.deliveryInfo,
-      partnerId,
-      partnerName,
-      partnerPhone,
-      partnerVehicle: partnerVehicle || "Service Bike",
-      pickupOtp: generatedPickupOtp,
-      deliveryOtp: generatedDeliveryOtp,
-      assignedAt: new Date(),
-    };
-
-    order.assignedPartner = {
-      id: partnerId,
-      partnerId,
-      name: partnerName,
-      phone: partnerPhone,
-      vehicleNumber: partnerVehicle || "Service Bike",
-      photo: partnerPhoto || "",
-      photoUrl: partnerPhoto || "",
-      rating: Number(partnerRating) || 4.9,
-    };
-
-    order.status = "ASSIGNED";
-    order.estimatedDeliveryTime = "25-30 mins";
-    await order.save();
-
-    // Broadcast live event to customer app & admin
-    try {
-      const io = req.app.get("io");
-      if (io) {
-        const payload = {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: "ASSIGNED",
-          assignedPartner: order.assignedPartner,
-          deliveryOtp: generatedDeliveryOtp,
-          estimatedDeliveryTime: order.estimatedDeliveryTime,
-        };
-        io.emit(`order:${order.orderId}:status`, payload);
-        io.emit("order:status_update", payload);
-        io.emit("order:status-changed", payload);
-        io.emit(`partner:${partnerId}:job-assigned`, {
-          orderId: order.orderId,
-          customerName: order.customerName,
-          customerPhone: order.customerPhone,
-          address: order.deliveryAddress?.street,
-          amount: order.pricing?.total,
-        });
-      }
-    } catch {}
-
-    // Create or update delivery record
-    await Delivery.findOneAndUpdate(
-      { orderId: order.orderId },
-      {
-        deliveryId: `del_${order.orderId}`,
-        orderId: order.orderId,
-        shopId: order.shopId,
-        partnerId,
-        partnerName,
-        partnerPhone,
-        deliveryModel: order.deliveryInfo.deliveryModel,
-        status: "ASSIGNED",
-        pickupCoords: [85.1376, 25.5941],
-        dropCoords: order.deliveryAddress.coordinates || [85.1376, 25.5941],
-        pickupOtp: generatedPickupOtp,
-        deliveryOtp: generatedDeliveryOtp,
-        distanceKm: 3.2,
-        deliveryFeeEarned: 35,
+    const result = await assignOrderRiderAtomic({
+      orderIdParam: id,
+      partnerIdInput: String(partnerId),
+      partnerPhone: partnerPhone ? String(partnerPhone) : undefined,
+      reassign: Boolean(reassign),
+      reason: reason ? String(reason) : undefined,
+      allowOverride: Boolean(allowOverride),
+      promisedDeliveryTime: promisedDeliveryTime ? String(promisedDeliveryTime) : undefined,
+      actor: {
+        role: "ADMIN",
+        id: String(req.user?.id || "admin"),
+        name: req.user?.name || "Super Admin",
       },
-      { upsert: true, new: true }
-    );
+      io: req.app.get("io"),
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
+
+    const { order, partner } = result;
+    const shopDoc = await Shop.findOne({ shopId: order.shopId }).select("location").lean<any>().catch(() => null);
+    const shopCoords = shopDoc?.location?.coordinates?.length === 2 ? shopDoc.location.coordinates : undefined;
+    const dropCoords = order.deliveryAddress?.coordinates?.length === 2 ? order.deliveryAddress.coordinates : shopCoords;
+
+    if (shopCoords && dropCoords) {
+      await Delivery.findOneAndUpdate(
+        { orderId: order.orderId },
+        {
+          deliveryId: `del_${order.orderId}`,
+          orderId: order.orderId,
+          shopId: order.shopId,
+          partnerId: partner.partnerId,
+          partnerName: partner.name,
+          partnerPhone: partner.formattedPhone || `+91${partner.phone}`,
+          deliveryModel: order.deliveryInfo?.deliveryModel || "INISHA_DELIVERY",
+          status: "ASSIGNED",
+          pickupCoords: shopCoords,
+          dropCoords,
+          pickupOtp: order.deliveryInfo?.pickupOtp || "",
+          deliveryOtp: order.deliveryInfo?.deliveryOtp || "",
+          deliveryFeeEarned: 35,
+        },
+        { upsert: true, new: true }
+      ).catch(() => {});
+    }
 
     return res.status(200).json({
       success: true,
-      message: "Delivery partner assigned successfully.",
-      deliveryOtp: generatedDeliveryOtp,
+      message: "Delivery rider assigned successfully.",
+      offerExpiresAt: order.offerExpiresAt,
       order,
     });
   } catch (error: any) {
@@ -693,6 +1330,37 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
       message: "Failed to assign delivery partner",
       error: error?.message,
     });
+  }
+};
+
+/**
+ * POST /api/orders/:id/unassign-partner
+ */
+export const unassignDeliveryPartner = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const reason = String(req.body?.reason || "Unassigned by Admin dispatch").trim();
+    const result = await unassignJobAtomic({
+      kind: "ORDER",
+      idParam: id,
+      reason,
+      actor: {
+        role: "ADMIN",
+        id: String(req.user?.id || "admin"),
+        name: req.user?.name || "Super Admin",
+      },
+      io: req.app.get("io"),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Rider unassigned and order returned to dispatch queue.",
+      order: result.doc,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to unassign rider" });
   }
 };
 
@@ -728,44 +1396,101 @@ export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
-    const cancellable = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "APPROVED"];
-    if (!isAdmin && !cancellable.includes(order.status)) {
-      return res.status(400).json({
+    const check = validateOrderTransition(order.status, "CANCELLED", { isAdmin });
+    if (!check.ok && !isAdmin) {
+      return res.status(409).json({
         success: false,
-        message: `Order cannot be cancelled once it is ${order.status}.`,
+        message: check.message,
       });
     }
 
+    const oldPartnerId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || "";
+    const oldPartnerPhone = order.deliveryInfo?.partnerPhone || order.assignedPartner?.phone || "";
     order.status = "CANCELLED";
+    order.offerStatus = "NONE";
     order.cancelledReason = reason;
-    await order.save();
-
-    try {
-      await Notification.create({
-        type: "ORDER_CANCELLED",
-        referenceId: order.orderNumber,
-        customerName: order.customerName || "Customer",
-        customerPhone: order.customerPhone || "",
-        amount: order.pricing?.total || 0,
-        message: `Order #${order.orderNumber} was cancelled (${reason})`,
-        isRead: false,
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: "CANCELLED",
+      timestamp: new Date(),
+      by: {
+        role: req.user?.role || "CUSTOMER",
+        id: rawUserId,
+        name: isAdmin ? "Admin" : order.customerName || "Customer",
+      },
+      note: reason,
+    });
+    if (oldPartnerId) {
+      order.assignmentHistory = order.assignmentHistory || [];
+      order.assignmentHistory.push({
+        partnerId: oldPartnerId,
+        partnerName: order.deliveryInfo?.partnerName || "",
+        action: "CANCELLED",
+        reason,
+        by: {
+          role: req.user?.role || "CUSTOMER",
+          id: rawUserId,
+          name: isAdmin ? "Admin" : order.customerName || "Customer",
+        },
+        at: new Date(),
       });
-    } catch {}
+    }
+    await order.save();
+    if (oldPartnerId) {
+      await releasePartnerSlotAtomic(oldPartnerId);
+      await sendWithdrawalToPartner({
+        io: req.app.get("io"),
+        partnerId: oldPartnerId,
+        partnerPhone: oldPartnerPhone,
+        jobKind: "ORDER",
+        referenceId: order.orderNumber,
+        reason: `Order cancelled: ${reason}`,
+      });
+    }
 
-    try {
-      const io = req.app.get("io");
-      if (io) {
-        const payload = {
-          orderId: order.orderId,
-          orderNumber: order.orderNumber,
-          status: "CANCELLED",
-          updatedAt: order.updatedAt,
-        };
-        io.emit(`order:${order.orderId}:status`, payload);
-        io.emit("order:status_update", payload);
-        io.emit("order:status-changed", payload);
-      }
-    } catch {}
+    const io = req.app.get("io");
+    const cancelPayload = {
+      orderId: order.orderId,
+      orderNumber: order.orderNumber,
+      status: "CANCELLED",
+      updatedAt: order.updatedAt,
+    };
+    emitOrderToRooms(io, order, cancelPayload);
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "ADMIN",
+      recipientId: "admin",
+      type: "ORDER_CANCELLED",
+      title: "Store Order Cancelled",
+      message: `Order #${order.orderNumber} was cancelled (${reason})`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/orders?search=${encodeURIComponent(order.orderNumber)}`,
+      customerName: order.customerName || "Customer",
+      customerPhone: order.customerPhone || "",
+      amount: order.pricing?.total || 0,
+      socketEvent: "order:status-changed",
+      socketPayload: cancelPayload,
+    });
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "CUSTOMER",
+      recipientId: String(order.userId || order.customerId),
+      recipientPhone: order.customerPhone,
+      type: "ORDER_CANCELLED",
+      title: "Order Cancelled",
+      message: `Your order #${order.orderNumber} has been cancelled.`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/(customer)/track-order/${order.orderId}`,
+      customerName: order.customerName || "Customer",
+      customerPhone: order.customerPhone || "",
+      amount: order.pricing?.total || 0,
+      socketEvent: "order:status-changed",
+      socketPayload: cancelPayload,
+    });
 
     return res.status(200).json({
       success: true,
@@ -779,5 +1504,116 @@ export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
       message: "Failed to cancel order",
       error: error?.message,
     });
+  }
+};
+
+/**
+ * POST /api/orders/:id/telemetry
+ * Assigned delivery rider updates live GPS location (throttled DB write, targeted socket room emit)
+ */
+export const updateOrderTelemetry = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const latitude = Number(req.body?.latitude);
+    const longitude = Number(req.body?.longitude);
+    const heading = Number(req.body?.heading || 0);
+
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return res.status(400).json({ success: false, message: "Valid latitude and longitude are required." });
+    }
+
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found." });
+    }
+    if (!isAssignedRiderForOrder(req, order)) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: only the assigned delivery partner can stream location for this order.",
+      });
+    }
+    const activeStates = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"];
+    if (!activeStates.includes(String(order.status || "").toUpperCase())) {
+      return res.status(409).json({
+        success: false,
+        message: `GPS tracking is allowed only while delivery is active (current: ${order.status}).`,
+      });
+    }
+
+    const now = Date.now();
+    const lastDbUpdate = order.driverCoords?.updatedAt ? new Date(order.driverCoords.updatedAt).getTime() : 0;
+    const coords = { latitude, longitude, heading, updatedAt: new Date(now) };
+
+    const partnerId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || order.assignedPartner?.id;
+    if (partnerId) {
+      await Partner.updateOne(
+        { partnerId },
+        {
+          $set: {
+            currentLocation: {
+              type: "Point",
+              coordinates: [longitude, latitude],
+              updatedAt: new Date(now),
+            },
+          },
+        }
+      ).catch(() => {});
+    }
+
+    if (now - lastDbUpdate >= 4000) {
+      order.driverCoords = coords;
+      await order.save();
+
+      if (partnerId) {
+        await DeliveryPartner.updateOne(
+          { partnerId },
+          {
+            $set: {
+              currentLocation: { type: "Point", coordinates: [longitude, latitude], updatedAt: new Date(now) },
+            },
+          }
+        ).catch(() => {});
+      }
+      await Delivery.updateOne(
+        { orderId: order.orderId },
+        {
+          $set: {
+            "routeTracking.currentCoords": [longitude, latitude],
+            "routeTracking.lastUpdated": new Date(now),
+          },
+        }
+      ).catch(() => {});
+    }
+
+    const io = req.app.get("io");
+    if (io) {
+      const payload = {
+        orderId: order.orderId,
+        orderNumber: order.orderNumber,
+        partnerId: order.deliveryInfo?.partnerId || order.assignedPartner?.id || "",
+        location: { latitude, longitude, heading, timestamp: now },
+      };
+      const rooms = new Set<string>([
+        "admins",
+        `order_${order.orderId}`,
+        ...(order.orderNumber ? [`order_${order.orderNumber}`] : []),
+        `order_${order._id}`,
+        ...(order.userId ? [`user:${String(order.userId)}`] : []),
+        ...(order.customerId ? [`user:${order.customerId}`] : []),
+      ]);
+      rooms.forEach((r) => {
+        io.to(r).emit("order:location-changed", payload);
+        io.to(r).emit("provider:location-changed", payload);
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      coordinates: { latitude, longitude, heading, updatedAt: now },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to update order telemetry" });
   }
 };

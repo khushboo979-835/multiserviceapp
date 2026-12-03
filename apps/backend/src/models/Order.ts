@@ -1,21 +1,28 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export type OrderStatus =
-  | "AWAITING_APPROVAL"
-  | "PENDING_ADMIN_APPROVAL"
-  | "APPROVED"
-  | "ASSIGNED"
-  | "PENDING"
-  | "ACCEPTED"
+  | "PLACED"
+  | "SHOP_ACCEPTED"
+  | "SHOP_REJECTED"
   | "PREPARING"
   | "PACKED"
   | "READY_FOR_PICKUP"
+  | "ADMIN_APPROVED"
+  | "APPROVED"
+  | "RIDER_ASSIGNED"
+  | "ASSIGNED"
+  | "RIDER_ACCEPTED"
+  | "PICKED_UP"
   | "OUT_FOR_DELIVERY"
   | "DELIVERED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "AWAITING_APPROVAL"
+  | "PENDING_ADMIN_APPROVAL"
+  | "PENDING"
+  | "ACCEPTED";
 
-export type OrderPaymentMethod = "COD" | "ONLINE" | "WALLET";
-export type OrderPaymentStatus = "PENDING" | "COMPLETED" | "FAILED" | "REFUNDED";
+export type OrderPaymentMethod = "COD" | "ONLINE" | "UPI" | "WALLET";
+export type OrderPaymentStatus = "PENDING" | "UNDER_REVIEW" | "COMPLETED" | "SUCCESS" | "FAILED" | "REFUNDED";
 
 export interface IOrderItem {
   productId: string;
@@ -86,10 +93,43 @@ export interface IOrder extends Document {
   };
   paymentMethod: OrderPaymentMethod;
   paymentStatus: OrderPaymentStatus;
+  cashCollected?: boolean;
+  utrNumber?: string;
   paymentTransactionId?: string;
+  idempotencyKey?: string;
+  promisedDeliveryTime?: string;
+  offerStatus?: "NONE" | "OFFERED" | "ACCEPTED" | "REJECTED" | "TIMEOUT";
+  offerSentAt?: Date;
+  offerExpiresAt?: Date;
+  dispatchOverride?: {
+    isOverride: boolean;
+    reason?: string;
+    by?: string;
+    at?: Date;
+  };
+  assignmentHistory?: {
+    partnerId: string;
+    partnerName?: string;
+    action: "ASSIGNED" | "ACCEPTED" | "REJECTED" | "TIMEOUT" | "REASSIGNED" | "UNASSIGNED" | "DELIVERED" | "CANCELLED";
+    reason?: string;
+    by?: { role: string; id?: string; name?: string };
+    at: Date;
+  }[];
+  driverCoords?: {
+    latitude: number;
+    longitude: number;
+    heading?: number;
+    updatedAt?: Date;
+  };
   orderNotes?: string;
   cancelledReason?: string;
   estimatedDeliveryTime?: string;
+  statusHistory?: {
+    status: string;
+    timestamp: Date;
+    by?: { role: string; id?: string; name?: string };
+    note?: string;
+  }[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -127,28 +167,35 @@ const OrderSchema: Schema = new Schema(
     deliveryAddress: {
       street: { type: String, required: true },
       landmark: { type: String, default: "" },
-      city: { type: String, default: "Patna" },
-      pincode: { type: String, default: "800001" },
-      coordinates: { type: [Number], default: [85.1376, 25.5941] },
+      city: { type: String, default: "" },
+      pincode: { type: String, default: "" },
+      coordinates: { type: [Number], default: [] },
       phone: { type: String, required: true },
     },
     status: {
       type: String,
       enum: [
-        "AWAITING_APPROVAL",
-        "PENDING_ADMIN_APPROVAL",
-        "APPROVED",
-        "ASSIGNED",
-        "PENDING",
-        "ACCEPTED",
+        "PLACED",
+        "SHOP_ACCEPTED",
+        "SHOP_REJECTED",
         "PREPARING",
         "PACKED",
         "READY_FOR_PICKUP",
+        "ADMIN_APPROVED",
+        "APPROVED",
+        "RIDER_ASSIGNED",
+        "ASSIGNED",
+        "RIDER_ACCEPTED",
+        "PICKED_UP",
         "OUT_FOR_DELIVERY",
         "DELIVERED",
         "CANCELLED",
+        "AWAITING_APPROVAL",
+        "PENDING_ADMIN_APPROVAL",
+        "PENDING",
+        "ACCEPTED",
       ],
-      default: "AWAITING_APPROVAL",
+      default: "PLACED",
       index: true,
     },
     assignedPartner: {
@@ -180,18 +227,70 @@ const OrderSchema: Schema = new Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ["COD", "ONLINE", "WALLET"],
+      enum: ["COD", "ONLINE", "UPI", "WALLET"],
       default: "COD",
     },
     paymentStatus: {
       type: String,
-      enum: ["PENDING", "COMPLETED", "FAILED", "REFUNDED"],
+      enum: ["PENDING", "UNDER_REVIEW", "COMPLETED", "SUCCESS", "FAILED", "REFUNDED"],
       default: "PENDING",
     },
+    cashCollected: { type: Boolean, default: false },
+    utrNumber: { type: String, default: "" },
     paymentTransactionId: { type: String, default: "" },
+    idempotencyKey: { type: String, unique: true, sparse: true, index: true },
+    promisedDeliveryTime: { type: String, default: "" },
+    offerStatus: {
+      type: String,
+      enum: ["NONE", "OFFERED", "ACCEPTED", "REJECTED", "TIMEOUT"],
+      default: "NONE",
+    },
+    offerSentAt: { type: Date },
+    offerExpiresAt: { type: Date, index: true },
+    dispatchOverride: {
+      isOverride: { type: Boolean, default: false },
+      reason: { type: String, default: "" },
+      by: { type: String, default: "" },
+      at: { type: Date },
+    },
+    assignmentHistory: [
+      {
+        partnerId: { type: String, default: "" },
+        partnerName: { type: String, default: "" },
+        action: {
+          type: String,
+          enum: ["ASSIGNED", "ACCEPTED", "REJECTED", "TIMEOUT", "REASSIGNED", "UNASSIGNED", "DELIVERED", "CANCELLED"],
+        },
+        reason: { type: String, default: "" },
+        by: {
+          role: { type: String, default: "SYSTEM" },
+          id: { type: String, default: "" },
+          name: { type: String, default: "" },
+        },
+        at: { type: Date, default: Date.now },
+      },
+    ],
+    driverCoords: {
+      latitude: Number,
+      longitude: Number,
+      heading: Number,
+      updatedAt: { type: Date },
+    },
     orderNotes: { type: String, default: "" },
     cancelledReason: { type: String, default: "" },
     estimatedDeliveryTime: { type: String, default: "30-45 mins" },
+    statusHistory: [
+      {
+        status: { type: String, required: true },
+        timestamp: { type: Date, default: Date.now },
+        by: {
+          role: { type: String, default: "SYSTEM" },
+          id: { type: String, default: "" },
+          name: { type: String, default: "" },
+        },
+        note: { type: String, default: "" },
+      },
+    ],
   },
   { timestamps: true }
 );

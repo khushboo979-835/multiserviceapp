@@ -14,16 +14,6 @@ import {
   X,
   Inbox,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface TransactionItem {
@@ -77,97 +67,21 @@ export default function AdminPaymentsPage() {
   const MERCHANT_NAME = "Inisha";
   const BANK_NAME = "Punjab National Bank";
 
-  const unsubscriberRef = useRef<Unsubscribe | null>(null);
-
-  // 1. Fast On-Demand Payments Loader (Eliminates continuous channel ping loops)
+  // Fetch UPI ledger directly from MongoDB backend
   const fetchPayments = async () => {
-    try {
-      const snap = await getDocs(query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(50)));
-      const list: TransactionItem[] = [];
-      let gmvSum = 0;
-      let verifiedSum = 0;
-      let pendingCount = 0;
-
-      snap.forEach((docSnap) => {
-        const data = docSnap.data();
-        const bookingStatus = (data.status || "PENDING").toUpperCase();
-        const rawAmount = Number(data.pricing?.finalAmount || data.amount || 0);
-        const isVerified =
-          bookingStatus === "SUCCESS" ||
-          bookingStatus === "COMPLETED" ||
-          bookingStatus === "VERIFIED";
-
-        const commission = Math.round(rawAmount * 0.15);
-        const payout = rawAmount - commission;
-
-        const utr =
-          data.paymentDetails?.utrNumber ||
-          data.utrNumber ||
-          (data.paymentId ? `UTR-${data.paymentId.slice(-10)}` : "Pending UTR");
-
-        const txItem: TransactionItem = {
-          _id: docSnap.id,
-          transactionId: data.transactionId || `TXN-${docSnap.id.slice(-8).toUpperCase()}`,
-          bookingId: data.bookingId || docSnap.id,
-          customerName: data.customerName || data.user?.name || "Customer",
-          customerPhone: data.customerPhone || data.user?.phone,
-          providerName: data.providerName || data.partnerName || "Unassigned",
-          providerId: data.providerId || data.partnerId,
-          amount: rawAmount,
-          upiId: COMPANY_UPI,
-          merchantName: MERCHANT_NAME,
-          utrNumber: utr,
-          status: isVerified ? "VERIFIED" : "PENDING",
-          paymentMethod: (data.paymentMethod || "UPI").toUpperCase() as any,
-          commissionRate: 15,
-          commissionAmount: commission,
-          providerPayout: payout,
-          createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : data.createdAt || Date.now(),
-        };
-
-        list.push(txItem);
-
-        gmvSum += rawAmount;
-        if (isVerified) {
-          verifiedSum += rawAmount;
-        } else {
-          pendingCount++;
-        }
-      });
-
-      if (list.length > 0) {
-        setTransactions(list);
-        setStats({
-          totalGmv: gmvSum,
-          verifiedRevenue: verifiedSum,
-          platformCommission: Math.round(verifiedSum * 0.15),
-          pendingSettlements: pendingCount,
-          totalTransactions: list.length,
-        });
-        setLoading(false);
-      } else {
-        await fetchBackendPayments();
-      }
-    } catch (e) {
-      console.warn("Payments fetch notice, using backend:", e);
-      await fetchBackendPayments();
-    } finally {
-      setLoading(false);
-    }
+    await fetchBackendPayments();
   };
 
-  // 2. Dual Fallback to Backend Admin API
   const fetchBackendPayments = async () => {
     try {
       const res = await apiClient.get("/admin/payments");
       if (res.data && res.data.success) {
         if (res.data.stats) setStats(res.data.stats);
-        if (Array.isArray(res.data.transactions) && res.data.transactions.length > 0) {
-          setTransactions(res.data.transactions);
-        }
+        setTransactions(Array.isArray(res.data.transactions) ? res.data.transactions : []);
       }
     } catch (err) {
       console.warn("Backend payments sync notice:", err);
+      setTransactions([]);
     } finally {
       setLoading(false);
     }

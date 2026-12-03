@@ -41,7 +41,7 @@ interface MerchantHubModalProps {
 export default function MerchantHubModal({ visible, onClose }: MerchantHubModalProps) {
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
-  const shopId = user?.shopId || "shop_bihar_sweets_101";
+  const shopId = user?.shopId || "";
 
   const [activeTab, setActiveTab] = useState<"ORDERS" | "MENU" | "STATS">("ORDERS");
   const [loading, setLoading] = useState(false);

@@ -1,22 +1,12 @@
 import crypto from "crypto";
 import { NextFunction, Request, Response } from "express";
+import { getAdminJwtSecret, getValidAuthSecrets } from "../config/env";
 
 const TOKEN_LIFETIME_SECONDS = 30 * 24 * 60 * 60; // 30-day persistent admin session
 
-const getValidSecrets = (): string[] => {
-  const list = [
-    process.env.ADMIN_JWT_SECRET,
-    process.env.JWT_SECRET,
-    "supersecret_admin_jwt_token_key_inisha_2026_secured_token",
-    "supersecretkey_change_me_in_production_inisha_city_2026_secured",
-  ].filter((s): s is string => typeof s === "string" && s.trim().length > 0);
-  return Array.from(new Set(list));
-};
+const getValidSecrets = (): string[] => getValidAuthSecrets();
 
-const getTokenSecret = () =>
-  process.env.ADMIN_JWT_SECRET ||
-  process.env.JWT_SECRET ||
-  "supersecret_admin_jwt_token_key_inisha_2026_secured_token";
+const getTokenSecret = (): string => getAdminJwtSecret();
 
 export const constantTimeStringEqual = (left: string, right: string): boolean => {
   const leftDigest = crypto.createHash("sha256").update(left).digest();

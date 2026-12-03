@@ -204,8 +204,8 @@ export default function LocationPickerModal({
           pincode: pincode.trim(),
           receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
           formattedAddress,
-          latitude: formLat || currentLocation?.latitude || 25.2425,
-          longitude: formLng || currentLocation?.longitude || 86.7381,
+          latitude: formLat || currentLocation?.latitude || 0,
+          longitude: formLng || currentLocation?.longitude || 0,
           isDefault: makeDefault,
         });
         const updatedAddr: SavedAddress = {
@@ -218,8 +218,8 @@ export default function LocationPickerModal({
           pincode: pincode.trim(),
           receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
           formattedAddress,
-          latitude: formLat || currentLocation?.latitude || 25.2425,
-          longitude: formLng || currentLocation?.longitude || 86.7381,
+          latitude: formLat || currentLocation?.latitude || 0,
+          longitude: formLng || currentLocation?.longitude || 0,
           isDefault: makeDefault,
         };
         await selectActiveAddress(updatedAddr);
@@ -228,8 +228,8 @@ export default function LocationPickerModal({
           city: city.trim(),
           postalCode: pincode.trim(),
           landmark: landmark.trim(),
-          latitude: updatedAddr.latitude || 25.2425,
-          longitude: updatedAddr.longitude || 86.7381,
+          latitude: updatedAddr.latitude || 0,
+          longitude: updatedAddr.longitude || 0,
         });
       } else {
         const created = await addAddress({
@@ -241,8 +241,8 @@ export default function LocationPickerModal({
           pincode: pincode.trim(),
           receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
           formattedAddress,
-          latitude: formLat || currentLocation?.latitude || 25.2425,
-          longitude: formLng || currentLocation?.longitude || 86.7381,
+          latitude: formLat || currentLocation?.latitude || 0,
+          longitude: formLng || currentLocation?.longitude || 0,
           isDefault: makeDefault,
         });
         onSelectLocation({
@@ -250,8 +250,8 @@ export default function LocationPickerModal({
           city: created.city,
           postalCode: created.pincode,
           landmark: created.landmark,
-          latitude: created.latitude || 25.2425,
-          longitude: created.longitude || 86.7381,
+          latitude: created.latitude || 0,
+          longitude: created.longitude || 0,
         });
       }
       setMode("LIST");
@@ -271,8 +271,8 @@ export default function LocationPickerModal({
       city: addr.city,
       postalCode: addr.pincode,
       landmark: addr.landmark || addr.tag,
-      latitude: addr.latitude || 25.2425,
-      longitude: addr.longitude || 86.7381,
+      latitude: addr.latitude || 0,
+      longitude: addr.longitude || 0,
     });
     onClose();
   };

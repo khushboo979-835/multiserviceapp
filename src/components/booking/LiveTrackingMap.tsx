@@ -13,37 +13,68 @@ interface LiveTrackingMapProps {
   vehicleNumber?: string;
 }
 
+const KNOWN_DEFAULT_COORDS: Array<[number, number]> = [
+  [25.2425, 86.7381],
+  [28.4905, 77.0815],
+  [25.5941, 85.1376],
+];
+
+const isValidRecentGps = (loc: GeoLocation | null): loc is GeoLocation => {
+  if (!loc) return false;
+  const lat = Number(loc.latitude);
+  const lng = Number(loc.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (Math.abs(lat) < 0.001 && Math.abs(lng) < 0.001) return false;
+  if (KNOWN_DEFAULT_COORDS.some(([dLat, dLng]) => Math.abs(lat - dLat) < 0.00015 && Math.abs(lng - dLng) < 0.00015)) {
+    return false;
+  }
+  const ts = Number(loc.timestamp || 0);
+  if (!ts || Date.now() - ts > 15 * 60 * 1000) return false;
+  return true;
+};
+
 export default function LiveTrackingMap({
   customerCoords,
   providerCoords,
   isLoading = false,
   statusText = "Partner is en route",
-  vehicleNumber = "DL 01 AB 8842",
+  vehicleNumber = "",
 }: LiveTrackingMapProps) {
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
 
-  // Calculate live distance & ETA using LocationService
-  const distanceKm = providerCoords
-    ? LocationService.calculateDistanceKm(
-        customerCoords.latitude,
-        customerCoords.longitude,
-        providerCoords.latitude,
-        providerCoords.longitude
-      )
-    : 1.2;
+  const hasValidCustomerCoords =
+    Boolean(customerCoords) &&
+    Number.isFinite(customerCoords.latitude) &&
+    Number.isFinite(customerCoords.longitude) &&
+    !(Math.abs(customerCoords.latitude) < 0.001 && Math.abs(customerCoords.longitude) < 0.001);
 
-  const distanceFormatted = LocationService.formatDistance(distanceKm);
-  const etaMins = LocationService.calculateEtaMinutes(distanceKm);
+  const validProviderCoords = isValidRecentGps(providerCoords) ? providerCoords : null;
+
+  // Calculate live distance & ETA ONLY when partner location is real, recent GPS telemetry
+  const distanceKm =
+    hasValidCustomerCoords && validProviderCoords
+      ? LocationService.calculateDistanceKm(
+          customerCoords.latitude,
+          customerCoords.longitude,
+          validProviderCoords.latitude,
+          validProviderCoords.longitude
+        )
+      : null;
+
+  const distanceFormatted =
+    distanceKm !== null ? LocationService.formatDistance(distanceKm) : null;
+  const etaMins =
+    distanceKm !== null ? LocationService.calculateEtaMinutes(distanceKm) : null;
 
   // Auto-center coordinates
   const handleRecenter = () => {
-    if (!mapRef.current) return;
+    if (!mapRef.current || !hasValidCustomerCoords) return;
     const coords = [customerCoords];
-    if (providerCoords) {
+    if (validProviderCoords) {
       coords.push({
-        latitude: providerCoords.latitude,
-        longitude: providerCoords.longitude,
+        latitude: validProviderCoords.latitude,
+        longitude: validProviderCoords.longitude,
       });
     }
 
@@ -54,10 +85,10 @@ export default function LiveTrackingMap({
   };
 
   useEffect(() => {
-    if (mapReady && providerCoords) {
+    if (mapReady && validProviderCoords && hasValidCustomerCoords) {
       handleRecenter();
     }
-  }, [mapReady, providerCoords?.latitude, providerCoords?.longitude]);
+  }, [mapReady, validProviderCoords?.latitude, validProviderCoords?.longitude, hasValidCustomerCoords]);
 
   if (isLoading) {
     return (
@@ -68,9 +99,22 @@ export default function LiveTrackingMap({
     );
   }
 
+  if (!hasValidCustomerCoords) {
+    return (
+      <View style={styles.loadingContainer}>
+        <MapPin size={28} color="#94a3b8" />
+        <Text style={styles.loadingText}>Partner location not available yet</Text>
+      </View>
+    );
+  }
+
   const initialRegion = {
-    latitude: (customerCoords.latitude + (providerCoords?.latitude || customerCoords.latitude - 0.005)) / 2,
-    longitude: (customerCoords.longitude + (providerCoords?.longitude || customerCoords.longitude - 0.005)) / 2,
+    latitude: validProviderCoords
+      ? (customerCoords.latitude + validProviderCoords.latitude) / 2
+      : customerCoords.latitude,
+    longitude: validProviderCoords
+      ? (customerCoords.longitude + validProviderCoords.longitude) / 2
+      : customerCoords.longitude,
     latitudeDelta: 0.02,
     longitudeDelta: 0.02,
   };
@@ -102,15 +146,15 @@ export default function LiveTrackingMap({
           </View>
         </Marker>
 
-        {/* Partner Live Moving Marker */}
-        {providerCoords && (
+        {/* Partner Live Moving Marker (ONLY when real recent GPS exists) */}
+        {validProviderCoords && (
           <Marker
             coordinate={{
-              latitude: providerCoords.latitude,
-              longitude: providerCoords.longitude,
+              latitude: validProviderCoords.latitude,
+              longitude: validProviderCoords.longitude,
             }}
             title="Service Partner"
-            description={`Technician • ${vehicleNumber}`}
+            description={vehicleNumber ? `Vehicle: ${vehicleNumber}` : "Assigned Partner"}
             flat
           >
             <View style={styles.partnerMarkerContainer}>
@@ -118,7 +162,7 @@ export default function LiveTrackingMap({
                 style={[
                   styles.partnerMarkerVehicle,
                   {
-                    transform: [{ rotate: `${providerCoords.heading || 45}deg` }],
+                    transform: [{ rotate: `${validProviderCoords.heading || 45}deg` }],
                   },
                 ]}
               >
@@ -132,13 +176,13 @@ export default function LiveTrackingMap({
         )}
 
         {/* Path Polyline Overlay */}
-        {providerCoords && (
+        {validProviderCoords && (
           <Polyline
             coordinates={[
               customerCoords,
               {
-                latitude: providerCoords.latitude,
-                longitude: providerCoords.longitude,
+                latitude: validProviderCoords.latitude,
+                longitude: validProviderCoords.longitude,
               },
             ]}
             strokeColor="#ef4444"
@@ -148,7 +192,7 @@ export default function LiveTrackingMap({
         )}
       </MapView>
 
-      {/* Top Floating Live ETA & Distance HUD Card */}
+      {/* Bottom Floating Live ETA & Distance HUD Card */}
       <View style={styles.hudCard}>
         <View style={styles.hudLeft}>
           <View style={styles.hudIconBox}>
@@ -156,12 +200,16 @@ export default function LiveTrackingMap({
           </View>
           <View style={{ flex: 1 }}>
             <View style={styles.hudDistanceRow}>
-              <Text style={styles.hudDistanceText}>{distanceFormatted}</Text>
-              <View style={styles.etaPill}>
-                <Text style={styles.etaPillText}>
-                  {distanceKm < 0.05 ? "Arrived" : `${etaMins} Min ETA`}
-                </Text>
-              </View>
+              <Text style={styles.hudDistanceText}>
+                {distanceFormatted || "Partner location not available yet"}
+              </Text>
+              {distanceKm !== null && etaMins !== null && (
+                <View style={styles.etaPill}>
+                  <Text style={styles.etaPillText}>
+                    {distanceKm < 0.05 ? "Arrived" : `${etaMins} Min ETA`}
+                  </Text>
+                </View>
+              )}
             </View>
             <Text style={styles.hudStatusText} numberOfLines={1}>
               {statusText}
@@ -279,7 +327,7 @@ const styles = StyleSheet.create({
   },
   hudCard: {
     position: "absolute",
-    top: 56,
+    bottom: 14,
     left: 16,
     right: 16,
     zIndex: 20,

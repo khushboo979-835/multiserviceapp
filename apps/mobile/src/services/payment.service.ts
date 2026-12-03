@@ -1,6 +1,4 @@
-import axios from "axios";
-
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
+import { apiClient } from "../api/apiClient";
 
 export interface UpiIntentResponse {
   success: boolean;
@@ -38,40 +36,22 @@ export const PaymentService = {
   },
 
   /**
-   * Create payment intent on server
+   * Create payment intent on server (never fabricates offline intent)
    */
   async createPaymentIntent(bookingId: string, amount: number, customerName?: string): Promise<UpiIntentResponse> {
-    try {
-      const res = await axios.post(`${API_URL}/payment/create-intent`, {
-        bookingId,
-        amount,
-        customerName,
-      }, { timeout: 4000 });
-      return res.data;
-    } catch {
-      // Offline fallback
-      return {
-        success: true,
-        bookingId,
-        amount,
-        currency: "INR",
-        upiId: this.COMPANY_UPI_ID,
-        merchantName: this.MERCHANT_NAME,
-        bankName: this.BANK_NAME,
-        upiIntent: this.generateUpiIntent(bookingId, amount),
-        supportedApps: ["Google Pay", "PhonePe", "Paytm", "BHIM"],
-        instructions: [
-          "1. Tap 'Pay via UPI App' or scan the QR code.",
-          `2. Transfer ₹${amount.toFixed(2)} to ${this.MERCHANT_NAME} (${this.COMPANY_UPI_ID}).`,
-          "3. Copy the 12-digit UTR number from receipt.",
-          "4. Submit the UTR to complete settlement.",
-        ],
-      };
+    const res = await apiClient.post(
+      "/payment/create-intent",
+      { bookingId, amount, customerName },
+      { timeout: 15000 }
+    );
+    if (!res.data?.success) {
+      throw new Error(res.data?.message || "Could not create UPI payment intent on server.");
     }
+    return res.data;
   },
 
   /**
-   * Submit 12-digit UTR reference number
+   * Submit 12-digit UTR reference number (server verified, no optimistic offline success)
    */
   async submitUtr(payload: {
     bookingId: string;
@@ -82,20 +62,12 @@ export const PaymentService = {
     customerPhone?: string;
   }): Promise<UtrSubmitResponse> {
     try {
-      const res = await axios.post(`${API_URL}/payment/submit-utr`, payload, { timeout: 5000 });
+      const res = await apiClient.post("/payment/submit-utr", payload, { timeout: 15000 });
       return res.data;
     } catch (err: any) {
-      // Local optimistic fallback
-      if (payload.utrNumber && payload.utrNumber.trim().length === 12) {
-        return {
-          success: true,
-          message: "UTR submitted successfully. Verification in progress.",
-          bookingStatus: "UNDER_REVIEW",
-        };
-      }
       return {
         success: false,
-        message: err?.response?.data?.error || "Failed to submit UTR. Check connection.",
+        message: err?.response?.data?.message || err?.response?.data?.error || err?.message || "Failed to submit UTR. Check connection and retry.",
       };
     }
   },
@@ -105,7 +77,7 @@ export const PaymentService = {
    */
   async checkPaymentStatus(bookingId: string) {
     try {
-      const res = await axios.get(`${API_URL}/payment/booking/${bookingId}/status`, { timeout: 4000 });
+      const res = await apiClient.get(`/payment/booking/${bookingId}/status`, { timeout: 10000 });
       return res.data;
     } catch {
       return { success: false, paymentStatus: "PENDING" };

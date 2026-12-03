@@ -198,48 +198,50 @@ export const useCartStore = create<CartStore>((set, get) => ({
   },
 
   placeOrder: (deliveryAddress: string, paymentMethod: string, backendOrder?: any) => {
+    if (!backendOrder || (!backendOrder.orderId && !backendOrder._id) || !backendOrder.orderNumber) {
+      throw new Error("Order confirmation from server is required before recording an order.");
+    }
     const state = get();
-    const randomOtp = Math.floor(1000 + Math.random() * 9000).toString();
-    const orderNum = backendOrder?.orderNumber || `IN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const subtotal = state.getSubtotal();
-    const discount = state.getDiscount();
-    const giftWrap = state.getGiftWrapFee();
-    const delivery = state.getDeliveryFee();
-    const total = state.getFinalTotal();
+    const orderNum = backendOrder.orderNumber;
+    const subtotal = backendOrder.pricing?.subtotal ?? state.getSubtotal();
+    const discount = backendOrder.pricing?.discount ?? state.getDiscount();
+    const giftWrap = backendOrder.pricing?.packagingFee ?? state.getGiftWrapFee();
+    const delivery = backendOrder.pricing?.deliveryFee ?? state.getDeliveryFee();
+    const total = backendOrder.pricing?.total ?? state.getFinalTotal();
 
     const newOrder: StoreOrder = {
-      id: backendOrder?.orderId || `ord_${Date.now()}`,
+      id: backendOrder.orderId || backendOrder._id,
       orderNumber: orderNum,
-      shopId: state.currentShopId || "inisha_official",
-      shopName: state.currentShopName || "Inisha Store",
+      shopId: backendOrder.shopId || state.currentShopId || "",
+      shopName: backendOrder.shopName || state.currentShopName || "",
       items: [...state.items],
       itemTotal: subtotal,
       deliveryFee: delivery,
       discountAmount: discount,
       giftWrapFee: giftWrap,
       totalAmount: total,
-      status: (backendOrder?.status as StoreOrderStatus) || "AWAITING_APPROVAL",
-      otp: backendOrder?.deliveryInfo?.deliveryOtp || "",
-      pickupOtp: backendOrder?.deliveryInfo?.pickupOtp || "",
-      deliveryOtp: backendOrder?.deliveryInfo?.deliveryOtp || "",
+      status: (backendOrder.status as StoreOrderStatus) || "PLACED",
+      otp: backendOrder.deliveryInfo?.deliveryOtp || "",
+      pickupOtp: backendOrder.deliveryInfo?.pickupOtp || "",
+      deliveryOtp: backendOrder.deliveryInfo?.deliveryOtp || "",
       isGift: state.isGift,
       giftRecipientName: state.isGift ? state.giftRecipientName : undefined,
       giftMessage: state.isGift ? state.giftMessage : undefined,
-      deliveryAddress: deliveryAddress || "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
-      paymentMethod,
-      paymentStatus: paymentMethod.includes("COD") ? "PENDING_COD" : "PAID",
-      deliveryPartner: backendOrder?.assignedPartner?.name
+      deliveryAddress,
+      paymentMethod: backendOrder.paymentMethod || paymentMethod,
+      paymentStatus: backendOrder.paymentStatus || (paymentMethod.includes("COD") ? "PENDING" : "UNDER_REVIEW"),
+      deliveryPartner: backendOrder.assignedPartner?.name
         ? {
             id: backendOrder.assignedPartner.id || backendOrder.assignedPartner.partnerId,
             name: backendOrder.assignedPartner.name,
             phone: backendOrder.assignedPartner.phone,
             vehicleNumber: backendOrder.assignedPartner.vehicleNumber || "",
-            photoUrl: backendOrder.assignedPartner.photoUrl || backendOrder.assignedPartner.photo || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
-            rating: backendOrder.assignedPartner.rating || 4.9,
+            photoUrl: backendOrder.assignedPartner.photoUrl || backendOrder.assignedPartner.photo || "",
+            rating: backendOrder.assignedPartner.rating || 5.0,
           }
         : null,
-      placedAt: "Just now",
-      estimatedDeliveryTime: backendOrder?.estimatedDeliveryTime || "Waiting for confirmation",
+      placedAt: backendOrder.createdAt ? new Date(backendOrder.createdAt).toLocaleString() : "Just now",
+      estimatedDeliveryTime: backendOrder.estimatedDeliveryTime || "Waiting for shop confirmation",
     };
 
     set((s) => ({

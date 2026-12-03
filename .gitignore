@@ -22,8 +22,10 @@ apps/backend/dist/
 apps/backend/build/
 
 # Environment files
-.env*.local
 .env
+**/.env
+.env.local
+.env*.local
 
 # Logs
 logs

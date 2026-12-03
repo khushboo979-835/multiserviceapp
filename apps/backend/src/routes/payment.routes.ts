@@ -8,26 +8,28 @@ import {
   walletRecharge,
   walletDeduct,
 } from "../controllers/payment.controller";
+import { requireAuth } from "../middleware/auth.middleware";
+import { requireAdmin } from "../middleware/adminAuth";
 
 const router = Router();
 
-// Direct UPI Payment Collection & UTR Submission
-router.post("/create-intent", createPaymentIntent);
-router.post("/submit-utr", submitUtr);
-router.get("/booking/:bookingId/status", getBookingPaymentStatus);
+// Direct UPI Payment Collection & UTR Submission (Authenticated)
+router.post("/create-intent", requireAuth, createPaymentIntent);
+router.post("/submit-utr", requireAuth, submitUtr);
+router.get("/booking/:bookingId/status", requireAuth, getBookingPaymentStatus);
 
-// Admin Ledger & Settlement Routes
-router.get("/admin/transactions", getAdminTransactions);
-router.patch("/admin/transactions/:id/verify", verifyTransactionAndSettle);
-router.put("/admin/transactions/:id/verify", verifyTransactionAndSettle);
+// Admin Ledger & Settlement Routes (Strict Admin Auth)
+router.get("/admin/transactions", requireAdmin, getAdminTransactions);
+router.patch("/admin/transactions/:id/verify", requireAdmin, verifyTransactionAndSettle);
+router.put("/admin/transactions/:id/verify", requireAdmin, verifyTransactionAndSettle);
 
-// Legacy checkout fallback routes
-router.post("/checkout/initiate", createPaymentIntent);
-router.post("/checkout/verify", submitUtr);
+// Legacy checkout fallback routes (Authenticated)
+router.post("/checkout/initiate", requireAuth, createPaymentIntent);
+router.post("/checkout/verify", requireAuth, submitUtr);
 
-// Wallet actions
-router.post("/wallet/recharge", walletRecharge);
-router.post("/wallet/deduct", walletDeduct);
+// Wallet actions (Strict Auth / Admin only recharge)
+router.post("/wallet/recharge", requireAdmin, walletRecharge);
+router.post("/wallet/deduct", requireAuth, walletDeduct);
 
 export default router;
 

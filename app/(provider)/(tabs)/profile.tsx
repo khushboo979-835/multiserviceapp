@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert, Modal, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
-import { LogOut, ChevronRight, FileText, Settings, Shield, HelpCircle, Phone, Award, ShoppingBag, Edit3 } from "lucide-react-native";
+import { apiClient } from "../../../src/api/apiClient";
+import { LogOut, ChevronRight, FileText, Settings, Shield, HelpCircle, Phone, Award, KeyRound, Edit3 } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import {
@@ -23,11 +24,15 @@ export default function ProviderProfileScreen() {
   const [privacyVisible, setPrivacyVisible] = useState(false);
   const [prefVisible, setPrefVisible] = useState(false);
   const [helpVisible, setHelpVisible] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
 
   const handleLogout = () => {
     Alert.alert(
       "Confirm Sign Out",
-      "Are you sure you want to sign out of Partner Mode?",
+      "Are you sure you want to sign out of Partner / Rider Mode?",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -46,8 +51,28 @@ export default function ProviderProfileScreen() {
     router.push("/(provider)/kyc-upload");
   };
 
-  const handleSwitchToCustomer = () => {
-    router.push("/(auth)/select-role");
+  const handleUpdatePassword = async () => {
+    if (newPassword.trim().length < 6) {
+      Alert.alert("Invalid Password", "New password must be at least 6 characters.");
+      return;
+    }
+    setSavingPw(true);
+    try {
+      const res = await apiClient.post("/auth/change-password", {
+        currentPassword: currentPassword.trim(),
+        newPassword: newPassword.trim(),
+      });
+      if (res.data?.success) {
+        Alert.alert("Updated", "Password updated successfully.");
+        setPwOpen(false);
+        setCurrentPassword("");
+        setNewPassword("");
+      }
+    } catch (err: any) {
+      Alert.alert("Failed", err?.response?.data?.message || err.message);
+    } finally {
+      setSavingPw(false);
+    }
   };
 
   return (
@@ -60,36 +85,36 @@ export default function ProviderProfileScreen() {
       <View style={styles.profileCard}>
         <BrandLogo size="md" showText={false} />
         <View style={styles.nameRow}>
-          <Text style={styles.partnerName}>{user?.name || "Inisha Service Partner"}</Text>
+          <Text style={styles.partnerName}>{user?.name || "Verified Partner"}</Text>
           <TouchableOpacity onPress={() => setEditVisible(true)} style={styles.editIconBtn}>
             <Edit3 size={16} color="#ef4444" />
           </TouchableOpacity>
         </View>
         <View style={styles.phonePill}>
           <Phone size={13} color="#64748b" />
-          <Text style={styles.partnerPhone}>{user?.phoneNumber || "+91 78570 23438"}</Text>
+          <Text style={styles.partnerPhone}>{user?.phoneNumber || "Registered Partner"}</Text>
         </View>
         <View style={styles.kycBadge}>
           <Award size={14} color="#dc2626" />
           <Text style={styles.kycBadgeText}>
-            {providerProfile?.kycStatus === "APPROVED" ? "VERIFIED PARTNER" : "KYC UNDER REVIEW"}
+            {user?.assignedPartnerId || user?.role} • {providerProfile?.kycStatus === "APPROVED" ? "VERIFIED" : "KYC UNDER REVIEW"}
           </Text>
         </View>
       </View>
 
-      {/* Switch to Customer Marketplace Card */}
+      {/* Change Password Card */}
       <TouchableOpacity
         activeOpacity={0.85}
-        onPress={handleSwitchToCustomer}
+        onPress={() => setPwOpen(true)}
         style={styles.switchRoleCard}
       >
         <View style={styles.switchRoleLeft}>
           <View style={styles.switchRoleIconBox}>
-            <ShoppingBag size={22} color="#ffffff" />
+            <KeyRound size={22} color="#ffffff" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.switchRoleTitle}>Switch to Customer Mode</Text>
-            <Text style={styles.switchRoleSubtitle}>Book home repairs & salon services</Text>
+            <Text style={styles.switchRoleTitle}>Change Portal Password</Text>
+            <Text style={styles.switchRoleSubtitle}>Update your Admin-issued password anytime</Text>
           </View>
         </View>
         <ChevronRight size={20} color="#ef4444" />
@@ -155,6 +180,36 @@ export default function ProviderProfileScreen() {
       <PrivacySecurityModal visible={privacyVisible} onClose={() => setPrivacyVisible(false)} />
       <AppPreferencesModal visible={prefVisible} onClose={() => setPrefVisible(false)} />
       <HelpSupportModal visible={helpVisible} onClose={() => setHelpVisible(false)} />
+
+      <Modal visible={pwOpen} transparent animationType="fade" onRequestClose={() => setPwOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", padding: 20 }}>
+          <View style={{ backgroundColor: "#fff", borderRadius: 20, padding: 20 }}>
+            <Text style={{ fontSize: 18, fontWeight: "900", color: "#0f172a", marginBottom: 12 }}>Change Password</Text>
+            <TextInput
+              placeholder="Current Password"
+              secureTextEntry
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              style={{ borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 12, padding: 12, marginBottom: 10 }}
+            />
+            <TextInput
+              placeholder="New Password (min 6 chars)"
+              secureTextEntry
+              value={newPassword}
+              onChangeText={setNewPassword}
+              style={{ borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 12, padding: 12, marginBottom: 14 }}
+            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity onPress={() => setPwOpen(false)} style={{ flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: "center", backgroundColor: "#f1f5f9" }}>
+                <Text style={{ fontWeight: "700", color: "#334155" }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleUpdatePassword} disabled={savingPw} style={{ flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: "center", backgroundColor: "#ef4444" }}>
+                <Text style={{ fontWeight: "800", color: "#fff" }}>{savingPw ? "Saving..." : "Update"}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }

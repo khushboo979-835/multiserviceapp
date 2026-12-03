@@ -15,20 +15,6 @@ import {
   Inbox,
   AlertTriangle,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  doc,
-  setDoc,
-  deleteDoc,
-  updateDoc,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface ProviderData {
@@ -42,6 +28,7 @@ interface ProviderData {
   rating?: number;
   isApproved?: boolean;
   isOnline?: boolean;
+  isBlocked?: boolean;
   walletBalance?: number;
   temporaryPassword?: string;
   createdAt?: any;
@@ -55,17 +42,16 @@ export default function AdminProviders() {
   const [onboardModalOpen, setOnboardModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [credModal, setCredModal] = useState<{ loginId: string; password: string; name: string } | null>(null);
 
   const [newPartner, setNewPartner] = useState({
     name: "",
     phone: "",
     email: "",
     skills: "Doorstep Mobile Screen Repair, AC Jet Cleaning",
-    password: "partner123",
+    password: "",
   });
   const [createdPartnerSuccess, setCreatedPartnerSuccess] = useState<any>(null);
-
-  const unsubscriberRef = useRef<Unsubscribe | null>(null);
 
   const availableSkills = [
     "Doorstep Mobile Screen Repair",
@@ -77,49 +63,18 @@ export default function AdminProviders() {
     "Women Salon & Parlor",
   ];
 
-  // 1. Fast On-Demand Providers Loader (Eliminates continuous channel ping loops)
   const fetchProviders = async () => {
-    try {
-      const snap = await getDocs(query(collection(db, "providers"), orderBy("createdAt", "desc"), limit(50)));
-      const list: ProviderData[] = [];
-      snap.forEach((docSnap) => {
-        const data = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          partnerId: data.partnerId || `INP-${docSnap.id.slice(-4).toUpperCase()}`,
-          name: data.name || "Technician",
-          phone: data.phone || data.phoneNumber || "",
-          email: data.email,
-          skills: Array.isArray(data.skills) ? data.skills : (data.skills ? [data.skills] : []),
-          rating: data.rating ?? 5.0,
-          isApproved: data.isApproved !== false,
-          isOnline: data.isOnline === true,
-          walletBalance: data.walletBalance ?? 0,
-          temporaryPassword: data.temporaryPassword,
-          createdAt: data.createdAt,
-        });
-      });
-
-      if (list.length > 0) {
-        setProviders(list);
-        setLoading(false);
-      } else {
-        await fetchBackendFallback();
-      }
-    } catch (err) {
-      console.warn("Firestore fetch notice, using backend:", err);
-      await fetchBackendFallback();
-    } finally {
-      setLoading(false);
-    }
+    await fetchBackendFallback();
   };
 
-  // 2. Dual Fallback with Backend API
+  // Fetch Providers directly from MongoDB Backend API
   const fetchBackendFallback = async () => {
     try {
       const res = await apiClient.get("/admin/providers");
-      if (res.data && res.data.providers && res.data.providers.length > 0) {
+      if (res.data && Array.isArray(res.data.providers)) {
         setProviders(res.data.providers);
+      } else {
+        setProviders([]);
       }
     } catch (apiErr) {
       console.warn("Backend providers sync notice:", apiErr);
@@ -149,35 +104,42 @@ export default function AdminProviders() {
     setIsSubmitting(true);
 
     try {
-      const partnerId = "INP-" + Math.floor(1000 + Math.random() * 9000);
-      const rawPassword = newPartner.password.trim() || "partner123";
-      const formattedPhone = `+91 ${cleanPhone}`;
       const skillsArray = newPartner.skills
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const docId = `prov_${cleanPhone}`;
+      const res = await apiClient.post("/admin/providers/create", {
+        name: cleanName,
+        phone: cleanPhone,
+        email: newPartner.email,
+        skills: skillsArray,
+        password: newPartner.password.trim() || undefined,
+      });
+
+      const serverPartner = res.data?.partner;
+      if (!serverPartner?.partnerId) {
+        throw new Error(res.data?.message || "Failed to onboard partner");
+      }
 
       const createdObj: ProviderData = {
-        id: docId,
-        partnerId,
-        name: cleanName,
-        phone: formattedPhone,
+        id: serverPartner.partnerId,
+        partnerId: serverPartner.partnerId,
+        name: serverPartner.name || cleanName,
+        phone: serverPartner.phone || `+91 ${cleanPhone}`,
         email: newPartner.email.trim() || `${cleanPhone}@partner.inishacityservice.com`,
-        temporaryPassword: rawPassword,
-        skills: skillsArray,
+        temporaryPassword: serverPartner.temporaryPassword,
+        skills: serverPartner.skills || skillsArray,
         rating: 5.0,
         isApproved: true,
-        isOnline: true,
+        isOnline: false,
         walletBalance: 0,
         createdAt: Date.now(),
       };
 
-      // 1. Immediate UI update so technician appears in table instantly
       setProviders((prev) => [
         createdObj,
-        ...prev.filter((p) => p.phone !== formattedPhone && p.partnerId !== partnerId),
+        ...prev.filter((p) => p.partnerId !== createdObj.partnerId),
       ]);
       setCreatedPartnerSuccess(createdObj);
       setNewPartner({
@@ -185,41 +147,11 @@ export default function AdminProviders() {
         phone: "",
         email: "",
         skills: "Doorstep Mobile Screen Repair, AC Jet Cleaning",
-        password: "partner123",
+        password: "",
       });
-
-      // 2. Guaranteed MongoDB Atlas & Firestore Dual Persistence
-      const savePromises = [
-        // MongoDB Atlas backend save
-        apiClient.post("/admin/providers/create", {
-          name: cleanName,
-          phone: cleanPhone,
-          email: newPartner.email,
-          skills: skillsArray,
-          password: rawPassword,
-        }).catch((apiErr) => console.warn("Backend provider save notice:", apiErr?.message)),
-
-        // Firebase Firestore save
-        setDoc(doc(db, "providers", docId), {
-          partnerId,
-          name: cleanName,
-          phone: formattedPhone,
-          phoneNumber: formattedPhone,
-          email: newPartner.email.trim() || `${cleanPhone}@partner.inishacityservice.com`,
-          temporaryPassword: rawPassword,
-          skills: skillsArray,
-          rating: 5.0,
-          isApproved: true,
-          isOnline: false,
-          walletBalance: 0,
-          createdAt: Date.now(),
-        }).catch((fsErr) => console.warn("Firestore provider save notice:", fsErr?.message)),
-      ];
-
-      await Promise.allSettled(savePromises);
     } catch (err: any) {
       console.error("Create Partner Error:", err);
-      alert("Failed to save partner: " + (err?.message || "Unknown error"));
+      alert("Failed to save partner: " + (err?.response?.data?.message || err?.message || "Unknown error"));
     } finally {
       setIsSubmitting(false);
     }
@@ -229,27 +161,52 @@ export default function AdminProviders() {
   const handleToggleApproval = async (id: string, currentApproval: boolean) => {
     const nextVal = !currentApproval;
     try {
-      await updateDoc(doc(db, "providers", id), { isApproved: nextVal });
-    } catch {
+      await apiClient.put(`/admin/providers/${id}/status`, { isApproved: nextVal });
       setProviders((prev) =>
         prev.map((p) => (p.id === id || p._id === id ? { ...p, isApproved: nextVal } : p))
       );
-    }
-
-    try {
-      await apiClient.put(`/admin/providers/${id}/status`, { isApproved: nextVal });
     } catch {}
   };
 
-  // 5. Delete Provider from Firestore & Backend
+  const handleResetPassword = async (p: ProviderData) => {
+    try {
+      const target = p._id || p.partnerId || p.id || "";
+      const res = await apiClient.put(`/admin/providers/${encodeURIComponent(target)}/reset-password`, {});
+      if (res.data?.temporaryPassword) {
+        setCredModal({
+          name: p.name,
+          loginId: res.data.loginId || p.partnerId,
+          password: res.data.temporaryPassword,
+        });
+      }
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "Failed to reset password");
+    }
+  };
+
+  const handleToggleBlock = async (p: ProviderData) => {
+    try {
+      const target = p._id || p.partnerId || p.id || "";
+      const nextBlocked = !p.isBlocked;
+      await apiClient.put(`/admin/providers/${encodeURIComponent(target)}/block`, { isBlocked: nextBlocked });
+      setProviders((prev) =>
+        prev.map((item) =>
+          item.partnerId === p.partnerId || item._id === p._id ? { ...item, isBlocked: nextBlocked } : item
+        )
+      );
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "Failed to update block status");
+    }
+  };
+
+  // 5. Delete Provider from Backend
   const handleDeleteProvider = async (id: string) => {
     try {
-      await deleteDoc(doc(db, "providers", id));
+      await apiClient.delete(`/admin/providers/${id}`).catch(() => null);
       setProviders((prev) => prev.filter((p) => p.id !== id && p._id !== id));
       setDeleteConfirmId(null);
     } catch (err: any) {
       console.error("Delete Provider Error:", err);
-      setProviders((prev) => prev.filter((p) => p.id !== id && p._id !== id));
       setDeleteConfirmId(null);
     }
   };
@@ -403,7 +360,24 @@ export default function AdminProviders() {
                           </span>
                         </td>
                         <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-2">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleResetPassword(p)}
+                              className="px-2.5 py-1.5 rounded-xl font-bold text-xs bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition"
+                              title="Reset Temporary Password"
+                            >
+                              Reset Pass
+                            </button>
+                            <button
+                              onClick={() => handleToggleBlock(p)}
+                              className={`px-2.5 py-1.5 rounded-xl font-bold text-xs transition ${
+                                p.isBlocked
+                                  ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                  : "bg-slate-100 text-slate-700 hover:bg-red-50 hover:text-red-700 border border-slate-200"
+                              }`}
+                            >
+                              {p.isBlocked ? "Unblock" : "Block"}
+                            </button>
                             <button
                               onClick={() => handleToggleApproval(provId, isApproved)}
                               className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
@@ -442,6 +416,36 @@ export default function AdminProviders() {
           </div>
         )}
       </div>
+
+      {/* Reset Password Credentials Dialog */}
+      {credModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h4 className="font-black text-base text-slate-900">
+              Temporary Password Issued — {credModal.name}
+            </h4>
+            <p className="text-xs text-slate-500">
+              Share these one-time credentials with the partner. They will be required to change their password upon first login.
+            </p>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs font-mono">
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-sans">Partner Login ID:</span>
+                <span className="font-black text-slate-900">{credModal.loginId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-sans">Temporary Password:</span>
+                <span className="font-black text-red-600">{credModal.password}</span>
+              </div>
+            </div>
+            <button
+              onClick={() => setCredModal(null)}
+              className="w-full py-2.5 bg-slate-900 hover:bg-black text-white font-bold rounded-xl text-xs"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {deleteConfirmId && (

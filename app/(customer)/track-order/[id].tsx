@@ -14,6 +14,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCartStore } from "../../../src/store/useCartStore";
+import { useAuthStore } from "../../../src/store/useAuthStore";
 import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
 import { GeoLocation, StoreOrder, StoreOrderStatus } from "../../../src/types";
 import {
@@ -54,29 +55,54 @@ export default function TrackOrderScreen() {
   const [mapExpanded, setMapExpanded] = useState(false);
 
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
+  const [loadingOrder, setLoadingOrder] = useState(true);
+  const [driverLoc, setDriverLoc] = useState<GeoLocation | null>(null);
+  const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number }>({
+    latitude: 0,
+    longitude: 0,
+  });
 
   useEffect(() => {
     const fetchOrder = async () => {
-      // 1. Seed initial state from local cartStore for zero-flash display
+      // Seed initial state from local cartStore for zero-flash display
       const local = orders.find((o) => o.id === id || o.orderNumber === id);
       if (local) {
         setActiveOrder((prev) => prev || local);
       }
 
-      // 2. Always sync live state from MongoDB backend API
+      // Sync live state strictly from MongoDB backend API
       if (id) {
         try {
           const res = await apiClient.get(`/orders/${id}`);
           if (res.data?.success && res.data.order) {
             const o = res.data.order;
+            const coords = o.deliveryAddress?.coordinates;
+            if (Array.isArray(coords) && coords.length === 2 && Number(coords[1]) && Number(coords[0])) {
+              setCustomerCoords({ latitude: Number(coords[1]), longitude: Number(coords[0]) });
+            }
+            if (
+              o.driverCoords?.latitude &&
+              o.driverCoords?.longitude &&
+              o.driverCoords?.updatedAt &&
+              Date.now() - new Date(o.driverCoords.updatedAt).getTime() <= 15 * 60 * 1000
+            ) {
+              setDriverLoc({
+                latitude: Number(o.driverCoords.latitude),
+                longitude: Number(o.driverCoords.longitude),
+                heading: Number(o.driverCoords.heading || 45),
+                timestamp: new Date(o.driverCoords.updatedAt).getTime(),
+              });
+            } else {
+              setDriverLoc(null);
+            }
             const partnerSrc = o.assignedPartner?.name
               ? o.assignedPartner
               : o.deliveryInfo?.partnerName
               ? {
                   name: o.deliveryInfo.partnerName,
                   phone: o.deliveryInfo.partnerPhone || "",
-                  vehicleNumber: o.deliveryInfo.partnerVehicle || "Verified Delivery Vehicle",
-                  rating: 4.9,
+                  vehicleNumber: o.deliveryInfo.partnerVehicle || "",
+                  rating: o.assignedPartner?.rating,
                 }
               : null;
 
@@ -85,35 +111,32 @@ export default function TrackOrderScreen() {
                   id: partnerSrc.id || partnerSrc.partnerId,
                   name: partnerSrc.name,
                   phone: partnerSrc.phone || "",
-                  vehicleNumber: partnerSrc.vehicleNumber || "Verified Delivery Vehicle",
-                  photoUrl:
-                    partnerSrc.photo ||
-                    partnerSrc.photoUrl ||
-                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
-                  rating: Number(partnerSrc.rating) || 4.9,
+                  vehicleNumber: partnerSrc.vehicleNumber || "",
+                  photoUrl: partnerSrc.photo || partnerSrc.photoUrl || "",
+                  rating: Number(partnerSrc.rating) || 0,
                 }
               : null;
 
             const mappedOrder: StoreOrder = {
               id: o.orderId || o._id || id,
-              orderNumber: o.orderNumber || `IN-STORE-${id.slice(-6)}`,
-              shopId: o.shopId || "shop_store_101",
-              shopName: o.shopName || "Inisha Store & Express Mart",
+              orderNumber: o.orderNumber || id,
+              shopId: o.shopId || "",
+              shopName: o.shopName || "Verified Store",
               items: (o.items || []).map((it: any) => ({
                 product: {
-                  id: it.productId || it.id || "prod_1",
+                  id: it.productId || it.id || "prod",
                   name: it.name || "Item",
-                  price: it.price || 99,
-                  originalPrice: it.originalPrice || it.price || 99,
+                  price: it.price || 0,
+                  originalPrice: it.originalPrice || it.price || 0,
                   discountPercentage: 0,
                   category: "GROCERY",
-                  categoryName: "Daily Grocery",
+                  categoryName: o.shopName || "Store",
                   description: "",
-                  imageUrl: it.imageUrl || "https://images.unsplash.com/photo-1542838132-92c53300491e?w=200&q=80",
+                  imageUrl: it.imageUrl || "",
                   unit: it.variant || "1 Unit",
                   inStock: true,
                   rating: 4.8,
-                  ratingsCount: 50,
+                  ratingsCount: 0,
                   deliveryTimeMins: 15,
                 },
                 quantity: it.quantity || 1,
@@ -123,24 +146,29 @@ export default function TrackOrderScreen() {
               discountAmount: o.pricing?.discount || 0,
               giftWrapFee: o.pricing?.packagingFee || 0,
               totalAmount: o.pricing?.total || 0,
-              status: (o.status as StoreOrderStatus) || "AWAITING_APPROVAL",
+              status: (o.status as StoreOrderStatus) || "PLACED",
               otp: o.deliveryInfo?.deliveryOtp || "",
               isGift: false,
               deliveryAddress: o.deliveryAddress?.street
-                ? `${o.deliveryAddress.street}, ${o.deliveryAddress.city || "Bhagalpur"}`
-                : "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
+                ? [o.deliveryAddress.street, o.deliveryAddress.city].filter(Boolean).join(", ")
+                : "Address on file",
               paymentMethod: o.paymentMethod || "COD",
-              paymentStatus: o.paymentStatus || "PENDING_COD",
+              paymentStatus: o.paymentStatus || "PENDING",
               deliveryPartner: mappedPartner,
-              placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Just now",
-              estimatedDeliveryTime: o.estimatedDeliveryTime || "Waiting for confirmation",
+              placedAt: o.createdAt ? new Date(o.createdAt).toLocaleString() : "Recent",
+              estimatedDeliveryTime: o.promisedDeliveryTime || o.estimatedDeliveryTime || "Waiting for shop confirmation",
             };
             setActiveOrder(mappedOrder);
+            setLoadingOrder(false);
             return;
           }
         } catch (fetchErr) {
           console.warn("Failed to fetch order from API:", fetchErr);
+        } finally {
+          setLoadingOrder(false);
         }
+      } else {
+        setLoadingOrder(false);
       }
 
       // 3. If not found in memory, try searching customer's personal orders list
@@ -199,7 +227,9 @@ export default function TrackOrderScreen() {
               deliveryAddress:
                 typeof match.deliveryAddress === "string"
                   ? match.deliveryAddress
-                  : `${match.deliveryAddress?.street || ""}, ${match.deliveryAddress?.city || "Bhagalpur"}`,
+                  : [match.deliveryAddress?.street, match.deliveryAddress?.city]
+                      .filter(Boolean)
+                      .join(", ") || "Customer Delivery Address",
               paymentMethod: match.paymentMethod || "COD",
               paymentStatus: match.paymentStatus || "PENDING_COD",
               deliveryPartner: mappedPartner,
@@ -215,10 +245,10 @@ export default function TrackOrderScreen() {
 
     fetchOrder();
 
-    // 5-second polling interval to auto-sync latest order status and assigned partner
+    // 15-second fallback polling interval (primary sync via authenticated Socket.io)
     const pollInterval = setInterval(() => {
       fetchOrder();
-    }, 5000);
+    }, 15000);
 
     return () => clearInterval(pollInterval);
   }, [id, orders]);
@@ -228,7 +258,13 @@ export default function TrackOrderScreen() {
     let socketClient: Socket | null = null;
     try {
       const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
-      socketClient = io(socketUrl, { transports: ["websocket"], autoConnect: true });
+      const token = useAuthStore.getState().token;
+      socketClient = io(socketUrl, {
+        auth: token ? { token } : undefined,
+        transports: ["websocket", "polling"],
+        reconnection: true,
+        autoConnect: true,
+      });
 
       const handleOrderUpdate = (newStatus: StoreOrderStatus, assignedPartnerData?: any, deliveryOtp?: string) => {
         setActiveOrder((prev) => {
@@ -270,8 +306,34 @@ export default function TrackOrderScreen() {
         if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
       });
 
+      socketClient.on("order:status-changed", (data: any) => {
+        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
+      });
+
       socketClient.on(`order:${id}:status`, (data: any) => {
         if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
+      });
+
+      socketClient.on("order:location-changed", (data: any) => {
+        if (data?.location?.latitude && data?.location?.longitude) {
+          setDriverLoc({
+            latitude: Number(data.location.latitude),
+            longitude: Number(data.location.longitude),
+            heading: Number(data.location.heading || 45),
+            timestamp: Number(data.location.timestamp || Date.now()),
+          });
+        }
+      });
+
+      socketClient.on("provider:location-changed", (data: any) => {
+        if (data?.location?.latitude && data?.location?.longitude) {
+          setDriverLoc({
+            latitude: Number(data.location.latitude),
+            longitude: Number(data.location.longitude),
+            heading: Number(data.location.heading || 45),
+            timestamp: Number(data.location.timestamp || Date.now()),
+          });
+        }
       });
     } catch {}
 
@@ -282,30 +344,14 @@ export default function TrackOrderScreen() {
 
   const order = activeOrder;
 
-  const [driverLoc, setDriverLoc] = useState<GeoLocation | null>(null);
-
-  const customerCoords = useMemo(() => {
-    return {
-      latitude: 25.6127,
-      longitude: 85.1376,
-    };
-  }, []);
-
-  // Update driver pin ONLY when partner is real and assigned
-  useEffect(() => {
-    if (!order?.deliveryPartner) {
-      setDriverLoc(null);
-      return;
-    }
-
-    // Set static location near customer for the delivery partner
-    setDriverLoc({
-      latitude: customerCoords.latitude - 0.005,
-      longitude: customerCoords.longitude - 0.004,
-      heading: 45,
-      timestamp: Date.now(),
-    });
-  }, [customerCoords, order?.deliveryPartner]);
+  if (loadingOrder && !order) {
+    return (
+      <View style={styles.centerContainer}>
+        <ActivityIndicator size="large" color="#ef4444" />
+        <Text style={[styles.noOrderSubtitle, { marginTop: 12 }]}>Loading live order status...</Text>
+      </View>
+    );
+  }
 
   if (!order) {
     return (
@@ -464,21 +510,23 @@ export default function TrackOrderScreen() {
         </TouchableOpacity>
 
         <View style={styles.orderBadge}>
-          <Text style={styles.orderBadgeText}>{order.orderNumber}</Text>
+          <Text style={styles.orderBadgeText} numberOfLines={1} ellipsizeMode="middle">
+            {order.orderNumber}
+          </Text>
         </View>
 
         <View style={styles.fastPill}>
           <Clock size={12} color="#16a34a" />
-          <Text style={styles.fastPillText}>
+          <Text style={styles.fastPillText} numberOfLines={1}>
             {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
-              ? "Waiting Approval"
-              : order.status === "APPROVED"
+              ? "Pending"
+              : order.status === "APPROVED" || order.status === "ADMIN_APPROVED"
               ? "Approved"
               : order.status === "CANCELLED"
               ? "Cancelled"
               : order.status === "DELIVERED"
               ? "Delivered"
-              : order.estimatedDeliveryTime || "25-30 mins"}
+              : order.estimatedDeliveryTime || "On the way"}
           </Text>
         </View>
       </View>
@@ -499,7 +547,7 @@ export default function TrackOrderScreen() {
               ? "Approved — Assigning Delivery Partner"
               : "Driver is on the way"
           }
-          vehicleNumber={order.deliveryPartner?.vehicleNumber || "Dispatch Vehicle"}
+          vehicleNumber={order.deliveryPartner?.vehicleNumber || ""}
         />
       </View>
 
@@ -918,20 +966,22 @@ const styles = StyleSheet.create({
   },
   topHeader: {
     position: "absolute",
-    left: 20,
-    right: 20,
-    zIndex: 20,
+    left: 16,
+    right: 16,
+    zIndex: 25,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
   backButtonCircle: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
+    flexShrink: 0,
     backgroundColor: "#ffffff",
     borderWidth: 1.5,
     borderColor: "#e2e8f0",
-    borderRadius: 21,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
@@ -941,12 +991,15 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   orderBadge: {
+    flex: 1,
+    minWidth: 0,
     backgroundColor: "#ffffff",
     borderWidth: 1.5,
     borderColor: "#e2e8f0",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 18,
+    alignItems: "center",
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
@@ -954,17 +1007,21 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   orderBadgeText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "900",
     color: "#0f172a",
   },
   fastPill: {
+    flexShrink: 0,
+    maxWidth: 120,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#dcfce7",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#bbf7d0",
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 16,
     gap: 4,
   },
   fastPillText: {

@@ -12,12 +12,15 @@ export interface IProviderProfile extends Document {
   reviewCount: number;
   isOnline: boolean;
   isApproved: boolean;
+  isBlocked?: boolean;
+  mustChangePassword?: boolean;
   currentCoords?: {
     latitude: number;
     longitude: number;
   };
   documents: string[];
   activeBookingId?: string | null;
+  completedJobs: number;
   walletBalance: number;
   createdAt: Date;
   updatedAt: Date;
@@ -73,9 +76,19 @@ const ProviderProfileSchema = new Schema<IProviderProfile>(
       type: Boolean,
       default: true,
     },
+    isBlocked: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: true,
+    },
     currentCoords: {
-      latitude: { type: Number, default: 28.4905 },
-      longitude: { type: Number, default: 77.0815 },
+      latitude: { type: Number },
+      longitude: { type: Number },
+      updatedAt: { type: Date },
     },
     documents: {
       type: [String],
@@ -84,6 +97,10 @@ const ProviderProfileSchema = new Schema<IProviderProfile>(
     activeBookingId: {
       type: String,
       default: null,
+    },
+    completedJobs: {
+      type: Number,
+      default: 0,
     },
     walletBalance: {
       type: Number,

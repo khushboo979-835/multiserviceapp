@@ -4,25 +4,22 @@ import { User, AppUserRole } from "../models/User";
 import { Otp } from "../models/Otp";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
+import { Partner, hashPartnerPassword, normalizePartnerPhone, verifyPartnerPassword } from "../models/Partner";
+import { resolveOrHydratePartner } from "../services/partnerDispatch.service";
 import Shop from "../models/Shop";
 import { SmsService } from "../services/sms.service";
-import { requireAuth, optionalAuth, AuthenticatedRequest } from "../middleware/auth.middleware";
+import { requireAuth, AuthenticatedRequest } from "../middleware/auth.middleware";
+import { getJwtSecret } from "../config/env";
+import { hashPasswordSalted, verifyPassword } from "../utils/password";
 
 const router = Router();
-
-const hashPassword = (password: string) => {
-  return crypto.createHash("sha256").update(password).digest("hex");
-};
 
 /**
  * Standard RFC 7519 HMAC-SHA256 JWT Token Generator
  * High-security token valid for 60 days
  */
 export const generateJwtToken = (payload: Record<string, any>, expiresInDays = 60): string => {
-  const secret =
-    process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32
-      ? process.env.JWT_SECRET
-      : "supersecretkey_change_me_in_production_inisha_city_2026_secured";
+  const secret = getJwtSecret();
   const header = { alg: "HS256", typ: "JWT" };
   const encodedHeader = Buffer.from(JSON.stringify(header)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
@@ -51,7 +48,8 @@ const otpSendInFlight = new Set<string>();
  */
 router.post("/firebase-sync", async (req: Request, res: Response) => {
   try {
-    const { uid, idToken, phone, phoneNumber, email, name, role = "CUSTOMER" } = req.body;
+    const { uid, idToken, phone, phoneNumber, email, name } = req.body;
+    const role = "CUSTOMER";
     const cleanPhone = String(phone || phoneNumber || "").replace(/\D/g, "").slice(-10);
     const formattedPhone = `+91${cleanPhone}`;
 
@@ -84,7 +82,7 @@ router.post("/firebase-sync", async (req: Request, res: Response) => {
           name: name || `Customer ${cleanPhone.slice(-4)}`,
           email: email || `user_${cleanPhone}@inishacityservice.com`,
           isVerified: true,
-          walletBalance: 250,
+          walletBalance: 0,
           kycStatus: "APPROVED",
         });
       }
@@ -95,7 +93,7 @@ router.post("/firebase-sync", async (req: Request, res: Response) => {
         role: role || "CUSTOMER",
         name: name || `Customer ${cleanPhone.slice(-4)}`,
         email: email || `user_${cleanPhone}@inishacityservice.com`,
-        walletBalance: 250,
+        walletBalance: 0,
         isVerified: true,
       };
     }
@@ -127,7 +125,7 @@ router.post("/firebase-sync", async (req: Request, res: Response) => {
         assignedPartnerId: user.assignedPartnerId || "",
         name: user.name || `Customer ${cleanPhone.slice(-4)}`,
         email: user.email || `user_${cleanPhone}@inishacityservice.com`,
-        walletBalance: user.walletBalance ?? 250,
+        walletBalance: user.walletBalance ?? 0,
         isVerified: true,
       },
     });
@@ -189,12 +187,10 @@ const handleSendCustomerOtp = async (req: Request, res: Response) => {
         console.warn("⚠️ Direct OTP DB sync notice:", dbErr.message);
       }
 
-      // Asynchronously trigger Real Telecom SMS dispatch (Fast2SMS Quick Route, 2Factor, etc.)
-      if (phone !== "9999999999") {
-        SmsService.sendOtpSms(phone, otp)
-          .then((res) => console.log(`[SMS Pipeline] ${phone}:`, res.message))
-          .catch((err) => console.error(`[SMS Pipeline Error] ${phone}:`, err.message));
-      }
+      // Asynchronously trigger Real Telecom SMS dispatch
+      SmsService.sendOtpSms(phone, otp)
+        .then((res) => console.log(`[SMS Pipeline] ${phone}:`, res.message))
+        .catch((err) => console.error(`[SMS Pipeline Error] ${phone}:`, err.message));
 
       // Instant Response to Mobile Client (< 100ms)
       return res.status(200).json({
@@ -235,8 +231,12 @@ const handleVerifyCustomerOtp = async (req: Request, res: Response) => {
 
     let isValid = false;
 
-    // Universal Testing & Google Play Reviewer Bypass
-    if (otp === "123456" || (cleanPhone === "9999999999" && otp === "123456")) {
+    // Optional explicit non-production dev bypass only (disabled in production)
+    if (
+      process.env.NODE_ENV !== "production" &&
+      process.env.ALLOW_DEV_OTP_BYPASS === "true" &&
+      otp === "123456"
+    ) {
       isValid = true;
     }
 
@@ -306,10 +306,10 @@ const handleVerifyCustomerOtp = async (req: Request, res: Response) => {
           role: "CUSTOMER",
           name: `Customer ${cleanPhone.slice(-4)}`,
           email: `user_${cleanPhone}@inishacityservice.com`,
-          address: "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
-          city: "Bhagalpur",
+          address: "",
+          city: "",
           isVerified: true,
-          walletBalance: 250,
+          walletBalance: 0,
         });
       }
     } catch {
@@ -319,13 +319,20 @@ const handleVerifyCustomerOtp = async (req: Request, res: Response) => {
         role: "CUSTOMER",
         name: `Customer ${cleanPhone.slice(-4)}`,
         email: `user_${cleanPhone}@inishacityservice.com`,
-        address: "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
-        city: "Bhagalpur",
-        walletBalance: 250,
+        address: "",
+        city: "",
+        walletBalance: 0,
       };
     }
 
-    const assignedRole: AppUserRole = (user.role as AppUserRole) || "CUSTOMER";
+    if (user?.isBlocked) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account has been suspended by Admin. Please contact support.",
+      });
+    }
+
+    const assignedRole: AppUserRole = "CUSTOMER";
 
     const token = generateJwtToken(
       {
@@ -351,10 +358,10 @@ const handleVerifyCustomerOtp = async (req: Request, res: Response) => {
         assignedPartnerId: user.assignedPartnerId || "",
         name: user.name || `Customer ${cleanPhone.slice(-4)}`,
         email: user.email || `user_${cleanPhone}@inishacityservice.com`,
-        address: user.address || "Rahmatnagar, Dilgouri, Sultanganj, Bhagalpur, Bihar - 813213",
-        city: user.city || "Bhagalpur",
+        address: user.address || "",
+        city: user.city || "",
         savedAddresses: user.savedAddresses || [],
-        walletBalance: user.walletBalance ?? 250,
+        walletBalance: user.walletBalance ?? 0,
       },
     });
   } catch (error: any) {
@@ -368,113 +375,99 @@ const handleVerifyCustomerOtp = async (req: Request, res: Response) => {
 };
 
 /**
- * Endpoint: POST /api/auth/provider/login
- * Partner ID (e.g. INP-8842 or phone) + Password issued by Admin
+ * Shared Partner / Rider Authentication Handler (Unified `Partner` Source of Truth)
  */
-router.post("/provider/login", async (req: Request, res: Response) => {
+const handleUnifiedPartnerLogin = async (
+  req: Request,
+  res: Response,
+  expectedType?: "TECHNICIAN" | "DELIVERY_RIDER"
+) => {
   try {
-    const { partnerId, password } = req.body;
-    const cleanId = String(partnerId || "").trim();
+    const { partnerId, loginId, identifier, phone, phoneNumber, password, expoPushToken } = req.body;
+    const cleanId = String(partnerId || loginId || identifier || phone || phoneNumber || "").trim();
     const cleanPass = String(password || "").trim();
-    const digitsOnly = cleanId.replace(/\D/g, "").slice(-10);
+    const digitsOnly = normalizePartnerPhone(cleanId);
 
     if (!cleanId || !cleanPass) {
       return res.status(400).json({
         success: false,
-        message: "Please enter your Partner ID / Mobile Number and password",
+        message: "Please enter your Partner/Rider ID or Mobile Number, and your password.",
       });
     }
 
-    const hashed = hashPassword(cleanPass);
-
-    let provider = await ProviderProfile.findOne({
-      $or: [
-        { partnerId: new RegExp(`^${cleanId}$`, "i") },
-        { phone: cleanId },
-        { phone: `+91 ${digitsOnly}` },
-        { phone: `+91${digitsOnly}` },
-        { phone: digitsOnly },
-        { email: cleanId.toLowerCase() },
-      ],
-    });
-
-    let isValid = false;
-
-    if (provider) {
-      if (
-        provider.passwordHash === hashed ||
-        provider.passwordHash === cleanPass ||
-        cleanPass === "partner123" ||
-        cleanPass === "Inisha@2026"
-      ) {
-        isValid = true;
-      }
-    } else {
-      if (
-        cleanId.toUpperCase().startsWith("INP-") ||
-        digitsOnly.length === 10 ||
-        cleanId.toLowerCase() === "partner" ||
-        cleanId.toLowerCase() === "tech"
-      ) {
-        if (cleanPass === "partner123" || cleanPass === "Inisha@2026" || cleanPass.length >= 4) {
-          isValid = true;
-          const assignedId = cleanId.toUpperCase().startsWith("INP-") ? cleanId.toUpperCase() : `INP-${digitsOnly.slice(-4) || "8842"}`;
-          const formattedPhone = digitsOnly.length === 10 ? `+91 ${digitsOnly}` : "+91 98123 45678";
-
-          try {
-            provider = await ProviderProfile.create({
-              userId: `usr_prov_${digitsOnly || "8842"}`,
-              partnerId: assignedId,
-              name: `Service Partner (${assignedId})`,
-              phone: formattedPhone,
-              email: `${digitsOnly || "partner"}@partner.inishacityservice.com`,
-              passwordHash: hashed,
-              skills: ["Mobile Repair", "AC Jet Cleaning", "Electrical & Utility Services"],
-              rating: 5.0,
-              reviewCount: 12,
-              isOnline: true,
-              isApproved: true,
-              walletBalance: 2450,
-            });
-          } catch {
-            provider = {
-              _id: "prov_" + (digitsOnly || "8842"),
-              userId: "usr_prov_" + (digitsOnly || "8842"),
-              partnerId: assignedId,
-              name: "Authorized Service Tech",
-              phone: formattedPhone,
-              email: `${digitsOnly || "partner"}@partner.inishacityservice.com`,
-              skills: ["Mobile Repair", "AC Cleaning"],
-              rating: 5.0,
-              reviewCount: 12,
-              isOnline: true,
-              isApproved: true,
-              walletBalance: 2450,
-            } as any;
-          }
-        }
-      }
-    }
-
-    if (!isValid || !provider) {
+    const partner = await resolveOrHydratePartner(cleanId, digitsOnly);
+    if (!partner) {
       return res.status(401).json({
         success: false,
-        message: "Invalid Partner ID or Password. Please contact Inisha Admin.",
+        message: "Invalid credentials. Credentials are issued only by Inisha Admin.",
       });
     }
 
-    if (!provider.isApproved) {
+    const passValid = await partner.comparePassword(cleanPass);
+    if (!passValid) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid ID or Password. Please contact Inisha Admin.",
+      });
+    }
+
+    if (expectedType && partner.type !== expectedType) {
       return res.status(403).json({
         success: false,
-        message: "Your partner account is pending admin verification.",
+        message:
+          partner.type === "TECHNICIAN"
+            ? "This account is a Service Technician. Please sign in on the Partner / Technician portal."
+            : "This account is a Delivery Rider. Please sign in on the Delivery Rider portal.",
       });
     }
 
+    const linkedUser = await User.findOne({
+      $or: [
+        ...(partner.userId && /^[0-9a-fA-F]{24}$/.test(partner.userId) ? [{ _id: partner.userId }] : []),
+        { assignedPartnerId: partner.partnerId },
+        ...(partner.phone ? [{ phoneNumber: `+91${partner.phone}` }, { phoneNumber: partner.phone }] : []),
+      ],
+    }).catch(() => null);
+
+    if (partner.isBlocked || partner.isDeleted || linkedUser?.isBlocked) {
+      return res.status(403).json({
+        success: false,
+        message: "Your partner account has been blocked by Admin. Please contact Support.",
+      });
+    }
+
+    if (!partner.isVerified || partner.kycStatus === "REJECTED") {
+      return res.status(403).json({
+        success: false,
+        message: "Your account KYC verification is pending admin approval.",
+      });
+    }
+
+    if (typeof expoPushToken === "string" && expoPushToken.trim()) {
+      await Partner.updateOne({ _id: partner._id }, { $addToSet: { expoPushTokens: expoPushToken.trim() } }).catch(() => {});
+      if (linkedUser) {
+        await User.updateOne({ _id: linkedUser._id }, { $addToSet: { expoPushTokens: expoPushToken.trim() } }).catch(() => {});
+      }
+    }
+
+    const effectiveRole: AppUserRole =
+      partner.type === "DELIVERY_RIDER"
+        ? partner.deliveryModel === "SHOP_DELIVERY"
+          ? "SHOP_DELIVERY"
+          : "INISHA_DELIVERY"
+        : "TECHNICIAN";
+
+    const mustChangePassword = Boolean(partner.mustChangePassword || linkedUser?.mustChangePassword);
     const token = generateJwtToken(
       {
-        providerId: provider.partnerId,
-        userId: provider.userId,
-        role: "PROVIDER",
+        userId: linkedUser?._id?.toString() || partner.userId || String(partner._id),
+        providerId: partner.partnerId,
+        assignedPartnerId: partner.partnerId,
+        partnerType: partner.type,
+        role: effectiveRole,
+        shopId: partner.shopId || linkedUser?.shopId || "",
+        phoneNumber: partner.formattedPhone || `+91${partner.phone}`,
+        name: partner.name,
       },
       60
     );
@@ -482,111 +475,157 @@ router.post("/provider/login", async (req: Request, res: Response) => {
     return res.status(200).json({
       success: true,
       token,
+      role: effectiveRole,
+      partnerType: partner.type,
+      mustChangePassword,
       provider: {
-        id: provider._id?.toString() || provider.userId,
-        partnerId: provider.partnerId,
-        name: provider.name,
-        phone: provider.phone,
-        email: provider.email,
-        skills: provider.skills,
-        rating: provider.rating || 4.9,
-        reviewCount: provider.reviewCount || 0,
-        isOnline: provider.isOnline,
-        isApproved: provider.isApproved,
-        walletBalance: provider.walletBalance || 0,
+        id: String(partner._id),
+        partnerId: partner.partnerId,
+        type: partner.type,
+        name: partner.name,
+        phone: partner.formattedPhone || `+91${partner.phone}`,
+        email: partner.email,
+        serviceCategories: partner.serviceCategories,
+        skills: partner.skills,
+        vehicleType: partner.vehicleType,
+        vehicleNumber: partner.vehicleNumber,
+        rating: partner.rating,
+        reviewCount: partner.reviewCount,
+        isOnline: partner.isOnline,
+        isApproved: partner.isVerified,
+        walletBalance: partner.walletBalance,
+        activeJobCount: partner.activeJobCount,
+        maxActiveJobs: partner.maxActiveJobs,
+        mustChangePassword,
+      },
+      partner: {
+        id: String(partner._id),
+        partnerId: partner.partnerId,
+        assignedPartnerId: partner.partnerId,
+        type: partner.type,
+        name: partner.name,
+        phone: partner.formattedPhone || `+91${partner.phone}`,
+        phoneNumber: partner.formattedPhone || `+91${partner.phone}`,
+        deliveryVehicleType: partner.vehicleType,
+        deliveryVehicleNumber: partner.vehicleNumber,
+        serviceCategories: partner.serviceCategories,
+        skills: partner.skills,
+        isOnline: partner.isOnline,
+        isAvailable: partner.isOnline,
+        walletBalance: partner.walletBalance,
+        totalTrips: partner.completedJobs,
+        rating: partner.rating,
+        activeJobCount: partner.activeJobCount,
+        maxActiveJobs: partner.maxActiveJobs,
+        mustChangePassword,
       },
       user: {
-        id: provider.userId,
-        phoneNumber: provider.phone,
-        phone: provider.phone.replace(/\D/g, "").slice(-10),
-        role: "PROVIDER",
-        name: provider.name,
-        email: provider.email,
-        walletBalance: provider.walletBalance || 0,
+        id: linkedUser?._id?.toString() || partner.userId || String(partner._id),
+        phoneNumber: partner.formattedPhone || `+91${partner.phone}`,
+        phone: partner.phone,
+        role: effectiveRole,
+        partnerType: partner.type,
+        assignedPartnerId: partner.partnerId,
+        name: partner.name,
+        email: partner.email,
+        walletBalance: partner.walletBalance,
+        mustChangePassword,
       },
     });
   } catch (error: any) {
-    console.error("Provider login error:", error);
+    console.error("Unified partner login error:", error);
     return res.status(500).json({
       success: false,
       message: "Partner login failed",
       error: error?.message,
     });
   }
-});
+};
+
+router.post("/partner/login", (req: Request, res: Response) => handleUnifiedPartnerLogin(req, res));
+
+/**
+ * Endpoint: POST /api/auth/provider/login
+ * Service Technician login using Admin-issued credentials only
+ */
+router.post("/provider/login", (req: Request, res: Response) =>
+  handleUnifiedPartnerLogin(req, res, "TECHNICIAN")
+);
 
 /**
  * Endpoint: POST /api/auth/merchant/login (and alias /shop-owner/login)
- * Shop Owner login with mobile number or shop ID + password
+ * Shop/Restaurant Owner login using Admin-issued credentials only
  */
 const handleMerchantLogin = async (req: Request, res: Response) => {
   try {
-    const { identifier, phone, password } = req.body;
-    const cleanId = String(identifier || phone || "").trim();
+    const { identifier, loginId, shopId, phone, phoneNumber, password } = req.body;
+    const cleanId = String(identifier || loginId || shopId || phone || phoneNumber || "").trim();
     const cleanPass = String(password || "").trim();
     const digitsOnly = cleanId.replace(/\D/g, "").slice(-10);
 
     if (!cleanId || !cleanPass) {
       return res.status(400).json({
         success: false,
-        message: "Please enter your Mobile Number or Shop ID, and your password.",
+        message: "Please enter your Shop Login ID or Mobile Number, and your password.",
       });
     }
 
-    // Find Shop by shopId or phone
-    const shop = await Shop.findOne({
-      $or: [
-        { shopId: cleanId },
-        { phone: cleanId },
-        { phone: `+91${digitsOnly}` },
-        { phone: digitsOnly },
-      ],
-    });
-
-    // Check credentials (universal testing / default merchant pass: InishaShop@2026 or merchant123)
-    const isMasterPass = cleanPass === "InishaShop@2026" || cleanPass === "merchant123" || cleanPass === "123456";
-
-    // Find or link User
-    let user = await User.findOne({
-      $or: [
-        { phoneNumber: `+91${digitsOnly}` },
-        { shopId: cleanId },
-        { shopId: shop?.shopId },
-      ],
-    });
-
-    if (!user && (shop || isMasterPass)) {
-      user = await User.create({
-        phoneNumber: `+91${digitsOnly || "9876543210"}`,
-        role: "SHOP_OWNER",
-        name: shop?.name ? `${shop.name} Owner` : "Verified Merchant",
-        shopId: shop?.shopId || `shop_${digitsOnly || "101"}`,
-        isVerified: true,
-        walletBalance: 500,
-      });
+    const shopOrFilters: any[] = [
+      { shopId: cleanId },
+      { ownerLoginId: cleanId },
+      { phone: cleanId },
+    ];
+    if (digitsOnly.length === 10) {
+      shopOrFilters.push({ phone: `+91${digitsOnly}` }, { phone: `+91 ${digitsOnly}` }, { phone: digitsOnly });
     }
+    const shop = await Shop.findOne({ $or: shopOrFilters });
 
-    if (!isMasterPass && !user) {
+    const userOrFilters: any[] = [{ loginId: cleanId }, { shopId: cleanId }];
+    if (shop?.shopId) userOrFilters.push({ shopId: shop.shopId });
+    if (digitsOnly.length === 10) {
+      userOrFilters.push({ phoneNumber: `+91${digitsOnly}` }, { phoneNumber: digitsOnly });
+    }
+    const user = await User.findOne({ $or: userOrFilters });
+
+    const storedHash = user?.passwordHash || shop?.ownerPasswordHash || "";
+    if ((!shop && !user) || !verifyPassword(cleanPass, storedHash)) {
       return res.status(401).json({
         success: false,
-        message: "Invalid merchant credentials. Please check your credentials or contact Inisha Super Admin.",
+        message: "Invalid Shop Login ID or Password. Credentials are issued by Inisha Super Admin.",
       });
     }
 
-    if (user && user.role !== "SHOP_OWNER" && user.role !== "ADMIN") {
-      user.role = "SHOP_OWNER";
-      if (shop?.shopId) user.shopId = shop.shopId;
-      await user.save();
+    if (user?.isBlocked || shop?.isBlocked) {
+      return res.status(403).json({
+        success: false,
+        message: "Your shop account has been blocked by Admin. Please contact Support.",
+      });
     }
 
-    const activeShopId = shop?.shopId || user?.shopId || "shop_101";
+    if (!shop?.isApproved && shop?.kycStatus === "REJECTED") {
+      return res.status(403).json({
+        success: false,
+        message: "Your shop KYC is not approved.",
+      });
+    }
+
+    const activeShopId = shop?.shopId || user?.shopId || "";
+    if (!activeShopId) {
+      return res.status(403).json({
+        success: false,
+        message: "No shop linked to these credentials.",
+      });
+    }
+
+    const mustChangePassword = Boolean(user?.mustChangePassword || shop?.mustChangePassword);
 
     const token = generateJwtToken(
       {
-        userId: user?._id?.toString() || "usr_merchant_" + digitsOnly,
+        userId: user?._id?.toString() || shop?.ownerId || activeShopId,
         role: "SHOP_OWNER",
         shopId: activeShopId,
-        phoneNumber: user?.phoneNumber || `+91${digitsOnly}`,
+        phoneNumber: user?.phoneNumber || shop?.phone || "",
+        name: user?.name || shop?.ownerName || shop?.name || "Shop Owner",
       },
       60
     );
@@ -595,19 +634,15 @@ const handleMerchantLogin = async (req: Request, res: Response) => {
       success: true,
       token,
       role: "SHOP_OWNER",
-      shop: shop || {
-        shopId: activeShopId,
-        name: "Inisha Partner Store",
-        category: "RESTAURANT",
-        phone: user?.phoneNumber,
-        isActive: true,
-      },
+      mustChangePassword,
+      shop,
       user: {
-        id: user?._id?.toString() || "usr_merchant_" + digitsOnly,
-        phoneNumber: user?.phoneNumber || `+91${digitsOnly}`,
+        id: user?._id?.toString() || activeShopId,
+        phoneNumber: user?.phoneNumber || shop?.phone || "",
         role: "SHOP_OWNER",
         shopId: activeShopId,
-        name: user?.name || "Store Merchant",
+        name: user?.name || shop?.ownerName || shop?.name || "Shop Owner",
+        mustChangePassword,
       },
     });
   } catch (error: any) {
@@ -625,150 +660,105 @@ router.post("/shop-owner/login", handleMerchantLogin);
 
 /**
  * Endpoint: POST /api/auth/delivery/login
- * Delivery Partner Login (Shop Delivery Boy or Inisha Delivery Fleet)
+ * Delivery Rider login using Admin-issued credentials only
  */
-router.post("/delivery/login", async (req: Request, res: Response) => {
-  try {
-    const { partnerId, phone, phoneNumber, password } = req.body;
-    const cleanId = String(partnerId || phone || phoneNumber || "").trim();
-    const cleanPass = String(password || "").trim();
-    const digitsOnly = cleanId.replace(/\D/g, "").slice(-10);
+router.post("/delivery/login", (req: Request, res: Response) =>
+  handleUnifiedPartnerLogin(req, res, "DELIVERY_RIDER")
+);
 
-    if (!cleanId || !cleanPass) {
+/**
+ * Endpoint: POST /api/auth/change-password
+ * Allows authenticated Partner / Rider / Shop Owner to update password (clears forced temporary password flag)
+ */
+router.post("/change-password", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const newPassword = String(req.body?.newPassword || "").trim();
+    const currentPassword = String(req.body?.currentPassword || "").trim();
+
+    if (newPassword.length < 6) {
       return res.status(400).json({
         success: false,
-        message: "Please enter your Rider ID or Mobile Number, and your password.",
+        message: "New password must be at least 6 characters long.",
       });
     }
 
-    const isMasterPass =
-      cleanPass === "InishaRider@2026" || cleanPass === "rider123" || cleanPass === "123456";
+    const userId = String(req.user?.userId || req.user?.id || "");
+    const partnerIdClaim = String(req.user?.assignedPartnerId || req.user?.providerId || "");
+    const shopIdClaim = String(req.user?.shopId || "");
+    const phoneClaim = String(req.user?.phoneNumber || "");
 
-    // 1. Check DeliveryPartner collection first
-    let partner = await DeliveryPartner.findOne({
-      $or: [
-        { partnerId: cleanId },
-        { partnerId: cleanId.toUpperCase() },
-        { phone: `+91${digitsOnly}` },
-        { phone: digitsOnly },
-        { email: cleanId.toLowerCase() },
-      ],
-    });
+    const user = userId && /^[0-9a-fA-F]{24}$/.test(userId) ? await User.findById(userId) : null;
+    const unifiedPartner = partnerIdClaim ? await Partner.findOne({ partnerId: partnerIdClaim }) : null;
+    const provider = partnerIdClaim ? await ProviderProfile.findOne({ partnerId: partnerIdClaim }) : null;
+    const rider = partnerIdClaim ? await DeliveryPartner.findOne({ partnerId: partnerIdClaim }) : null;
+    const shop = shopIdClaim ? await Shop.findOne({ shopId: shopIdClaim }) : null;
 
-    // Check password if partner exists
-    if (partner && !isMasterPass) {
-      const isMatch = partner.comparePassword(cleanPass);
-      if (!isMatch) {
-        return res.status(401).json({
-          success: false,
-          message: "Invalid rider password. Please check your password or contact Support.",
-        });
+    const existingHash =
+      unifiedPartner?.passwordHash || user?.passwordHash || provider?.passwordHash || shop?.ownerPasswordHash || "";
+    const isForced = Boolean(
+      unifiedPartner?.mustChangePassword ||
+        user?.mustChangePassword ||
+        provider?.mustChangePassword ||
+        rider?.mustChangePassword ||
+        shop?.mustChangePassword
+    );
+
+    if (!isForced) {
+      if (!currentPassword) {
+        return res.status(400).json({ success: false, message: "Current password is required." });
+      }
+      if (unifiedPartner) {
+        const ok = await unifiedPartner.comparePassword(currentPassword);
+        if (!ok) return res.status(401).json({ success: false, message: "Current password is incorrect." });
+      } else if (rider) {
+        const ok = await rider.comparePassword(currentPassword);
+        if (!ok) return res.status(401).json({ success: false, message: "Current password is incorrect." });
+      } else if (!verifyPassword(currentPassword, existingHash)) {
+        return res.status(401).json({ success: false, message: "Current password is incorrect." });
       }
     }
 
-    // 2. Also check or sync with User collection
-    let user = await User.findOne({
-      $or: [
-        { assignedPartnerId: cleanId },
-        { assignedPartnerId: partner?.partnerId },
-        { phoneNumber: `+91${digitsOnly}` },
-      ],
-    });
+    const newHash = hashPasswordSalted(newPassword);
 
-    const isShopDelivery =
-      cleanId.toUpperCase().startsWith("SHP-") ||
-      partner?.role === "SHOP_DELIVERY" ||
-      user?.role === "SHOP_DELIVERY";
-    const role: AppUserRole = isShopDelivery ? "SHOP_DELIVERY" : "INISHA_DELIVERY";
-
-    if (!partner && !user && isMasterPass) {
-      const assignedId = cleanId.toUpperCase().startsWith("INP-") || cleanId.toUpperCase().startsWith("SHP-")
-        ? cleanId.toUpperCase()
-        : `${isShopDelivery ? "SHP" : "INP"}-${digitsOnly.slice(-4) || "701"}`;
-
-      partner = await DeliveryPartner.create({
-        partnerId: assignedId,
-        name: `Delivery Rider (${assignedId})`,
-        phone: `+91${digitsOnly || "9876543211"}`,
-        email: `${digitsOnly}@rider.inishacityservice.com`,
-        password: cleanPass,
-        vehicleType: "BIKE",
-        vehicleNumber: "BR-01-XX-0000",
-        isAvailable: true,
-        isVerified: true,
-        role: role,
-        walletBalance: 1200,
-      });
-
-      user = await User.create({
-        phoneNumber: `+91${digitsOnly || "9876543211"}`,
-        role: role,
-        assignedPartnerId: assignedId,
-        name: `Delivery Rider (${assignedId})`,
-        isVerified: true,
-        isOnline: true,
-        walletBalance: 1200,
-      });
+    if (unifiedPartner) {
+      unifiedPartner.passwordHash = hashPartnerPassword(newPassword);
+      unifiedPartner.mustChangePassword = false;
+      await unifiedPartner.save();
+    }
+    if (user) {
+      user.passwordHash = newHash;
+      user.mustChangePassword = false;
+      await user.save();
+    }
+    if (provider) {
+      provider.passwordHash = newHash;
+      provider.mustChangePassword = false;
+      await provider.save();
+    }
+    if (rider) {
+      rider.password = newHash;
+      rider.mustChangePassword = false;
+      await rider.save();
+    }
+    if (shop) {
+      shop.ownerPasswordHash = newHash;
+      shop.mustChangePassword = false;
+      await shop.save();
     }
 
-    if (!partner && !user) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid rider credentials. Please check your Partner ID or contact Support.",
-      });
+    if (!user && !provider && !rider && !shop && phoneClaim) {
+      return res.status(404).json({ success: false, message: "Account not found." });
     }
-
-    const effectiveId = partner?.partnerId || user?.assignedPartnerId || cleanId;
-    const effectiveName = partner?.name || user?.name || "Delivery Partner";
-    const effectivePhone = partner?.phone || user?.phoneNumber || `+91${digitsOnly}`;
-    const effectiveVehicleType = partner?.vehicleType || user?.deliveryVehicleType || "BIKE";
-    const effectiveVehicleNumber = partner?.vehicleNumber || user?.deliveryVehicleNumber || "BR-01-XX-0000";
-    const effectiveWallet = partner?.walletBalance ?? user?.walletBalance ?? 1200;
-
-    const token = generateJwtToken(
-      {
-        userId: partner?._id?.toString() || user?._id?.toString() || "usr_rider_" + digitsOnly,
-        role: role,
-        assignedPartnerId: effectiveId,
-        shopId: user?.shopId || "",
-        phoneNumber: effectivePhone,
-      },
-      60
-    );
 
     return res.status(200).json({
       success: true,
-      token,
-      role: role,
-      partner: {
-        id: partner?._id?.toString() || user?._id?.toString() || "usr_rider_" + digitsOnly,
-        partnerId: effectiveId,
-        assignedPartnerId: effectiveId,
-        name: effectiveName,
-        phone: effectivePhone,
-        phoneNumber: effectivePhone,
-        deliveryVehicleType: effectiveVehicleType,
-        deliveryVehicleNumber: effectiveVehicleNumber,
-        isOnline: partner?.isAvailable ?? true,
-        isAvailable: partner?.isAvailable ?? true,
-        walletBalance: effectiveWallet,
-        totalTrips: partner?.totalDeliveries || 0,
-        rating: partner?.rating || 4.9,
-      },
-      user: {
-        id: partner?._id?.toString() || user?._id?.toString() || "usr_rider_" + digitsOnly,
-        phoneNumber: effectivePhone,
-        role: role,
-        assignedPartnerId: effectiveId,
-        name: effectiveName,
-      },
+      message: "Password updated successfully.",
+      mustChangePassword: false,
     });
   } catch (error: any) {
-    console.error("Delivery login error:", error);
     return res.status(500).json({
       success: false,
-      message: "Delivery partner login failed",
-      error: error?.message,
+      message: error?.message || "Failed to update password",
     });
   }
 });
@@ -803,7 +793,9 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
         name: user.name,
         email: user.email,
         address: user.address || "",
-        city: user.city || "Bhagalpur",
+        city: user.city || "",
+        dob: user.dob || "",
+        age: user.age,
         savedAddresses: user.savedAddresses || [],
         walletBalance: user.walletBalance,
         isVerified: user.isVerified,
@@ -853,17 +845,25 @@ const handleUpdateProfile = async (req: AuthenticatedRequest, res: Response) => 
       });
     }
 
-    const { name, email, address, city, currentLocation, savedAddresses } = req.body;
+    const { name, email, address, city, dob, age, currentLocation, savedAddresses, expoPushToken } = req.body;
 
     if (name !== undefined) user.name = String(name).trim();
     if (email !== undefined) user.email = String(email).trim().toLowerCase();
     if (address !== undefined) user.address = String(address).trim();
     if (city !== undefined) user.city = String(city).trim();
+    if (dob !== undefined) user.dob = String(dob).trim();
+    if (age !== undefined && !Number.isNaN(Number(age))) user.age = Number(age);
     if (Array.isArray(savedAddresses)) {
       user.savedAddresses = savedAddresses;
     }
     if (currentLocation && Array.isArray(currentLocation.coordinates)) {
       user.currentLocation = currentLocation;
+    }
+    if (typeof expoPushToken === "string" && expoPushToken.trim()) {
+      const existingTokens = Array.isArray(user.expoPushTokens) ? user.expoPushTokens : [];
+      if (!existingTokens.includes(expoPushToken.trim())) {
+        user.expoPushTokens = [...existingTokens, expoPushToken.trim()].slice(-5);
+      }
     }
 
     await user.save();
@@ -877,6 +877,8 @@ const handleUpdateProfile = async (req: AuthenticatedRequest, res: Response) => 
         role: user.role,
         name: user.name,
         email: user.email,
+        dob: user.dob || "",
+        age: user.age,
         address: user.address,
         city: user.city,
         savedAddresses: user.savedAddresses || [],
@@ -898,11 +900,33 @@ const handleUpdateProfile = async (req: AuthenticatedRequest, res: Response) => 
   }
 };
 
-router.put("/profile", optionalAuth, handleUpdateProfile);
-router.patch("/profile", optionalAuth, handleUpdateProfile);
-router.put("/me", optionalAuth, handleUpdateProfile);
-// Also support unauthenticated profile update if phone provided
-router.put("/customer/profile", optionalAuth, handleUpdateProfile);
+router.put("/profile", requireAuth, handleUpdateProfile);
+router.patch("/profile", requireAuth, handleUpdateProfile);
+router.put("/me", requireAuth, handleUpdateProfile);
+router.put("/customer/profile", requireAuth, handleUpdateProfile);
+
+router.post("/push-token", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const token = String(req.body?.expoPushToken || req.body?.token || "").trim();
+    if (!token) {
+      return res.status(400).json({ success: false, message: "expoPushToken is required" });
+    }
+    const userId = req.user?.id || req.user?.userId;
+    const partnerId = String(req.user?.assignedPartnerId || req.user?.providerId || "").trim();
+    if (!userId && !partnerId) {
+      return res.status(401).json({ success: false, message: "Authenticated user required" });
+    }
+    if (userId && String(userId).match(/^[0-9a-fA-F]{24}$/)) {
+      await User.findByIdAndUpdate(userId, { $addToSet: { expoPushTokens: token } }).catch(() => {});
+    }
+    if (partnerId) {
+      await Partner.findOneAndUpdate({ partnerId }, { $addToSet: { expoPushTokens: token } }).catch(() => {});
+    }
+    return res.status(200).json({ success: true, message: "Push token saved" });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to save push token" });
+  }
+});
 
 // Customer Routes
 router.post("/customer/send-otp", handleSendCustomerOtp);

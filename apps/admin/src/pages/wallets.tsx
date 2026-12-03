@@ -17,18 +17,6 @@ import {
   AlertCircle,
   FileSpreadsheet,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  doc,
-  updateDoc,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface PayoutRequest {
@@ -55,50 +43,32 @@ export default function WalletAndPayoutsPage() {
   const [utrInput, setUtrInput] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const unsubRef = useRef<Unsubscribe | null>(null);
-  // 1. Fast On-Demand Payouts Loader (Eliminates continuous channel ping loops)
   const fetchPayouts = async () => {
     try {
-      const snap = await getDocs(query(collection(db, "withdrawals"), orderBy("requestedAt", "desc"), limit(50)));
-      const list: PayoutRequest[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          partnerId: d.partnerId || d.providerId || "INP-0000",
-          partnerName: d.partnerName || d.providerName || "Service Partner",
-          partnerPhone: d.partnerPhone || d.providerPhone || "",
-          amount: Number(d.amount || 0),
-          upiId: d.upiId || d.payoutDetails?.upiId || "UPI",
-          status: d.status || "PENDING",
-          utrNumber: d.utrNumber || d.referenceId,
-          requestedAt: d.requestedAt?.toMillis ? d.requestedAt.toMillis() : d.requestedAt || Date.now(),
-          processedAt: d.processedAt,
-        });
-      });
-
-      if (list.length > 0) {
-        setPayouts(list);
-        setLoading(false);
+      setLoading(true);
+      const res = await apiClient.get("/admin/payouts");
+      if (res.data?.success && Array.isArray(res.data?.payouts)) {
+        const mapped: PayoutRequest[] = res.data.payouts.map((p: any) => ({
+          id: p.requestId || p._id,
+          partnerId: p.recipientId || p.userId || "PARTNER",
+          partnerName: p.recipientName || p.name || p.recipientRole || "Partner",
+          partnerPhone: p.phone || "",
+          amount: Number(p.amount || 0),
+          upiId: p.bankDetails?.upiId || p.bankDetails?.accountNumber || "Bank / UPI",
+          bankAccount: p.bankDetails?.accountNumber,
+          ifsc: p.bankDetails?.ifscCode,
+          status: p.status || "PENDING",
+          utrNumber: p.utrNumber,
+          requestedAt: p.createdAt ? new Date(p.createdAt).getTime() : Date.now(),
+          processedAt: p.processedAt,
+        }));
+        setPayouts(mapped);
       } else {
-        await fetchBackendPayouts();
+        setPayouts([]);
       }
     } catch (e) {
-      console.warn("Firestore payouts fallback:", e);
-      await fetchBackendPayouts();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchBackendPayouts = async () => {
-    try {
-      const res = await apiClient.get("/admin/withdrawals");
-      if (res.data?.withdrawals && res.data.withdrawals.length > 0) {
-        setPayouts(res.data.withdrawals);
-      }
-    } catch (e) {
-      console.warn("Backend payouts error:", e);
+      console.warn("Primary /admin/payouts fetch warning:", e);
+      setPayouts([]);
     } finally {
       setLoading(false);
     }
@@ -108,18 +78,16 @@ export default function WalletAndPayoutsPage() {
     fetchPayouts();
   }, []);
 
-  // Process Payout Action
+  // Process Payout Action strictly via MongoDB backend
   const handleProcessPayout = async (status: "PAID" | "REJECTED") => {
     if (!selectedPayout) return;
     setIsProcessing(true);
 
     try {
       const finalUtr = status === "PAID" ? utrInput || `UPI-${Date.now().toString().slice(-8)}` : undefined;
-
-      await updateDoc(doc(db, "withdrawals", selectedPayout.id), {
+      await apiClient.put(`/admin/payouts/${selectedPayout.id}`, {
         status,
         utrNumber: finalUtr,
-        processedAt: Date.now(),
       });
 
       setPayouts((prev) =>

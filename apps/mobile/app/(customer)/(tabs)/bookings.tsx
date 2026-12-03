@@ -6,8 +6,6 @@ import { Calendar, Clock, ArrowRight, RefreshCw } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import BrandLogo from "../../../src/components/common/BrandLogo";
-import { db } from "../../../src/config/firebase";
-import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
 import { apiClient } from "../../../src/api/apiClient";
 
 export default function BookingsScreen() {
@@ -17,7 +15,7 @@ export default function BookingsScreen() {
   const { user } = useAuthStore();
   const [liveBookings, setLiveBookings] = useState<any[]>([]);
 
-  // Fetch user-isolated bookings from backend & real-time Firestore sync
+  // Fetch user-isolated bookings strictly from MongoDB backend
   useEffect(() => {
     if (!user) {
       setLiveBookings([]);
@@ -42,40 +40,8 @@ export default function BookingsScreen() {
     };
 
     fetchMyBookings();
-
-    // Real-time Firestore sync strictly isolated to this authenticated user
-    const cleanUserPhone = (user?.phoneNumber || "").replace(/\D/g, "").slice(-10);
-    const userId = user?.id;
-    if (!cleanUserPhone && !userId) return;
-
-    try {
-      const q = query(collection(db, "bookings"), orderBy("createdAt", "desc"));
-      const unsub = onSnapshot(q, (snapshot) => {
-        const list: any[] = [];
-
-        snapshot.forEach((docSnap) => {
-          const d = docSnap.data();
-          const dPhone = (d.customerPhone || "").replace(/\D/g, "").slice(-10);
-          const isMyBooking =
-            (userId && (d.customerId === userId || d.userId === userId)) ||
-            (cleanUserPhone && dPhone === cleanUserPhone);
-
-          if (isMyBooking) {
-            list.push({
-              id: docSnap.id,
-              ...d,
-            });
-          }
-        });
-
-        if (list.length > 0) {
-          setLiveBookings(list);
-          setBookingHistory(list);
-        }
-      });
-
-      return () => unsub();
-    } catch {}
+    const poll = setInterval(fetchMyBookings, 15000);
+    return () => clearInterval(poll);
   }, [user]);
 
   // Deduplicate bookings by ID so keys are strictly unique

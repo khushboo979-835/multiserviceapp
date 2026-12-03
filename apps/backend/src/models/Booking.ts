@@ -5,11 +5,14 @@ export interface IBooking extends Document {
   bookingId?: string;
   serviceTitle?: string;
   serviceName?: string;
+  categoryName?: string;
   userId: mongoose.Types.ObjectId;
   customerId: string;
   customerName: string;
   customerPhone: string;
   providerId?: string;
+  providerProfileId?: string;
+  deliveryPartnerId?: string;
   providerName?: string;
   providerPhone?: string;
   providerVehicle?: string;
@@ -42,6 +45,8 @@ export interface IBooking extends Document {
   assignedPartner?: {
     id?: string;
     partnerId?: string;
+    providerProfileId?: string;
+    deliveryPartnerId?: string;
     name: string;
     phone: string;
     vehicleType?: string;
@@ -62,6 +67,7 @@ export interface IBooking extends Document {
   paymentStatus: "PENDING" | "UNDER_REVIEW" | "SUCCESS" | "FAILED" | "REFUNDED";
   utrNumber?: string;
   transactionId?: string;
+  idempotencyKey?: string;
   pricing: {
     basePrice: number;
     tax: number;
@@ -74,6 +80,11 @@ export interface IBooking extends Document {
   timeline: {
     status: string;
     timestamp: Date;
+    by?: {
+      role: string;
+      id?: string;
+      name?: string;
+    };
     note?: string;
   }[];
   scheduledDate: string;
@@ -97,6 +108,10 @@ const BookingSchema = new Schema<IBooking>(
       type: String,
       default: "",
     },
+    categoryName: {
+      type: String,
+      default: "",
+    },
     userId: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -117,6 +132,16 @@ const BookingSchema = new Schema<IBooking>(
       required: true,
     },
     providerId: {
+      type: String,
+      index: true,
+      default: null,
+    },
+    providerProfileId: {
+      type: String,
+      index: true,
+      default: null,
+    },
+    deliveryPartnerId: {
       type: String,
       index: true,
       default: null,
@@ -182,6 +207,8 @@ const BookingSchema = new Schema<IBooking>(
     assignedPartner: {
       id: { type: String, default: null },
       partnerId: { type: String, default: null },
+      providerProfileId: { type: String, default: null },
+      deliveryPartnerId: { type: String, default: null },
       name: { type: String, default: null },
       phone: { type: String, default: null },
       vehicleType: { type: String, default: null },
@@ -215,6 +242,7 @@ const BookingSchema = new Schema<IBooking>(
     },
     utrNumber: String,
     transactionId: String,
+    idempotencyKey: { type: String, unique: true, sparse: true, index: true },
     pricing: {
       basePrice: { type: Number, required: true },
       tax: { type: Number, required: true },
@@ -228,6 +256,11 @@ const BookingSchema = new Schema<IBooking>(
       {
         status: { type: String, required: true },
         timestamp: { type: Date, default: Date.now },
+        by: {
+          role: { type: String, default: "SYSTEM" },
+          id: { type: String, default: "" },
+          name: { type: String, default: "" },
+        },
         note: String,
       },
     ],

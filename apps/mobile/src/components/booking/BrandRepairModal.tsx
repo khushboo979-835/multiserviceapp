@@ -55,6 +55,8 @@ export default function BrandRepairModal({
   const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
   const [customProblem, setCustomProblem] = useState<string>("");
   const [customerAddress, setCustomerAddress] = useState<string>("");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH_AFTER_SERVICE" | "UPI">("CASH_AFTER_SERVICE");
+  const [scheduledTime, setScheduledTime] = useState<string>("Within 60 Minutes");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Fetch dynamic brand repairs from backend if available
@@ -204,6 +206,11 @@ export default function BrandRepairModal({
       return;
     }
 
+    if (!customerAddress.trim()) {
+      Alert.alert("Address Required", "Please enter your doorstep address so our technician can reach you.");
+      return;
+    }
+
     setIsSubmitting(true);
 
     const brandName = activeBrand?.name || (activeBrand as any)?.brandName || selectedBrandName || "Smartphone";
@@ -213,16 +220,19 @@ export default function BrandRepairModal({
       selectedIssues: selectedIssues.length > 0 ? selectedIssues : ["Doorstep Mobile Inspection & Repair"],
       customProblem: customProblem.trim(),
       totalAmount,
+      paymentMethod,
       userId: user.id || (user as any)._id,
       customerName: user.name || `Customer ${user.phoneNumber?.slice(-4) || ""}`,
       customerPhone: user.phoneNumber,
-      address: customerAddress || "Doorstep Address",
+      address: customerAddress.trim(),
+      latitude: 25.5941,
+      longitude: 85.1376,
       scheduledDate: new Date().toISOString().split("T")[0],
-      scheduledTime: "Within 60 Minutes",
+      scheduledTime,
     };
 
     try {
-      const response = await apiClient.post("/bookings/repair", payload, { timeout: 8000 });
+      const response = await apiClient.post("/bookings/repair", payload, { timeout: 12000 });
       const createdBooking = response.data?.booking;
       const bookingId = String(createdBooking?.bookingId || createdBooking?._id || `rep_${Date.now()}`);
       useBookingStore.getState().setActiveBooking({
@@ -236,12 +246,14 @@ export default function BrandRepairModal({
         serviceName: `Mobile Repair (${brandName} ${selectedModel})`,
         serviceTitle: `Mobile Repair (${brandName} ${selectedModel})`,
         status: "AWAITING_APPROVAL",
+        paymentMethod,
+        paymentStatus: paymentMethod === "UPI" ? "UNDER_REVIEW" : "PENDING",
         otp: "",
         providerId: null,
         providerName: null,
         assignedPartner: null,
         pricing: { basePrice: totalAmount, addonsTotal: 0, finalAmount: totalAmount },
-        address: { formattedAddress: payload.address, latitude: 25.2425, longitude: 86.7438 },
+        address: { formattedAddress: payload.address, latitude: payload.latitude, longitude: payload.longitude },
         scheduledDate: payload.scheduledDate,
         scheduledTime: payload.scheduledTime,
         createdAt: Date.now(),
@@ -415,9 +427,93 @@ export default function BrandRepairModal({
                 style={styles.addressInput}
                 value={customerAddress}
                 onChangeText={setCustomerAddress}
-                placeholder="Enter doorstep delivery address"
+                placeholder="Enter doorstep delivery address (House No, Street, Landmark)"
                 placeholderTextColor="#94a3b8"
               />
+            </View>
+          </View>
+
+          {/* Time Slot & Payment Method */}
+          <View style={styles.sectionContainer}>
+            <Text style={styles.sectionHeading}>6. Visit Slot & Payment Method</Text>
+            <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+              {["Within 60 Minutes", "Today 2-5 PM", "Tomorrow 10 AM"].map((slot) => (
+                <TouchableOpacity
+                  key={slot}
+                  onPress={() => setScheduledTime(slot)}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 8,
+                    paddingHorizontal: 6,
+                    borderRadius: 10,
+                    borderWidth: 1.5,
+                    borderColor: scheduledTime === slot ? "#dc2626" : "#e2e8f0",
+                    backgroundColor: scheduledTime === slot ? "#fef2f2" : "#f8fafc",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: "700",
+                      color: scheduledTime === slot ? "#dc2626" : "#475569",
+                    }}
+                    numberOfLines={1}
+                  >
+                    {slot}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity
+                onPress={() => setPaymentMethod("CASH_AFTER_SERVICE")}
+                style={{
+                  flex: 1,
+                  paddingVertical: 11,
+                  paddingHorizontal: 10,
+                  borderRadius: 12,
+                  borderWidth: 1.5,
+                  borderColor: paymentMethod === "CASH_AFTER_SERVICE" ? "#16a34a" : "#e2e8f0",
+                  backgroundColor: paymentMethod === "CASH_AFTER_SERVICE" ? "#f0fdf4" : "#f8fafc",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "800",
+                    color: paymentMethod === "CASH_AFTER_SERVICE" ? "#15803d" : "#475569",
+                  }}
+                >
+                  Pay After Service (Cash)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setPaymentMethod("UPI")}
+                style={{
+                  flex: 1,
+                  paddingVertical: 11,
+                  paddingHorizontal: 10,
+                  borderRadius: 12,
+                  borderWidth: 1.5,
+                  borderColor: paymentMethod === "UPI" ? "#dc2626" : "#e2e8f0",
+                  backgroundColor: paymentMethod === "UPI" ? "#fef2f2" : "#f8fafc",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "800",
+                    color: paymentMethod === "UPI" ? "#dc2626" : "#475569",
+                  }}
+                >
+                  Pay via UPI / QR
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
 

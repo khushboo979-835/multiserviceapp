@@ -140,47 +140,39 @@ const DEFAULT_VERIFIED_SHOPS: Shop[] = [
 export default function ShopsDirectoryScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const params = useLocalSearchParams<{ category?: string; query?: string }>();
+  const params = useLocalSearchParams<{ category?: string; vertical?: string; query?: string }>();
 
   const [selectedCategory, setSelectedCategory] = useState<string>(
     params.category ? String(params.category).toUpperCase() : "ALL"
+  );
+  const [selectedVertical, setSelectedVertical] = useState<string>(
+    params.vertical ? String(params.vertical).toUpperCase() : ""
   );
   const [searchQuery, setSearchQuery] = useState<string>(params.query || "");
   const [filterFastDelivery, setFilterFastDelivery] = useState(false);
   const [filterTopRated, setFilterTopRated] = useState(false);
   const [filterOpenOnly, setFilterOpenOnly] = useState(false);
 
-  const [shops, setShops] = useState<Shop[]>(() => {
-    if (params.category && String(params.category).toUpperCase() !== "ALL") {
-      const cat = String(params.category).toUpperCase();
-      const filtered = DEFAULT_VERIFIED_SHOPS.filter(
-        (s) =>
-          s.category === cat ||
-          (cat === "RESTAURANT" && (s.category === "RESTAURANT" || s.category === "SWEETS_BAKERY"))
-      );
-      return filtered.length > 0 ? filtered : DEFAULT_VERIFIED_SHOPS;
-    }
-    return DEFAULT_VERIFIED_SHOPS;
-  });
-  const [loading, setLoading] = useState(false);
+  const [shops, setShops] = useState<Shop[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Sync category param change
+  // Sync category/vertical param change
   useEffect(() => {
     if (params.category) {
       setSelectedCategory(String(params.category).toUpperCase());
     }
-  }, [params.category]);
+    setSelectedVertical(params.vertical ? String(params.vertical).toUpperCase() : "");
+  }, [params.category, params.vertical]);
 
   const fetchShops = async () => {
     try {
-      const url =
-        selectedCategory && selectedCategory !== "ALL"
-          ? `/shops?category=${selectedCategory}&activeOnly=true`
-          : `/shops?activeOnly=true`;
+      const qs = new URLSearchParams({ activeOnly: "true" });
+      if (selectedVertical) qs.set("vertical", selectedVertical);
+      if (selectedCategory && selectedCategory !== "ALL") qs.set("category", selectedCategory);
 
-      const res = await apiClient.get(url, { timeout: 6000 });
-      if (res.data?.success && Array.isArray(res.data.shops) && res.data.shops.length > 0) {
+      const res = await apiClient.get(`/shops?${qs.toString()}`, { timeout: 10000 });
+      if (res.data?.success && Array.isArray(res.data.shops)) {
         setShops(res.data.shops);
       }
     } catch (err: any) {
@@ -193,7 +185,7 @@ export default function ShopsDirectoryScreen() {
 
   useEffect(() => {
     fetchShops();
-  }, [selectedCategory]);
+  }, [selectedCategory, selectedVertical]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -297,7 +289,10 @@ export default function ShopsDirectoryScreen() {
             return (
               <TouchableOpacity
                 key={tab.id}
-                onPress={() => setSelectedCategory(tab.id)}
+                onPress={() => {
+                  setSelectedVertical("");
+                  setSelectedCategory(tab.id);
+                }}
                 style={[
                   styles.categoryPill,
                   isSelected && styles.categoryPillActive,

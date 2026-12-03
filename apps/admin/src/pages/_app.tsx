@@ -36,10 +36,10 @@ import {
   ArrowRight,
   Sparkles,
   Search,
+  Navigation,
 } from "lucide-react";
 import Logo from "../components/Logo";
-import { collection, query, orderBy, limit, onSnapshot } from "firebase/firestore";
-import { db } from "../config/firebase";
+import { io, Socket } from "socket.io-client";
 import apiClient from "../api/apiClient";
 
 export interface LiveAdminAlert {
@@ -104,6 +104,7 @@ export default function App({ Component, pageProps }: AppProps) {
 
   // Real-time notification states
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [socketStatus, setSocketStatus] = useState<"CONNECTED" | "RECONNECTING" | "POLLING">("POLLING");
   const [activeToast, setActiveToast] = useState<LiveAdminAlert | null>(null);
   const [unreadBookings, setUnreadBookings] = useState(0);
   const [unreadOrders, setUnreadOrders] = useState(0);
@@ -118,12 +119,23 @@ export default function App({ Component, pageProps }: AppProps) {
     try {
       const res = await apiClient.get("/admin/notifications").catch(() => null);
       if (res?.data?.success && Array.isArray(res.data.notifications)) {
-        setNotificationsList(res.data.notifications);
-        setUnreadNotifCount(
+        const list = res.data.notifications;
+        setNotificationsList(list);
+        const totalUnread =
           typeof res.data.unreadCount === "number"
             ? res.data.unreadCount
-            : res.data.notifications.filter((n: any) => !n.isRead).length
-        );
+            : list.filter((n: any) => !n.isRead).length;
+        const bkUnread =
+          typeof res.data.bookingUnreadCount === "number"
+            ? res.data.bookingUnreadCount
+            : list.filter((n: any) => !n.isRead && (n.kind === "BOOKING" || (!n.kind && n.type !== "NEW_ORDER" && !String(n.type || "").includes("ORDER")))).length;
+        const ordUnread =
+          typeof res.data.orderUnreadCount === "number"
+            ? res.data.orderUnreadCount
+            : list.filter((n: any) => !n.isRead && (n.kind === "ORDER" || String(n.type || "").includes("ORDER"))).length;
+        setUnreadNotifCount(totalUnread);
+        setUnreadBookings(bkUnread);
+        setUnreadOrders(ordUnread);
       }
     } catch {}
   };
@@ -132,24 +144,26 @@ export default function App({ Component, pageProps }: AppProps) {
     try {
       await apiClient.put("/admin/notifications/mark-all-read").catch(() => null);
       setUnreadNotifCount(0);
+      setUnreadBookings(0);
+      setUnreadOrders(0);
       setNotificationsList((prev) => prev.map((n) => ({ ...n, isRead: true })));
     } catch {}
   };
 
   const handleNotificationClick = async (notif: any) => {
+    const isOrder = notif.kind === "ORDER" || String(notif.type || "").includes("ORDER");
     try {
-      await apiClient.put(`/admin/notifications/${notif._id}/read`).catch(() => null);
-      setNotificationsList((prev) =>
-        prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
-      );
-      setUnreadNotifCount((prev) => Math.max(0, prev - 1));
-      setNotifDropdownOpen(false);
-
-      if (notif.type === "NEW_ORDER") {
-        router.push("/orders");
-      } else {
-        router.push("/bookings");
+      if (!notif.isRead) {
+        await apiClient.put(`/admin/notifications/${notif._id}/read`).catch(() => null);
+        setNotificationsList((prev) =>
+          prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
+        );
+        setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+        if (isOrder) setUnreadOrders((prev) => Math.max(0, prev - 1));
+        else setUnreadBookings((prev) => Math.max(0, prev - 1));
       }
+      setNotifDropdownOpen(false);
+      router.push(notif.link || (isOrder ? "/orders" : "/bookings"));
     } catch {
       setNotifDropdownOpen(false);
     }
@@ -158,7 +172,7 @@ export default function App({ Component, pageProps }: AppProps) {
   useEffect(() => {
     if (authChecked) {
       fetchLiveNotifications();
-      const interval = setInterval(fetchLiveNotifications, 5000);
+      const interval = setInterval(fetchLiveNotifications, 10000);
       return () => clearInterval(interval);
     }
   }, [authChecked]);
@@ -221,105 +235,80 @@ export default function App({ Component, pageProps }: AppProps) {
     return () => clearTimeout(timer);
   }, [activeToast]);
 
-  // Dual Realtime Listeners: Socket.io + Firestore onSnapshot
+  // Realtime Socket.io Listeners with Admin JWT Auth (MongoDB single source of truth)
   useEffect(() => {
     if (!authChecked) return;
 
-    // 1. Socket.io Client
-    let socket: any = null;
+    let socket: Socket | null = null;
     try {
-      const ioClient = require("socket.io-client");
       const socketUrl =
         process.env.NEXT_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
-      socket = ioClient.io(socketUrl, {
+      const adminToken =
+        typeof window !== "undefined" ? localStorage.getItem("admin_token") || "" : "";
+      socket = io(socketUrl, {
+        auth: { token: adminToken },
         transports: ["websocket", "polling"],
         reconnection: true,
         reconnectionDelay: 3000,
       });
 
+      socket.on("connect", () => setSocketStatus("CONNECTED"));
+      socket.on("disconnect", () => setSocketStatus("RECONNECTING"));
+      socket.on("connect_error", () => setSocketStatus("POLLING"));
+
       socket.on("admin:booking:new", (data: any) => {
         if (!data || data.id === lastProcessedBookingIdRef.current) return;
         lastProcessedBookingIdRef.current = data.id || data.bookingId;
+        const refId = data.bookingId || data.id || "";
         triggerLiveAlert({
           id: `alert_bk_${Date.now()}`,
           type: "BOOKING",
-          title: "New Doorstep Service Booking!",
-          bookingOrOrderId: data.bookingId || "BK-NEW",
+          title: "New Doorstep Service Booking",
+          bookingOrOrderId: refId,
           customerName: data.customerName || "Customer",
           customerPhone: data.customerPhone,
-          serviceOrItems: data.service || "Doorstep Service",
+          serviceOrItems: data.serviceTitle || data.serviceName || data.service || "Service Booking",
           amount: Number(data.amount || 0),
           paymentMethod: data.paymentMethod || "CASH_AFTER_SERVICE",
           time: data.time || new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-          link: "/bookings",
+          link: refId ? `/bookings?search=${encodeURIComponent(refId)}` : "/bookings",
           timestamp: Date.now(),
         });
+      });
+
+      socket.on("admin:booking:status", () => {
+        fetchLiveNotifications();
       });
 
       socket.on("admin:order:new", (data: any) => {
         if (!data || data.id === lastProcessedOrderIdRef.current) return;
         lastProcessedOrderIdRef.current = data.id || data.orderId;
+        const refId = data.orderNumber || data.orderId || data.id || "";
         triggerLiveAlert({
           id: `alert_ord_${Date.now()}`,
           type: "ORDER",
-          title: "New Marketplace Store Order!",
-          bookingOrOrderId: data.orderNumber || data.orderId || "ORD-NEW",
+          title: "New Marketplace Store Order",
+          bookingOrOrderId: refId,
           customerName: data.customerName || "Customer",
           customerPhone: data.customerPhone,
           serviceOrItems: data.service || "Store Purchase",
           amount: Number(data.amount || 0),
           paymentMethod: data.paymentMethod || "COD",
           time: data.time || new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-          link: "/orders",
+          link: refId ? `/orders?search=${encodeURIComponent(refId)}` : "/orders",
           timestamp: Date.now(),
         });
+      });
+
+      socket.on("admin:order:status", () => {
+        fetchLiveNotifications();
       });
     } catch (e) {
       console.warn("Socket client setup notice:", e);
     }
 
-    // 2. Redundancy Layer: Firestore Snapshots for instantaneous fallback
-    let unsubBookings: any = null;
-    let isInitialBookingSnapshot = true;
-    try {
-      const qBookings = query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(1));
-      unsubBookings = onSnapshot(qBookings, (snap) => {
-        if (isInitialBookingSnapshot) {
-          isInitialBookingSnapshot = false;
-          if (!snap.empty) {
-            lastProcessedBookingIdRef.current = snap.docs[0].id;
-          }
-          return;
-        }
-        if (!snap.empty) {
-          const doc = snap.docs[0];
-          const d = doc.data();
-          if (doc.id !== lastProcessedBookingIdRef.current) {
-            lastProcessedBookingIdRef.current = doc.id;
-            triggerLiveAlert({
-              id: `alert_fs_bk_${doc.id}`,
-              type: "BOOKING",
-              title: "New Doorstep Service Booking!",
-              bookingOrOrderId: d.bookingId || `BK-${doc.id.slice(-6).toUpperCase()}`,
-              customerName: d.customerName || "Customer",
-              customerPhone: d.customerPhone,
-              serviceOrItems: d.serviceName || d.serviceTitle || "Doorstep Service",
-              amount: Number(d.pricing?.finalAmount || d.amount || 0),
-              paymentMethod: d.paymentMethod || "CASH_AFTER_SERVICE",
-              time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-              link: "/bookings",
-              timestamp: Date.now(),
-            });
-          }
-        }
-      });
-    } catch (fsErr) {
-      console.warn("Firestore realtime fallback notice:", fsErr);
-    }
-
     return () => {
       if (socket) socket.disconnect();
-      if (unsubBookings) unsubBookings();
     };
   }, [authChecked, soundEnabled]);
 
@@ -365,6 +354,7 @@ export default function App({ Component, pageProps }: AppProps) {
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { name: "Local Shops & Vendors", href: "/shops", icon: Store },
     { name: "Marketplace Orders", href: "/orders", icon: ShoppingBag },
+    { name: "Live Orders Map", href: "/live-orders", icon: Navigation },
     { name: "Delivery Fleet", href: "/fleet", icon: Bike },
     { name: "Products & Inventory", href: "/products", icon: Package },
     { name: "Categories & Services", href: "/categories", icon: Layers },
@@ -546,9 +536,31 @@ export default function App({ Component, pageProps }: AppProps) {
             </button>
 
             {/* Realtime Engine Status Indicator */}
-            <div className="hidden sm:flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1 rounded-xl text-[11px] font-bold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Realtime Live</span>
+            <div
+              className={`hidden sm:flex items-center gap-1.5 border px-2.5 py-1 rounded-xl text-[11px] font-bold ${
+                socketStatus === "CONNECTED"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : socketStatus === "RECONNECTING"
+                  ? "bg-amber-50 border-amber-200 text-amber-700"
+                  : "bg-slate-100 border-slate-200 text-slate-600"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  socketStatus === "CONNECTED"
+                    ? "bg-emerald-500 animate-pulse"
+                    : socketStatus === "RECONNECTING"
+                    ? "bg-amber-500 animate-ping"
+                    : "bg-slate-400"
+                }`}
+              />
+              <span>
+                {socketStatus === "CONNECTED"
+                  ? "Socket Live"
+                  : socketStatus === "RECONNECTING"
+                  ? "Reconnecting..."
+                  : "Polling 10s"}
+              </span>
             </div>
 
             {/* Realtime Notification Bell with Red Badge & Dropdown */}
@@ -600,7 +612,10 @@ export default function App({ Component, pageProps }: AppProps) {
                         No notifications yet. New orders and bookings will appear here.
                       </div>
                     ) : (
-                      notificationsList.slice(0, 15).map((n) => (
+                      notificationsList.slice(0, 15).map((n) => {
+                        const isOrderNotif =
+                          n.kind === "ORDER" || String(n.type || "").includes("ORDER");
+                        return (
                         <div
                           key={n._id}
                           onClick={() => handleNotificationClick(n)}
@@ -610,19 +625,19 @@ export default function App({ Component, pageProps }: AppProps) {
                         >
                           <div
                             className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold ${
-                              n.type === "NEW_ORDER"
+                              isOrderNotif
                                 ? "bg-emerald-100 text-emerald-700"
                                 : "bg-blue-100 text-blue-700"
                             }`}
                           >
-                            {n.type === "NEW_ORDER" ? <ShoppingBag size={14} /> : <Briefcase size={14} />}
+                            {isOrderNotif ? <ShoppingBag size={14} /> : <Briefcase size={14} />}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="text-xs font-bold text-slate-900 truncate">
-                              {n.message || `${n.customerName} - ₹${n.amount}`}
+                              {n.message || `${n.customerName || "Customer"}${n.amount ? ` - ₹${n.amount}` : ""}`}
                             </div>
                             <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
-                              <span>Ref: #{n.referenceId}</span>
+                              {n.referenceId && <span>Ref: #{n.referenceId}</span>}
                               {n.createdAt && (
                                 <span>{new Date(n.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
                               )}
@@ -632,7 +647,8 @@ export default function App({ Component, pageProps }: AppProps) {
                             <span className="w-2 h-2 rounded-full bg-red-600 shrink-0 mt-1.5" />
                           )}
                         </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 

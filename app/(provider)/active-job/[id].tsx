@@ -14,7 +14,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Location from "expo-location";
-import { fetchWithTimeout } from "../../../src/api/fetchWithTimeout";
+import { apiClient } from "../../../src/api/apiClient";
 import {
   ArrowLeft,
   Navigation,
@@ -36,16 +36,43 @@ export default function ProviderActiveJobScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [booking, setBooking] = useState({
-    id: id || "bk_884291",
-    customerName: "Amrita Sen",
-    customerPhone: "+91 98765 43210",
-    serviceName: "Doorstep Mobile Screen Repair",
-    address: "Flat 402, DLF Phase 2, Cyber City, Gurugram, Haryana",
-    latitude: 28.4905,
-    longitude: 77.0898,
-    amount: 1599,
+    id: id || "",
+    customerName: "Customer",
+    customerPhone: "",
+    serviceName: "Service Assignment",
+    address: "",
+    latitude: 25.5941,
+    longitude: 85.1376,
+    amount: 0,
+    paymentMethod: "CASH_AFTER_SERVICE",
+    paymentStatus: "PENDING",
     status: "EN_ROUTE" as "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "COMPLETED",
   });
+
+  useEffect(() => {
+    if (!id) return;
+    apiClient
+      .get(`/bookings/${encodeURIComponent(String(id))}`)
+      .then((res) => {
+        const b = res.data?.booking;
+        if (b) {
+          setBooking({
+            id: b.bookingId || b._id || String(id),
+            customerName: b.customerName || "Customer",
+            customerPhone: b.customerPhone || "",
+            serviceName: b.serviceTitle || b.serviceName || "Service Assignment",
+            address: b.selectedAddress?.formattedAddress || b.address || "",
+            latitude: b.selectedAddress?.latitude || 25.5941,
+            longitude: b.selectedAddress?.longitude || 85.1376,
+            amount: Number(b.pricing?.finalAmount ?? b.amount ?? 0),
+            paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
+            paymentStatus: b.paymentStatus || "PENDING",
+            status: (b.status || "EN_ROUTE") as any,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [id]);
 
   const [otp, setOtp] = useState("");
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -66,31 +93,26 @@ export default function ProviderActiveJobScreen() {
           console.warn("Foreground location permission not granted");
           return;
         }
+        await Location.requestBackgroundPermissionsAsync().catch(() => {});
 
         locationSubscription.current = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
-            distanceInterval: 10, // 10 meters
-            timeInterval: 4000, // Every 4 seconds
+            distanceInterval: 10,
+            timeInterval: 6000,
           },
           async (location) => {
             if (!isMounted) return;
             const { latitude, longitude, heading } = location.coords;
 
-            // Broadcast telemetry to backend
+            // Broadcast telemetry to backend with auth token
             try {
-              const API_URL =
-                process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-              await fetch(`${API_URL}/bookings/${id}/telemetry`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  latitude,
-                  longitude,
-                  heading: heading || 0,
-                }),
+              await apiClient.post(`/bookings/${encodeURIComponent(String(id))}/telemetry`, {
+                latitude,
+                longitude,
+                heading: heading || 0,
               });
-            } catch (err) {
+            } catch {
               // Silently retry next tick
             }
           }
@@ -133,42 +155,61 @@ export default function ProviderActiveJobScreen() {
     setError("");
 
     try {
-      const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-      const res = await fetchWithTimeout(`${API_URL}/bookings/${encodeURIComponent(String(id))}/verify-start-otp`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ otp: otp.trim() }),
-      });
-
-      const data = await res.json().catch(() => null);
-      if (res.ok && data.success) {
+      const res = await apiClient.post(
+        `/bookings/${encodeURIComponent(String(id))}/verify-start-otp`,
+        { otp: otp.trim() }
+      );
+      if (res.data?.success) {
         setBooking((prev) => ({ ...prev, status: "IN_PROGRESS" }));
-        Alert.alert("✅ OTP Verified!", "Doorstep work has officially started.");
+        Alert.alert("OTP Verified", "Doorstep work has officially started.");
       } else {
-        setError(data?.message || "Invalid OTP code. Please verify with customer.");
+        setError(res.data?.message || "Invalid OTP code. Please verify with customer.");
       }
-    } catch (error: any) {
-      setError(error?.name === "AbortError"
-        ? "Verification timed out. Check the connection and retry."
-        : "Verification failed. Check network connection.");
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message ||
+          "Verification failed. Check network connection."
+      );
     } finally {
       setVerifyingOtp(false);
     }
   };
 
   const handleCompleteJob = async () => {
-    Alert.alert("Complete Service", "Confirm customer service completion and collect payment?", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Yes, Mark Completed",
-        onPress: () => {
-          setBooking((prev) => ({ ...prev, status: "COMPLETED" }));
-          Alert.alert("🎉 Job Completed!", "Earnings ₹" + booking.amount + " credited to your partner wallet.", [
-            { text: "Done", onPress: () => router.replace("/(provider)/(tabs)/dashboard") },
-          ]);
+    const isCash =
+      booking.paymentMethod === "CASH_AFTER_SERVICE" || booking.paymentMethod === "COD";
+    Alert.alert(
+      isCash ? "Confirm Cash Collected & Complete" : "Complete Service",
+      isCash
+        ? `Confirm customer service completion and that you collected ₹${booking.amount} in cash?`
+        : "Confirm customer service completion?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: isCash ? "Cash Collected & Complete" : "Yes, Mark Completed",
+          onPress: async () => {
+            try {
+              await apiClient.put(`/bookings/${encodeURIComponent(String(id))}/status`, {
+                status: "COMPLETED",
+                cashCollected: isCash ? true : undefined,
+                note: "Completed by partner on active job screen",
+              });
+              setBooking((prev) => ({ ...prev, status: "COMPLETED" }));
+              Alert.alert(
+                "Job Completed!",
+                "Booking completed and settled cleanly.",
+                [{ text: "Done", onPress: () => router.replace("/(provider)/(tabs)/dashboard") }]
+              );
+            } catch (err: any) {
+              Alert.alert(
+                "Failed",
+                err?.response?.data?.message || "Could not complete job."
+              );
+            }
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   return (

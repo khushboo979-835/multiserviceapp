@@ -21,6 +21,9 @@ import {
   AlertTriangle,
   Building,
   Star,
+  KeyRound,
+  Ban,
+  ShieldCheck,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
 import ImageUploadPicker from "../components/ImageUploadPicker";
@@ -30,6 +33,7 @@ interface ShopItem {
   shopId: string;
   name: string;
   legalName?: string;
+  vertical?: "FOOD" | "GROCERY" | "STORE";
   category: string;
   subCategories: string[];
   description: string;
@@ -73,6 +77,8 @@ interface ShopItem {
   ifscCode?: string;
   licenseDocumentUrl?: string;
   isApproved?: boolean;
+  isBlocked?: boolean;
+  ownerLoginId?: string;
   kycStatus?: "PENDING" | "APPROVED" | "REJECTED";
   rejectionReason?: string;
   isActive: boolean;
@@ -103,11 +109,13 @@ export default function ShopsManagementPage() {
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successToast, setSuccessToast] = useState("");
+  const [credModal, setCredModal] = useState<{ title: string; loginId: string; temporaryPassword: string } | null>(null);
 
   // Form State
   const [formData, setFormData] = useState<Partial<ShopItem>>({
     name: "",
     legalName: "",
+    vertical: "FOOD",
     category: "RESTAURANT",
     description: "",
     logoUrl: "",
@@ -166,6 +174,7 @@ export default function ShopsManagementPage() {
     setFormData({
       name: "",
       legalName: "",
+      vertical: "FOOD",
       category: "RESTAURANT",
       description: "",
       logoUrl: "https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=400&q=80",
@@ -204,10 +213,20 @@ export default function ShopsManagementPage() {
     setIsModalOpen(true);
   };
 
+  const inferVertical = (shop: ShopItem): "FOOD" | "GROCERY" | "STORE" => {
+    if (shop.vertical === "FOOD" || shop.vertical === "GROCERY" || shop.vertical === "STORE") {
+      return shop.vertical;
+    }
+    if (shop.category === "GROCERY") return "GROCERY";
+    if (shop.category === "RESTAURANT" || shop.category === "SWEETS_BAKERY") return "FOOD";
+    return "STORE";
+  };
+
   const handleOpenEditModal = (shop: ShopItem) => {
     setEditingShop(shop);
     setFormData({
       ...shop,
+      vertical: inferVertical(shop),
       address: { ...shop.address },
       location: { ...shop.location },
       openingHours: { ...shop.openingHours },
@@ -228,8 +247,15 @@ export default function ShopsManagementPage() {
         await apiClient.put(`/shops/${targetId}`, formData);
         setSuccessToast(`Shop "${formData.name}" updated successfully!`);
       } else {
-        await apiClient.post("/shops", formData);
+        const res = await apiClient.post("/shops", formData);
         setSuccessToast(`Shop "${formData.name}" onboarded successfully!`);
+        if (res.data?.credentials) {
+          setCredModal({
+            title: `Owner Portal Credentials — ${formData.name}`,
+            loginId: res.data.credentials.loginId,
+            temporaryPassword: res.data.credentials.temporaryPassword,
+          });
+        }
       }
 
       setIsModalOpen(false);
@@ -239,6 +265,35 @@ export default function ShopsManagementPage() {
       setErrorMessage(err.response?.data?.message || err.message || "Failed to save shop");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetOwnerPassword = async (shop: ShopItem) => {
+    const targetId = shop.shopId || (shop as any)._id;
+    try {
+      const res = await apiClient.put(`/admin/shops/${targetId}/reset-password`, {});
+      if (res.data?.credentials) {
+        setCredModal({
+          title: `Password Reset — ${shop.name}`,
+          loginId: res.data.credentials.loginId,
+          temporaryPassword: res.data.credentials.temporaryPassword,
+        });
+      }
+    } catch (err: any) {
+      alert("Failed to reset owner password: " + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleToggleShopBlock = async (shop: ShopItem) => {
+    const targetId = shop.shopId || (shop as any)._id;
+    try {
+      const nextBlocked = !shop.isBlocked;
+      await apiClient.put(`/admin/shops/${targetId}/block`, { isBlocked: nextBlocked });
+      setShops((prev) => prev.map((s) => (s.shopId === shop.shopId ? { ...s, isBlocked: nextBlocked } : s)));
+      setSuccessToast(`Shop "${shop.name}" ${nextBlocked ? "blocked" : "unblocked"}.`);
+      setTimeout(() => setSuccessToast(""), 3500);
+    } catch (err: any) {
+      alert("Failed to update block status: " + (err.response?.data?.message || err.message));
     }
   };
 
@@ -537,15 +592,17 @@ export default function ShopsManagementPage() {
             <div className="inline-block min-w-full align-middle">
               <table className="min-w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    <th className="py-4 px-5">Shop Details</th>
-                    <th className="py-4 px-5">Category</th>
-                    <th className="py-4 px-5">Contact & Location</th>
-                    <th className="py-4 px-5">KYC & Compliance</th>
-                    <th className="py-4 px-5">Delivery Model</th>
-                    <th className="py-4 px-5">Commission</th>
-                    <th className="py-4 px-5">Live Status</th>
-                    <th className="py-4 px-6 text-center min-w-[120px]">Actions</th>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3.5 px-4">Shop Details</th>
+                    <th className="py-3.5 px-3">Category</th>
+                    <th className="py-3.5 px-3">Contact & Location</th>
+                    <th className="py-3.5 px-3">KYC & Compliance</th>
+                    <th className="py-3.5 px-3">Delivery Model</th>
+                    <th className="py-3.5 px-3">Comm.</th>
+                    <th className="py-3.5 px-3">Live Status</th>
+                    <th className="py-3.5 px-4 text-center sticky right-0 bg-slate-50 z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -564,26 +621,26 @@ export default function ShopsManagementPage() {
                   </tr>
                 ) : (
                   filteredShops.map((shop) => (
-                    <tr key={shop.shopId} className="hover:bg-slate-50 transition">
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-3">
+                    <tr key={shop.shopId} className="group hover:bg-slate-50 transition">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-2.5 max-w-[220px]">
                           <img
                             src={shop.logoUrl || "https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=100&q=80"}
                             alt={shop.name}
-                            className="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-sm"
+                            className="w-10 h-10 rounded-xl object-cover border border-slate-200 shadow-sm shrink-0"
                           />
-                          <div>
-                            <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                              {shop.name}
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <span className="truncate">{shop.name}</span>
                               {shop.featured && (
-                                <span className="bg-amber-100 text-amber-700 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                <span className="bg-amber-100 text-amber-700 text-[9px] font-bold px-1.5 py-0.5 rounded">
                                   FEATURED
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-500">ID: {shop.shopId}</div>
-                            <div className="flex items-center gap-1 text-xs text-amber-600 mt-0.5">
-                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                            <div className="text-[11px] text-slate-500 truncate">ID: {shop.shopId}</div>
+                            <div className="flex items-center gap-1 text-[11px] text-amber-600 mt-0.5">
+                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                               <span className="font-semibold">{shop.rating || 4.8}</span>
                               <span className="text-slate-400">({shop.ratingsCount || 0})</span>
                             </div>
@@ -591,26 +648,31 @@ export default function ShopsManagementPage() {
                         </div>
                       </td>
 
-                      <td className="py-4 px-6">
-                        <span className="inline-block px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700">
-                          {shop.category}
-                        </span>
+                      <td className="py-3.5 px-3">
+                        <div className="flex flex-col gap-1 items-start">
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
+                            Inisha {inferVertical(shop)}
+                          </span>
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-700 whitespace-nowrap">
+                            {shop.category}
+                          </span>
+                        </div>
                       </td>
 
-                      <td className="py-4 px-6 text-xs text-slate-600">
-                        <div className="flex items-center gap-1 font-medium text-slate-800">
-                          <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      <td className="py-3.5 px-3 text-xs text-slate-600 max-w-[180px]">
+                        <div className="flex items-center gap-1 font-medium text-slate-800 whitespace-nowrap">
+                          <Phone className="w-3 h-3 text-slate-400 shrink-0" />
                           {shop.phone}
                         </div>
-                        <div className="flex items-center gap-1 text-slate-500 mt-1">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                          {shop.address.street}, {shop.address.city}
+                        <div className="flex items-center gap-1 text-slate-500 mt-1 truncate">
+                          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span className="truncate">{shop.address.street}, {shop.address.city}</span>
                         </div>
                       </td>
 
                       {/* KYC & Compliance Column */}
-                      <td className="py-4 px-6 text-xs">
-                        <div className="space-y-1.5 min-w-[150px]">
+                      <td className="py-3.5 px-3 text-xs">
+                        <div className="space-y-1">
                           {/* KYC Pill */}
                           {shop.kycStatus === "PENDING" ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
@@ -679,9 +741,9 @@ export default function ShopsManagementPage() {
                         </div>
                       </td>
 
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                          <Truck className="w-4 h-4 text-blue-500" />
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 whitespace-nowrap">
+                          <Truck className="w-3.5 h-3.5 text-blue-500" />
                           {shop.deliverySettings?.deliveryModel === "SHOP_DELIVERY"
                             ? "Shop Rider"
                             : shop.deliverySettings?.deliveryModel === "INISHA_DELIVERY"
@@ -693,24 +755,24 @@ export default function ShopsManagementPage() {
                         </div>
                       </td>
 
-                      <td className="py-4 px-6">
+                      <td className="py-3.5 px-3">
                         <span className="font-bold text-slate-800">
                           {shop.commissionRate || 8}%
                         </span>
                       </td>
 
-                      <td className="py-4 px-6">
-                        <div className="flex flex-col gap-1.5">
+                      <td className="py-3.5 px-3">
+                        <div className="flex flex-col gap-1">
                           <button
                             onClick={() => handleToggleActive(shop)}
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 w-fit ${
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 w-fit whitespace-nowrap ${
                               shop.isActive
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-slate-100 text-slate-600 border border-slate-200"
                             }`}
                           >
                             <span
-                              className={`w-2 h-2 rounded-full ${
+                              className={`w-1.5 h-1.5 rounded-full ${
                                 shop.isActive ? "bg-emerald-500" : "bg-slate-400"
                               }`}
                             />
@@ -719,7 +781,7 @@ export default function ShopsManagementPage() {
 
                           <button
                             onClick={() => handleToggleStoreOpen(shop)}
-                            className={`px-2 py-0.5 rounded text-[11px] font-medium w-fit ${
+                            className={`px-2 py-0.5 rounded text-[10px] font-medium w-fit whitespace-nowrap ${
                               shop.openingHours?.isOpen
                                 ? "text-emerald-600 bg-emerald-50"
                                 : "text-rose-600 bg-rose-50"
@@ -730,14 +792,32 @@ export default function ShopsManagementPage() {
                         </div>
                       </td>
 
-                      <td className="py-4 px-6 text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="py-3.5 px-3 text-center whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
+                        <div className="flex items-center justify-center gap-1">
                           <button
                             onClick={() => handleOpenEditModal(shop)}
                             className="p-2 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition border border-transparent hover:border-blue-200"
                             title="Edit Shop"
                           >
                             <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleResetOwnerPassword(shop)}
+                            className="p-2 text-amber-600 hover:text-amber-800 hover:bg-amber-50 rounded-lg transition border border-transparent hover:border-amber-200"
+                            title="Reset Owner Password"
+                          >
+                            <KeyRound className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleToggleShopBlock(shop)}
+                            className={`p-2 rounded-lg transition border border-transparent ${
+                              shop.isBlocked
+                                ? "text-emerald-600 hover:bg-emerald-50 hover:border-emerald-200"
+                                : "text-slate-600 hover:bg-slate-100 hover:border-slate-200"
+                            }`}
+                            title={shop.isBlocked ? "Unblock Shop" : "Block Shop"}
+                          >
+                            <Ban className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => handleDeleteShop(shop)}
@@ -810,6 +890,26 @@ export default function ShopsManagementPage() {
                       placeholder="e.g. Md. Chhotu"
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      App Vertical *
+                    </label>
+                    <select
+                      value={formData.vertical || "FOOD"}
+                      onChange={(e) => {
+                        const v = e.target.value as "FOOD" | "GROCERY" | "STORE";
+                        const nextCat =
+                          v === "GROCERY" ? "GROCERY" : v === "FOOD" ? "RESTAURANT" : "MOBILE_ELECTRONICS";
+                        setFormData({ ...formData, vertical: v, category: nextCat });
+                      }}
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500 font-semibold"
+                    >
+                      <option value="FOOD">Inisha Food (Restaurants & Cloud Kitchens)</option>
+                      <option value="GROCERY">Inisha Grocery (Daily Mart & Fresh)</option>
+                      <option value="STORE">Inisha Store (Fashion, Mobiles & Retail)</option>
+                    </select>
                   </div>
 
                   <div>
@@ -1185,6 +1285,38 @@ export default function ShopsManagementPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Shop Owner Credentials */}
+        {credModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                  {credModal.title}
+                </h3>
+                <button onClick={() => setCredModal(null)} className="text-slate-400 hover:text-slate-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                Share these credentials securely with the Shop/Restaurant owner. They will be required to change this temporary password on first login.
+              </p>
+              <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200 font-mono text-sm">
+                <div><span className="text-slate-500">Owner Login ID:</span> <strong>{credModal.loginId}</strong></div>
+                <div><span className="text-slate-500">Temp Password:</span> <strong>{credModal.temporaryPassword}</strong></div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setCredModal(null)}
+                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-sm font-semibold"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           </div>
         )}

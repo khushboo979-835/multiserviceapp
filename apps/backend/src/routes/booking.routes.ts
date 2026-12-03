@@ -23,11 +23,32 @@ router.get("/my-bookings", requireAuth, getMyBookings);
 router.get("/admin/all", requireAuth, requireRole("ADMIN"), getAllBookings);
 router.get("/all", requireAuth, requireRole("ADMIN"), getAllBookings);
 router.get("/:id", requireAuth, getBookingById);
-router.post("/:id/telemetry", updateTelemetry);
-router.post("/:id/verify-start-otp", verifyStartOtp);
-router.put("/:id/approve", approveBooking);
-router.post("/:id/assign-partner", requireAuth, assignPartnerToBooking);
-router.put("/:id/partner-response", requireAuth, partnerResponse);
+router.post(
+  "/:id/telemetry",
+  requireAuth,
+  requireRole("PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"),
+  updateTelemetry
+);
+router.post(
+  "/:id/verify-start-otp",
+  requireAuth,
+  requireRole("PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"),
+  verifyStartOtp
+);
+router.put("/:id/approve", requireAuth, requireRole("ADMIN"), approveBooking);
+router.post("/:id/assign-partner", requireAuth, requireRole("ADMIN"), assignPartnerToBooking);
+router.put(
+  "/:id/partner-response",
+  requireAuth,
+  requireRole("PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"),
+  partnerResponse
+);
+router.post(
+  "/:id/partner-response",
+  requireAuth,
+  requireRole("PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"),
+  partnerResponse
+);
 router.put("/:id/status", requireAuth, updateStatus);
 router.put("/:id/cancel", requireAuth, cancelBooking);
 router.delete("/:id", requireAuth, cancelBooking);

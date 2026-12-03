@@ -33,7 +33,22 @@ export default function Index() {
 
     try {
       if (isAuthenticated && user) {
-        if (user.role === "PROVIDER") {
+        if (user.mustChangePassword) {
+          const mode =
+            user.role === "SHOP_OWNER"
+              ? "SHOP"
+              : user.role === "INISHA_DELIVERY" || user.role === "SHOP_DELIVERY"
+              ? "RIDER"
+              : "PARTNER";
+          router.replace({ pathname: "/(auth)/provider-login", params: { mode } });
+        } else if (user.role === "SHOP_OWNER") {
+          router.replace("/(shop)/(tabs)/dashboard");
+        } else if (
+          user.role === "PROVIDER" ||
+          user.role === "TECHNICIAN" ||
+          user.role === "INISHA_DELIVERY" ||
+          user.role === "SHOP_DELIVERY"
+        ) {
           router.replace("/(provider)/(tabs)/dashboard");
         } else {
           router.replace("/(customer)/(tabs)");

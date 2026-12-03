@@ -18,12 +18,12 @@ export default function LiveTrackingMap({
   providerCoords,
   isLoading = false,
   statusText = "Partner is en route",
-  vehicleNumber = "DL 01 AB 8842",
+  vehicleNumber = "Dispatch Vehicle",
 }: LiveTrackingMapProps) {
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
 
-  // Calculate live distance & ETA using LocationService
+  // Calculate live distance & ETA ONLY when partner location is active
   const distanceKm = providerCoords
     ? LocationService.calculateDistanceKm(
         customerCoords.latitude,
@@ -31,10 +31,12 @@ export default function LiveTrackingMap({
         providerCoords.latitude,
         providerCoords.longitude
       )
-    : 1.2;
+    : null;
 
-  const distanceFormatted = LocationService.formatDistance(distanceKm);
-  const etaMins = LocationService.calculateEtaMinutes(distanceKm);
+  const distanceFormatted =
+    distanceKm !== null ? LocationService.formatDistance(distanceKm) : null;
+  const etaMins =
+    distanceKm !== null ? LocationService.calculateEtaMinutes(distanceKm) : null;
 
   // Auto-center coordinates
   const handleRecenter = () => {
@@ -148,7 +150,7 @@ export default function LiveTrackingMap({
         )}
       </MapView>
 
-      {/* Top Floating Live ETA & Distance HUD Card */}
+      {/* Bottom Floating Live ETA & Distance HUD Card (positioned cleanly away from top back/order header) */}
       <View style={styles.hudCard}>
         <View style={styles.hudLeft}>
           <View style={styles.hudIconBox}>
@@ -156,12 +158,16 @@ export default function LiveTrackingMap({
           </View>
           <View style={{ flex: 1 }}>
             <View style={styles.hudDistanceRow}>
-              <Text style={styles.hudDistanceText}>{distanceFormatted}</Text>
-              <View style={styles.etaPill}>
-                <Text style={styles.etaPillText}>
-                  {distanceKm < 0.05 ? "Arrived" : `${etaMins} Min ETA`}
-                </Text>
-              </View>
+              <Text style={styles.hudDistanceText}>
+                {distanceFormatted || "Awaiting Dispatch"}
+              </Text>
+              {distanceKm !== null && etaMins !== null && (
+                <View style={styles.etaPill}>
+                  <Text style={styles.etaPillText}>
+                    {distanceKm < 0.05 ? "Arrived" : `${etaMins} Min ETA`}
+                  </Text>
+                </View>
+              )}
             </View>
             <Text style={styles.hudStatusText} numberOfLines={1}>
               {statusText}
@@ -279,7 +285,7 @@ const styles = StyleSheet.create({
   },
   hudCard: {
     position: "absolute",
-    top: 56,
+    bottom: 14,
     left: 16,
     right: 16,
     zIndex: 20,

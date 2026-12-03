@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { User } from "../models/User";
-import crypto from "crypto";
+import { generateJwtToken } from "../routes/auth.routes";
 
 interface OtpEntry {
   otp: string;
@@ -45,11 +45,15 @@ export const verifyOtp = async (req: Request, res: Response) => {
         role: role || "CUSTOMER",
         name: "Partner " + cleanPhone.slice(-4),
         kycStatus: "NOT_SUBMITTED",
-        walletBalance: 500,
+        walletBalance: 0,
       });
     }
 
-    const token = crypto.randomBytes(32).toString("hex");
+    const token = generateJwtToken({
+      userId: user._id.toString(),
+      phoneNumber: user.phoneNumber,
+      role: user.role,
+    });
 
     return res.status(200).json({
       success: true,

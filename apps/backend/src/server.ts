@@ -3,6 +3,7 @@ import http from "http";
 import { Server } from "socket.io";
 import cors from "cors";
 import dotenv from "dotenv";
+import { assertRequiredSecrets } from "./config/env";
 import connectDB from "./config/db";
 import { initTrackingSocket } from "./sockets/tracking.socket";
 import paymentRouter from "./routes/payment.routes";
@@ -17,11 +18,15 @@ import mediaRouter from "./routes/media.routes";
 import shopRouter from "./routes/shop.routes";
 import orderRouter from "./routes/order.routes";
 import deliveryRouter from "./routes/delivery.routes";
+import notificationRouter from "./routes/notification.routes";
+import partnerRouter from "./routes/partner.routes";
+import { requireAdmin } from "./middleware/adminAuth";
 import { MobileRepair, ensureDefaultMobileRepairs, DEFAULT_MOBILE_REPAIRS } from "./models/MobileRepair";
 import { User } from "./models/User";
 
-// Load environment variables
+// Load environment variables & verify critical signing secrets before handling requests
 dotenv.config();
+assertRequiredSecrets();
 
 const app = express();
 const server = http.createServer(app);
@@ -55,16 +60,18 @@ app.use("/api/media", mediaRouter);
 app.use("/api/shops", shopRouter);
 app.use("/api/orders", orderRouter);
 app.use("/api/delivery", deliveryRouter);
+app.use("/api/notifications", notificationRouter);
+app.use("/api/partner", partnerRouter);
 
-// Public / Internal Users API (handles queries like /api/users?role=DELIVERY)
-app.get("/api/users", async (req, res) => {
+// Admin Users API (handles queries like /api/users?role=DELIVERY)
+app.get("/api/users", requireAdmin, async (req, res) => {
   try {
     const { role } = req.query;
     const filter: any = {};
     if (role) {
       filter.role = String(role).toUpperCase();
     }
-    const users = await User.find(filter).select("-password").limit(100);
+    const users = await User.find(filter).select("-password -passwordHash").limit(100);
     return res.status(200).json({ success: true, count: users.length, users });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
@@ -363,19 +370,21 @@ app.set("io", io);
 // Initialize socket listeners
 initTrackingSocket(io);
 
-// Server execution port
-const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log(`🚀 Production server executing on port ${PORT}`);
+export { app, server, io };
 
-  // Keep-Alive Self-Ping: prevent Render free tier from going to sleep during active hours
-  const EXTERNAL_URL = process.env.RENDER_EXTERNAL_URL || "https://multiserviceapp-4pdw.onrender.com";
-  setInterval(() => {
-    try {
-      const https = require("https");
-      https.get(`${EXTERNAL_URL}/api/health`, (res: any) => {
-        // Silent keep-alive
-      }).on("error", () => {});
-    } catch {}
-  }, 10 * 60 * 1000); // every 10 minutes
-});
+// Server execution port (skipped only under explicit test runner mode)
+if (process.env.NODE_ENV !== "test") {
+  const PORT = process.env.PORT || 5000;
+  server.listen(PORT, () => {
+    console.log(`🚀 Production server executing on port ${PORT}`);
+
+    // Keep-Alive Self-Ping: prevent Render free tier from going to sleep during active hours
+    const EXTERNAL_URL = process.env.RENDER_EXTERNAL_URL || "https://multiserviceapp-4pdw.onrender.com";
+    setInterval(() => {
+      try {
+        const https = require("https");
+        https.get(`${EXTERNAL_URL}/api/health`, () => {}).on("error", () => {});
+      } catch {}
+    }, 10 * 60 * 1000); // every 10 minutes
+  });
+}

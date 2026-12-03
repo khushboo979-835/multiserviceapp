@@ -211,19 +211,40 @@ export default function LoginScreen() {
               <Text style={styles.securityText}>100% Secure Telecom SMS Delivery</Text>
             </View>
 
-            {/* Dedicated Service Partner Login Link */}
+            {/* Dedicated Partner, Rider & Shop Portals */}
             <View style={styles.providerLinkBox}>
-              <TouchableOpacity
-                onPress={() => router.push("/(auth)/provider-login")}
-                activeOpacity={0.7}
-                style={styles.providerButton}
-              >
-                <ShoppingBag size={15} color="#ef4444" style={{ marginRight: 8 }} />
-                <Text style={styles.providerButtonText}>
-                  Are you a Technician / Partner?{" "}
-                  <Text style={{ color: "#ef4444", fontWeight: "900" }}>Partner Login →</Text>
-                </Text>
-              </TouchableOpacity>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#64748b", textAlign: "center", marginBottom: 8 }}>
+                BUSINESS & FLEET PORTALS
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6, justifyContent: "space-between" }}>
+                <TouchableOpacity
+                  onPress={() => router.push("/(auth)/provider-login")}
+                  activeOpacity={0.7}
+                  style={[styles.providerButton, { flex: 1, paddingHorizontal: 6, justifyContent: "center" }]}
+                >
+                  <Text style={[styles.providerButtonText, { fontSize: 11, color: "#ef4444", fontWeight: "900" }]}>
+                    Technician
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => router.push("/(auth)/rider-login")}
+                  activeOpacity={0.7}
+                  style={[styles.providerButton, { flex: 1, paddingHorizontal: 6, justifyContent: "center" }]}
+                >
+                  <Text style={[styles.providerButtonText, { fontSize: 11, color: "#2563eb", fontWeight: "900" }]}>
+                    Rider
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => router.push("/(auth)/shop-login")}
+                  activeOpacity={0.7}
+                  style={[styles.providerButton, { flex: 1, paddingHorizontal: 6, justifyContent: "center" }]}
+                >
+                  <Text style={[styles.providerButtonText, { fontSize: 11, color: "#059669", fontWeight: "900" }]}>
+                    Shop / Food
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
 

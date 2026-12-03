@@ -15,34 +15,10 @@ export default function SelectRoleScreen() {
   const { updateUser, setProviderProfile } = useAuthStore();
 
   const handleConfirmRole = async () => {
-    if (!selectedRole) return;
-
     setLoading(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      
-      const currentUser = useAuthStore.getState().user;
-      updateUser({ role: selectedRole });
-
-      if (selectedRole === "PROVIDER") {
-        const providerData: ProviderProfile = {
-          id: `prov_${currentUser?.id || Date.now()}`,
-          userId: currentUser?.id || `usr_${Date.now()}`,
-          servicesOffered: ["sub_mob_doorstep", "sub_utility_ac"],
-          kycStatus: "APPROVED",
-          documents: [],
-          isAvailable: true,
-          averageRating: 5.0,
-          reviewCount: 1,
-          walletBalance: currentUser?.walletBalance || 250,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-        setProviderProfile(providerData);
-        router.replace("/(provider)/(tabs)/dashboard");
-      } else {
-        router.replace("/(customer)/(tabs)");
-      }
+      updateUser({ role: "CUSTOMER" });
+      router.replace("/(customer)/(tabs)");
     } catch (err) {
       console.error("Error setting role:", err);
     } finally {
@@ -103,34 +79,21 @@ export default function SelectRoleScreen() {
           </View>
         </TouchableOpacity>
 
-        {/* Provider Card */}
+        {/* Business Portals Link (Admin-issued credentials only) */}
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={() => setSelectedRole("PROVIDER")}
-          style={[
-            styles.roleCard,
-            selectedRole === "PROVIDER" ? styles.roleCardActive : null,
-          ]}
+          onPress={() => router.replace("/(auth)/provider-login")}
+          style={styles.roleCard}
         >
-          <View
-            style={[
-              styles.iconBox,
-              selectedRole === "PROVIDER" ? styles.iconBoxActive : null,
-            ]}
-          >
-            <Wrench size={28} color={selectedRole === "PROVIDER" ? "#ffffff" : "#ef4444"} />
+          <View style={styles.iconBox}>
+            <Wrench size={28} color="#ef4444" />
           </View>
           <View style={styles.cardContent}>
             <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardTitle}>I am a Partner</Text>
-              {selectedRole === "PROVIDER" ? (
-                <CheckCircle2 size={22} color="#ef4444" />
-              ) : (
-                <View style={styles.radioPlaceholder} />
-              )}
+              <Text style={styles.cardTitle}>Partner / Rider / Shop Owner</Text>
             </View>
             <Text style={styles.cardDescription}>
-              Accept live job orders, navigate to customer doorsteps, track jobs and receive instant earnings.
+              Sign in via the dedicated Partner, Rider, or Shop portal using credentials issued by Inisha Super Admin.
             </Text>
           </View>
         </TouchableOpacity>
@@ -140,11 +103,11 @@ export default function SelectRoleScreen() {
       <View style={styles.bottomSection}>
         <TouchableOpacity
           onPress={handleConfirmRole}
-          disabled={!selectedRole || loading}
+          disabled={loading}
           activeOpacity={0.85}
           style={[
             styles.proceedButton,
-            selectedRole ? styles.proceedButtonActive : styles.proceedButtonDisabled,
+            styles.proceedButtonActive,
           ]}
         >
           {loading ? (
@@ -154,14 +117,12 @@ export default function SelectRoleScreen() {
               <Text
                 style={[
                   styles.proceedButtonText,
-                  selectedRole ? styles.proceedTextActive : styles.proceedTextDisabled,
+                  styles.proceedTextActive,
                 ]}
               >
-                {selectedRole
-                  ? `Proceed as ${selectedRole === "CUSTOMER" ? "Customer" : "Partner"}`
-                  : "Select a Profile"}
+                Continue as Customer
               </Text>
-              {selectedRole && <ArrowRight size={20} color="#ffffff" style={{ marginLeft: 8 }} />}
+              <ArrowRight size={20} color="#ffffff" style={{ marginLeft: 8 }} />
             </>
           )}
         </TouchableOpacity>

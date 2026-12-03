@@ -27,12 +27,18 @@ export interface ISavedAddress {
 export interface IUser extends Document {
   phoneNumber: string;
   role: AppUserRole;
+  loginId?: string;
+  passwordHash?: string;
+  mustChangePassword?: boolean;
   name?: string;
   email?: string;
   avatarUrl?: string;
+  dob?: string;
+  age?: number;
   address?: string;
   city?: string;
   savedAddresses?: ISavedAddress[];
+  expoPushTokens?: string[];
   isVerified: boolean;
   isBlocked: boolean;
   walletBalance: number;
@@ -73,6 +79,19 @@ const UserSchema = new Schema<IUser>(
       default: "CUSTOMER",
       index: true,
     },
+    loginId: {
+      type: String,
+      default: "",
+      index: true,
+    },
+    passwordHash: {
+      type: String,
+      default: "",
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
     name: {
       type: String,
       default: "",
@@ -85,6 +104,14 @@ const UserSchema = new Schema<IUser>(
       type: String,
       default: "",
     },
+    dob: {
+      type: String,
+      default: "",
+    },
+    age: {
+      type: Number,
+      default: undefined,
+    },
     address: {
       type: String,
       default: "",
@@ -92,8 +119,12 @@ const UserSchema = new Schema<IUser>(
     },
     city: {
       type: String,
-      default: "Bhagalpur",
+      default: "",
       trim: true,
+    },
+    expoPushTokens: {
+      type: [String],
+      default: [],
     },
     savedAddresses: [
       {
@@ -121,7 +152,7 @@ const UserSchema = new Schema<IUser>(
     },
     walletBalance: {
       type: Number,
-      default: 250,
+      default: 0,
     },
     kycStatus: {
       type: String,

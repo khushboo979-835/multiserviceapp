@@ -1,9 +1,26 @@
 import { Request, Response } from "express";
 import mongoose from "mongoose";
-import Shop, { IShop } from "../models/Shop";
+import Shop, { IShop, ShopVerticalType } from "../models/Shop";
 import Product from "../models/Product";
 import Order from "../models/Order";
+import { User } from "../models/User";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { generateTemporaryPassword, hashPasswordSalted } from "../utils/password";
+
+const resolveShopVertical = (vertical?: string, category?: string): ShopVerticalType => {
+  const v = String(vertical || "").trim().toUpperCase();
+  if (v === "FOOD" || v === "GROCERY" || v === "STORE") return v;
+  const c = String(category || "").trim().toUpperCase();
+  if (c === "RESTAURANT" || c === "SWEETS_BAKERY" || c === "FOOD") return "FOOD";
+  if (c === "GROCERY") return "GROCERY";
+  return "STORE";
+};
+
+const isShopAuthorized = (req: AuthenticatedRequest, shopId: string): boolean => {
+  if (req.user?.role === "ADMIN") return true;
+  if (req.user?.role === "SHOP_OWNER" && req.user?.shopId === shopId) return true;
+  return false;
+};
 
 // Default seed shops if database has zero shops yet
 const INITIAL_SHOPS = [
@@ -46,7 +63,7 @@ const INITIAL_SHOPS = [
     commissionRate: 8,
     rating: 4.9,
     ratingsCount: 240,
-    ownerName: "Khushboo Kumari",
+    ownerName: "Partner Merchant",
     fssaiLicenseNumber: "10423001000842",
     gstNumber: "10AAECP9824Q1ZP",
     isApproved: true,
@@ -204,14 +221,14 @@ const INITIAL_SHOPS = [
  * Seed helper to guarantee initial real shops exist
  */
 const ensureShopsSeeded = async () => {
+  if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test") return;
   try {
     const count = await Shop.countDocuments();
     if (count === 0) {
       await Shop.insertMany(INITIAL_SHOPS);
-      console.log(`✅ [Shops Initialized]: Seeded ${INITIAL_SHOPS.length} production shops`);
     }
   } catch (err: any) {
-    console.warn("⚠️ Shop seed check notice:", err.message);
+    console.warn("Shop seed check notice:", err.message);
   }
 };
 
@@ -223,14 +240,28 @@ export const getShops = async (req: Request, res: Response) => {
   try {
     await ensureShopsSeeded();
 
-    const { category, search, activeOnly = "true", kycStatus } = req.query;
+    const { category, vertical, search, activeOnly = "true", kycStatus } = req.query;
     const filter: any = {};
 
     if (activeOnly === "true") {
       filter.isActive = true;
-      // In customer view, only approved/active shops appear
       filter.isApproved = true;
+      filter.isBlocked = { $ne: true };
       filter.kycStatus = "APPROVED";
+    }
+
+    if (vertical && vertical !== "ALL") {
+      const vUpper = String(vertical).trim().toUpperCase();
+      if (vUpper === "FOOD") {
+        filter.$or = [{ vertical: "FOOD" }, { category: { $in: ["RESTAURANT", "SWEETS_BAKERY"] } }];
+      } else if (vUpper === "GROCERY") {
+        filter.$or = [{ vertical: "GROCERY" }, { category: "GROCERY" }];
+      } else if (vUpper === "STORE") {
+        filter.$or = [
+          { vertical: "STORE" },
+          { category: { $in: ["MOBILE_ELECTRONICS", "BEAUTY_WELLNESS", "GENERAL"] } },
+        ];
+      }
     }
 
     if (kycStatus && kycStatus !== "ALL") {
@@ -275,7 +306,9 @@ export const getShops = async (req: Request, res: Response) => {
       ];
     }
 
-    const shops = await Shop.find(filter).sort({ featured: -1, rating: -1, createdAt: -1 });
+    const shops = await Shop.find(filter)
+      .select("-ownerPasswordHash")
+      .sort({ featured: -1, rating: -1, createdAt: -1 });
 
     return res.status(200).json({
       success: true,
@@ -322,14 +355,13 @@ export const getNearbyShops = async (req: Request, res: Response) => {
       query.category = category.toUpperCase();
     }
 
-    let shops = [];
+    let shops: any[] = [];
     try {
-      shops = await Shop.find(query);
+      shops = await Shop.find(query).select("-ownerPasswordHash");
     } catch {
-      // Fallback if 2dsphere index is warming or coordinate distance calculation
-      const fallbackFilter: any = { isActive: true };
+      const fallbackFilter: any = { isActive: true, isBlocked: { $ne: true } };
       if (category && category !== "ALL") fallbackFilter.category = category.toUpperCase();
-      shops = await Shop.find(fallbackFilter).limit(20);
+      shops = await Shop.find(fallbackFilter).select("-ownerPasswordHash").limit(20);
     }
 
     return res.status(200).json({
@@ -360,7 +392,7 @@ export const getShopById = async (req: Request, res: Response) => {
     if (id && mongoose.Types.ObjectId.isValid(id)) {
       queryConditions.push({ _id: id });
     }
-    const shop = await Shop.findOne({ $or: queryConditions });
+    const shop = await Shop.findOne({ $or: queryConditions }).select("-ownerPasswordHash");
 
     if (!shop) {
       return res.status(404).json({
@@ -401,23 +433,75 @@ export const getShopById = async (req: Request, res: Response) => {
 export const createShop = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body;
-    const generatedId = body.shopId || `shop_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+    const generatedId =
+      body.shopId || `shop_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+    const resolvedVertical = resolveShopVertical(body.vertical, body.category);
+    const cleanPhone = String(body.phone || "").replace(/\D/g, "").slice(-10);
+    const formattedPhone = cleanPhone.length === 10 ? `+91${cleanPhone}` : body.phone || "";
+    const ownerLoginId =
+      String(body.ownerLoginId || "").trim() ||
+      `SHP-${cleanPhone ? cleanPhone.slice(-4) : generatedId.slice(-4).toUpperCase()}`;
+    const rawTempPassword =
+      String(body.ownerPassword || body.password || "").trim() || generateTemporaryPassword(8);
+    const saltedHash = hashPasswordSalted(rawTempPassword);
 
     const newShop = await Shop.create({
       ...body,
       shopId: generatedId,
-      ownerId: req.user?.id || body.ownerId,
+      vertical: resolvedVertical,
+      phone: formattedPhone || body.phone,
+      ownerLoginId,
+      ownerPasswordHash: saltedHash,
+      mustChangePassword: true,
+      isBlocked: false,
+      ownerId: req.user?.id || body.ownerId || "",
       location: body.location?.coordinates
         ? { type: "Point", coordinates: body.location.coordinates }
         : { type: "Point", coordinates: [85.1376, 25.5941] },
+      isApproved: body.isApproved !== undefined ? body.isApproved : true,
+      kycStatus: body.kycStatus || "APPROVED",
       isActive: body.isActive !== undefined ? body.isActive : true,
       isVerified: body.isVerified !== undefined ? body.isVerified : true,
     });
 
+    if (formattedPhone) {
+      await User.findOneAndUpdate(
+        {
+          $or: [
+            { shopId: generatedId },
+            { phoneNumber: formattedPhone },
+          ],
+        },
+        {
+          $set: {
+            phoneNumber: formattedPhone,
+            role: "SHOP_OWNER",
+            shopId: generatedId,
+            loginId: ownerLoginId,
+            passwordHash: saltedHash,
+            mustChangePassword: true,
+            isBlocked: false,
+            isVerified: true,
+            name: body.ownerName || `${newShop.name} Owner`,
+          },
+        },
+        { upsert: true, new: true }
+      ).catch(() => {});
+    }
+
+    const sanitized = newShop.toObject();
+    delete (sanitized as any).ownerPasswordHash;
+
     return res.status(201).json({
       success: true,
-      message: "Shop registered successfully.",
-      shop: newShop,
+      message: "Shop registered cleanly with owner credentials.",
+      shop: sanitized,
+      credentials: {
+        loginId: ownerLoginId,
+        phone: formattedPhone,
+        temporaryPassword: rawTempPassword,
+        mustChangePassword: true,
+      },
     });
   } catch (error: any) {
     console.error("createShop error:", error);
@@ -515,13 +599,17 @@ export const getShopDashboardStats = async (req: AuthenticatedRequest, res: Resp
     const { id } = req.params;
     const shop = await Shop.findOne({
       $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
-    });
+    }).select("-ownerPasswordHash");
 
     if (!shop) {
       return res.status(404).json({
         success: false,
         message: "Shop not found",
       });
+    }
+
+    if (!isShopAuthorized(req, shop.shopId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized shop access." });
     }
 
     const startOfToday = new Date();
@@ -534,7 +622,7 @@ export const getShopDashboardStats = async (req: AuthenticatedRequest, res: Resp
       }),
       Order.countDocuments({
         shopId: shop.shopId,
-        status: { $in: ["PENDING", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP"] },
+        status: { $in: ["PLACED", "PENDING", "SHOP_ACCEPTED", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "ADMIN_APPROVED"] },
       }),
       Product.countDocuments({
         $or: [{ shopId: shop.shopId }, { sellerName: shop.name }],
@@ -549,7 +637,9 @@ export const getShopDashboardStats = async (req: AuthenticatedRequest, res: Resp
       success: true,
       shop: {
         id: shop.shopId,
+        shopId: shop.shopId,
         name: shop.name,
+        vertical: shop.vertical || resolveShopVertical(undefined, shop.category),
         category: shop.category,
         isOpen: shop.openingHours?.isOpen ?? true,
       },
@@ -571,19 +661,54 @@ export const getShopDashboardStats = async (req: AuthenticatedRequest, res: Resp
 };
 
 /**
+ * PUT /api/shops/:id/toggle-open
+ * Shop owner toggles Open / Closed state
+ */
+export const toggleShopOpen = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const shop = await Shop.findOne({
+      $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+    if (!shop) {
+      return res.status(404).json({ success: false, message: "Shop not found" });
+    }
+    if (!isShopAuthorized(req, shop.shopId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized." });
+    }
+    const nextOpen =
+      req.body?.isOpen !== undefined ? Boolean(req.body.isOpen) : !(shop.openingHours?.isOpen ?? true);
+    shop.openingHours = {
+      ...(shop.openingHours || { openTime: "09:00 AM", closeTime: "10:00 PM" }),
+      isOpen: nextOpen,
+    };
+    await shop.save();
+    return res.status(200).json({ success: true, isOpen: nextOpen, shop });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to toggle shop open status" });
+  }
+};
+
+/**
  * POST /api/shops/:id/items
  * Merchant adds a product or food dish to their shop
  */
 export const addShopItem = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const shop = await Shop.findOne({ shopId: id });
+    const shop = await Shop.findOne({
+      $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
     if (!shop) {
       return res.status(404).json({ success: false, message: "Shop not found" });
+    }
+    if (!isShopAuthorized(req, shop.shopId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized to modify this shop's catalog." });
     }
 
     const body = req.body;
     const generatedId = body.id || `prod_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+    const isFoodShop = shop.vertical === "FOOD" || ["RESTAURANT", "SWEETS_BAKERY"].includes(shop.category);
 
     const product = await Product.create({
       ...body,
@@ -591,10 +716,24 @@ export const addShopItem = async (req: AuthenticatedRequest, res: Response) => {
       shopId: shop.shopId,
       shopName: shop.name,
       sellerName: shop.name,
-      productType: body.productType || (shop.category === "RESTAURANT" ? "FOOD" : shop.category === "GROCERY" ? "GROCERY" : "RETAIL"),
+      originalPrice: Number(body.originalPrice ?? body.mrp ?? body.price ?? 0),
+      imageUrl:
+        body.imageUrl ||
+        body.image ||
+        (Array.isArray(body.images) ? body.images[0] : undefined) ||
+        shop.logoUrl ||
+        "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&q=80",
+      description: body.description || `${body.name || "Item"} from ${shop.name}`,
+      productType: body.productType || (isFoodShop ? "FOOD" : shop.category === "GROCERY" ? "GROCERY" : "RETAIL"),
       category: body.category || shop.category,
       categoryName: body.categoryName || shop.name,
-      inStock: body.inStock !== undefined ? body.inStock : true,
+      foodAttributes: isFoodShop
+        ? {
+            isVeg: body.isVeg !== undefined ? Boolean(body.isVeg) : body.foodAttributes?.isVeg !== false,
+            spiceLevel: body.spiceLevel || body.foodAttributes?.spiceLevel || "Medium",
+          }
+        : body.foodAttributes,
+      inStock: body.inStock !== undefined ? Boolean(body.inStock) : true,
     });
 
     return res.status(201).json({
@@ -613,15 +752,79 @@ export const addShopItem = async (req: AuthenticatedRequest, res: Response) => {
 };
 
 /**
+ * PUT /api/shops/:id/items/:itemId
+ * Shop owner or Admin updates price, photo, stock availability, veg/non-veg
+ */
+export const updateShopItem = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id, itemId } = req.params;
+    const shop = await Shop.findOne({
+      $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+    if (!shop) return res.status(404).json({ success: false, message: "Shop not found" });
+    if (!isShopAuthorized(req, shop.shopId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized." });
+    }
+
+    const updates: any = { ...req.body };
+    if (req.body?.isVeg !== undefined) {
+      updates["foodAttributes.isVeg"] = Boolean(req.body.isVeg);
+      delete updates.isVeg;
+    }
+
+    const product = await Product.findOneAndUpdate(
+      {
+        shopId: shop.shopId,
+        $or: [{ id: itemId }, { _id: itemId.match(/^[0-9a-fA-F]{24}$/) ? itemId : undefined }],
+      },
+      { $set: updates },
+      { new: true }
+    );
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found in this shop." });
+    }
+    return res.status(200).json({ success: true, product });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to update shop item" });
+  }
+};
+
+/**
+ * DELETE /api/shops/:id/items/:itemId
+ */
+export const deleteShopItem = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id, itemId } = req.params;
+    const shop = await Shop.findOne({
+      $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    });
+    if (!shop) return res.status(404).json({ success: false, message: "Shop not found" });
+    if (!isShopAuthorized(req, shop.shopId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized." });
+    }
+
+    const product = await Product.findOneAndDelete({
+      shopId: shop.shopId,
+      $or: [{ id: itemId }, { _id: itemId.match(/^[0-9a-fA-F]{24}$/) ? itemId : undefined }],
+    });
+    if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+    return res.status(200).json({ success: true, message: "Item deleted cleanly." });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to delete shop item" });
+  }
+};
+
+/**
  * GET /api/shops/:id/products
- * Get all active products / menu items for this shop
+ * Get all active products / menu items for this shop (?includeOutOfStock=true for shop dashboard)
  */
 export const getShopProducts = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
+    const includeAll = req.query.includeOutOfStock === "true";
     const shop = await Shop.findOne({
       $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
-    });
+    }).select("-ownerPasswordHash");
 
     if (!shop) {
       return res.status(404).json({
@@ -630,10 +833,14 @@ export const getShopProducts = async (req: Request, res: Response) => {
       });
     }
 
-    const products = await Product.find({
+    const prodFilter: any = {
       $or: [{ shopId: shop.shopId }, { sellerName: shop.name }],
-      inStock: true,
-    }).sort({ rating: -1, createdAt: -1 });
+    };
+    if (!includeAll) {
+      prodFilter.inStock = true;
+    }
+
+    const products = await Product.find(prodFilter).sort({ rating: -1, createdAt: -1 });
 
     return res.status(200).json({
       success: true,

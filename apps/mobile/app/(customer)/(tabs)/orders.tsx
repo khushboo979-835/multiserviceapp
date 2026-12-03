@@ -54,7 +54,7 @@ export default function OrdersScreen() {
     params?.tab === "SERVICES" ? "SERVICES" : "STORE"
   );
   const { user } = useAuthStore();
-  const { orders, setOrders } = useCartStore();
+  const { orders, setOrders, addItem } = useCartStore();
   const { bookingHistory, activeBooking } = useBookingStore();
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<StoreOrder | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
@@ -443,6 +443,24 @@ export default function OrdersScreen() {
                         >
                           <XCircle size={13} color="#dc2626" />
                           <Text style={styles.cancelOrderBtnText}>Cancel</Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {(isDelivered || isCancelled) && order.items?.length > 0 && (
+                        <TouchableOpacity
+                          style={[styles.cancelOrderBtn, { backgroundColor: "#ecfdf5", borderColor: "#a7f3d0" }]}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            order.items.forEach((it) => {
+                              for (let q = 0; q < (it.quantity || 1); q++) {
+                                addItem(it.product, order.shopId || "", order.shopName || "Store");
+                              }
+                            });
+                            router.push("/(customer)/(tabs)/cart");
+                          }}
+                        >
+                          <RotateCcw size={13} color="#059669" />
+                          <Text style={[styles.cancelOrderBtnText, { color: "#059669" }]}>Reorder</Text>
                         </TouchableOpacity>
                       )}
 

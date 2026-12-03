@@ -231,7 +231,7 @@ export default function ServiceSubListDrillDown({
           <View style={styles.topHandleBar}>
             <View style={styles.handleIndicator} />
             <TouchableOpacity onPress={onClose} style={styles.closeCircleBtn}>
-              <X size={20} color="#e2e8f0" />
+              <X size={20} color="#334155" />
             </TouchableOpacity>
           </View>
 
@@ -246,7 +246,7 @@ export default function ServiceSubListDrillDown({
             </Text>
             <Text style={styles.headerSubtitle}>
               {isBeauty
-                ? "Doorstep verified experts with genuine parts & upfront pricing"
+                ? "Doorstep salon & grooming experts with hygienic kits & upfront pricing"
                 : isMobile
                 ? "Doorstep certified technicians with genuine parts & upfront pricing"
                 : "Doorstep verified experts at transparent upfront pricing"}
@@ -261,7 +261,7 @@ export default function ServiceSubListDrillDown({
                 onPress={() => setActiveTab("MEN")}
                 activeOpacity={0.85}
               >
-                <Scissors size={15} color={activeTab === "MEN" ? "#0f172a" : "#94a3b8"} />
+                <Scissors size={15} color={activeTab === "MEN" ? "#ffffff" : "#64748b"} />
                 <Text
                   style={[
                     styles.segmentBtnText,
@@ -277,7 +277,7 @@ export default function ServiceSubListDrillDown({
                 onPress={() => setActiveTab("WOMEN")}
                 activeOpacity={0.85}
               >
-                <Sparkles size={15} color={activeTab === "WOMEN" ? "#0f172a" : "#94a3b8"} />
+                <Sparkles size={15} color={activeTab === "WOMEN" ? "#ffffff" : "#64748b"} />
                 <Text
                   style={[
                     styles.segmentBtnText,
@@ -324,7 +324,7 @@ export default function ServiceSubListDrillDown({
 
           {/* Search Box */}
           <View style={styles.searchBox}>
-            <Search size={18} color="#94a3b8" style={{ marginRight: 8 }} />
+            <Search size={18} color="#64748b" style={{ marginRight: 8 }} />
             <TextInput
               style={styles.searchInput}
               placeholder={
@@ -345,7 +345,7 @@ export default function ServiceSubListDrillDown({
             )}
           </View>
 
-          {/* Dark Theme Sub-Services List (Restored Image 3 Design + Top/Bottom Safe Spacing) */}
+          {/* Consistent Light Theme Sub-Services List */}
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[
@@ -353,7 +353,7 @@ export default function ServiceSubListDrillDown({
               { paddingBottom: Math.max(insets.bottom, 28) + 52 },
             ]}
           >
-            {/* Dark Card Container (Screenshot 6) */}
+            {/* Card Container - Clean Light Card */}
             <View style={styles.blackCardContainer}>
               {/* Card Header Row: Title on Left, Green "Available" pill on Right */}
               <View style={styles.blackCardHeaderRow}>
@@ -383,19 +383,19 @@ export default function ServiceSubListDrillDown({
                         resizeMode="cover"
                       />
 
-                      {/* Middle: Service Name, Neon Green Bold Price, Duration */}
+                      {/* Middle: Service Name, Green Bold Price, Duration */}
                       <View style={styles.serviceInfoCol}>
                         <Text style={styles.serviceNameText} numberOfLines={2}>
                           {item.serviceName}
                         </Text>
                         <Text style={styles.neonPriceText}>₹{item.price}</Text>
                         <View style={styles.durationRow}>
-                          <Clock size={13} color="#a1a1aa" style={{ marginRight: 4 }} />
+                          <Clock size={13} color="#64748b" style={{ marginRight: 4 }} />
                           <Text style={styles.durationText}>{item.duration}</Text>
                         </View>
                       </View>
 
-                      {/* Right: Crisp White Pill Button [ Book Now ] with Black Text */}
+                      {/* Right: Crisp Action Button [ Book Now ] */}
                       <TouchableOpacity
                         style={styles.whitePillBookBtn}
                         activeOpacity={0.85}
@@ -433,12 +433,12 @@ export default function ServiceSubListDrillDown({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(2, 6, 23, 0.72)",
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
     justifyContent: "flex-start",
   },
   modalContent: {
     flex: 1,
-    backgroundColor: "#14161f",
+    backgroundColor: "#ffffff",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: 16,
@@ -454,7 +454,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#3f3f46",
+    backgroundColor: "#cbd5e1",
     alignSelf: "center",
     marginLeft: 32,
   },
@@ -462,7 +462,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#27272a",
+    backgroundColor: "#f1f5f9",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -470,25 +470,25 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   headerCategoryTitle: {
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 22,
     fontWeight: "800",
     letterSpacing: -0.3,
   },
   headerSubtitle: {
-    color: "#94a3b8",
+    color: "#64748b",
     fontSize: 13,
     marginTop: 2,
   },
   segmentContainer: {
     flexDirection: "row",
-    backgroundColor: "#1c1f2b",
+    backgroundColor: "#f1f5f9",
     borderRadius: 14,
     padding: 4,
     marginBottom: 12,
     gap: 6,
     borderWidth: 1,
-    borderColor: "#27272a",
+    borderColor: "#e2e8f0",
   },
   segmentBtn: {
     flex: 1,
@@ -500,22 +500,22 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   segmentBtnActive: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#ef4444",
   },
   segmentBtnText: {
-    color: "#94a3b8",
+    color: "#64748b",
     fontSize: 13,
     fontWeight: "600",
   },
   segmentBtnTextActive: {
-    color: "#0f172a",
+    color: "#ffffff",
     fontWeight: "800",
   },
   brandSelectorSection: {
     marginBottom: 12,
   },
   brandSelectorLabel: {
-    color: "#94a3b8",
+    color: "#475569",
     fontSize: 12,
     fontWeight: "600",
     marginBottom: 6,
@@ -527,40 +527,40 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   brandChip: {
-    backgroundColor: "#1c1f2b",
+    backgroundColor: "#f8fafc",
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#27272a",
+    borderColor: "#e2e8f0",
   },
   brandChipActive: {
-    backgroundColor: "#ffffff",
-    borderColor: "#ffffff",
+    backgroundColor: "#ef4444",
+    borderColor: "#ef4444",
   },
   brandChipText: {
-    color: "#cbd5e1",
+    color: "#334155",
     fontSize: 13,
     fontWeight: "600",
   },
   brandChipTextActive: {
-    color: "#0f172a",
+    color: "#ffffff",
     fontWeight: "800",
   },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#1c1f2b",
+    backgroundColor: "#f8fafc",
     borderRadius: 12,
     paddingHorizontal: 12,
     height: 44,
     borderWidth: 1,
-    borderColor: "#27272a",
+    borderColor: "#e2e8f0",
     marginBottom: 12,
   },
   searchInput: {
     flex: 1,
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 14,
     paddingVertical: 0,
   },
@@ -568,13 +568,13 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
 
-  /* Card Container - Dark Sleek Theme Matching Image 3 */
+  /* Card Container - Unified Clean Light Theme */
   blackCardContainer: {
-    backgroundColor: "#090a0f",
+    backgroundColor: "#f8fafc",
     borderRadius: 20,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#27272a",
+    borderColor: "#e2e8f0",
   },
   blackCardHeaderRow: {
     flexDirection: "row",
@@ -582,26 +582,26 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#27272a",
+    borderBottomColor: "#e2e8f0",
     marginBottom: 12,
   },
   blackCardHeaderTitle: {
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 18,
     fontWeight: "800",
     letterSpacing: -0.2,
     flex: 1,
   },
   availableBadge: {
-    backgroundColor: "#052e16",
+    backgroundColor: "#dcfce7",
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#166534",
+    borderColor: "#bbf7d0",
   },
   availableBadgeText: {
-    color: "#4ade80",
+    color: "#15803d",
     fontSize: 12,
     fontWeight: "700",
   },
@@ -610,7 +610,7 @@ const styles = StyleSheet.create({
   },
   serviceDivider: {
     height: 1,
-    backgroundColor: "#27272a",
+    backgroundColor: "#e2e8f0",
     marginVertical: 14,
   },
   serviceItemRow: {
@@ -622,7 +622,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 14,
-    backgroundColor: "#27272a",
+    backgroundColor: "#e2e8f0",
   },
   serviceInfoCol: {
     flex: 1,
@@ -630,15 +630,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   serviceNameText: {
-    color: "#ffffff",
+    color: "#0f172a",
     fontSize: 15,
     fontWeight: "700",
     lineHeight: 20,
     marginBottom: 4,
   },
   neonPriceText: {
-    color: "#4ade80",
-    fontSize: 19,
+    color: "#16a34a",
+    fontSize: 18,
     fontWeight: "900",
     letterSpacing: -0.4,
     marginBottom: 4,
@@ -648,21 +648,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   durationText: {
-    color: "#a1a1aa",
+    color: "#64748b",
     fontSize: 12,
     fontWeight: "500",
   },
   whitePillBookBtn: {
-    backgroundColor: "#ffffff",
-    paddingHorizontal: 18,
+    backgroundColor: "#ef4444",
+    paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
-    minWidth: 96,
+    minWidth: 94,
   },
   whitePillBookBtnText: {
-    color: "#090a0f",
+    color: "#ffffff",
     fontSize: 13,
     fontWeight: "800",
   },
@@ -671,7 +671,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   emptyStateText: {
-    color: "#94a3b8",
+    color: "#64748b",
     fontSize: 14,
   },
 });

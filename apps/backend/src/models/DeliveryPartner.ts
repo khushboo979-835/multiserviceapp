@@ -44,6 +44,8 @@ export interface IDeliveryPartner extends Document {
   profilePhoto: string;
   isAvailable: boolean;
   isVerified: boolean;
+  isBlocked?: boolean;
+  mustChangePassword?: boolean;
   role: string;
   currentLocation?: {
     type: "Point";
@@ -155,6 +157,15 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
       default: true,
       index: true,
     },
+    isBlocked: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: true,
+    },
     role: {
       type: String,
       default: "delivery",
@@ -173,7 +184,7 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
     },
     walletBalance: {
       type: Number,
-      default: 500,
+      default: 0,
     },
     totalDeliveries: {
       type: Number,
@@ -187,9 +198,12 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
   { timestamps: true }
 );
 
-// Hash password before saving using built-in Node crypto (PBKDF2-SHA512)
+// Hash password before saving using built-in Node crypto (PBKDF2-SHA512), skipping if already hashed
 DeliveryPartnerSchema.pre("save", function (next) {
   if (!this.isModified("password")) return next();
+  if (typeof this.password === "string" && this.password.includes(":") && this.password.length > 60) {
+    return next();
+  }
   try {
     this.password = hashDeliveryPassword(this.password);
     next();

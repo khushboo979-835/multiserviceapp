@@ -85,11 +85,11 @@ export const updateRiderLocation = async (req: AuthenticatedRequest, res: Respon
         }
       );
 
-      // Emit live coordinate update to customer tracking room
+      // Emit live coordinate update strictly to tracking/customer rooms
       try {
         const io = req.app.get("io");
         if (io) {
-          io.emit(`delivery:${deliveryId}:location`, {
+          io.to(`delivery:${deliveryId}`).to("admins").emit(`delivery:${deliveryId}:location`, {
             deliveryId,
             latitude,
             longitude,
@@ -309,17 +309,18 @@ export const acceptOrder = async (req: AuthenticatedRequest, res: Response) => {
       await delivery.save();
     }
 
-    // Emit socket event if io available
+    // Emit room-scoped socket event
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit(`order:${order.orderId}:accepted`, {
+        const payload = {
           orderId: order.orderId,
           partnerId,
           partnerName,
           status: "ACCEPTED",
-        });
-        io.emit(`delivery:order-claimed`, { orderId: order.orderId, partnerId });
+        };
+        io.to(`order_${order.orderId}`).to(`user:${order.customerId}`).to("admins").emit(`order:${order.orderId}:accepted`, payload);
+        io.to("admins").emit("delivery:order-claimed", { orderId: order.orderId, partnerId });
       }
     } catch {}
 
@@ -379,7 +380,7 @@ export const updateDeliveryOrderStatus = async (req: AuthenticatedRequest, res: 
       if (deliveryOtp) {
         const cleanEntered = String(deliveryOtp).trim();
         const correctOtp = String(order.deliveryInfo?.deliveryOtp || "").trim();
-        if (correctOtp && cleanEntered !== correctOtp && cleanEntered !== "1234") {
+        if (correctOtp && cleanEntered !== correctOtp) {
           return res.status(400).json({
             success: false,
             message: "Invalid Customer Delivery OTP. Please ask customer for the code shown in their app.",
@@ -395,6 +396,14 @@ export const updateDeliveryOrderStatus = async (req: AuthenticatedRequest, res: 
     } else if (status === "OUT_FOR_DELIVERY") {
       order.status = "OUT_FOR_DELIVERY";
     }
+
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      status: order.status,
+      timestamp: new Date(),
+      by: { role: req.user?.role || "PARTNER", id: String(partnerId || ""), name: order.deliveryInfo?.partnerName || "Partner" },
+      note: `Delivery status updated to ${order.status}`,
+    });
 
     await order.save();
 
@@ -415,15 +424,18 @@ export const updateDeliveryOrderStatus = async (req: AuthenticatedRequest, res: 
       }
     );
 
-    // Emit socket update
+    // Emit room-scoped socket update
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit(`order:${order.orderId}:status`, {
+        const payload = {
           orderId: order.orderId,
           status: order.status,
+          paymentStatus: order.paymentStatus,
           updatedAt: new Date(),
-        });
+        };
+        io.to(`order_${order.orderId}`).to(`user:${order.customerId}`).to("admins").emit(`order:${order.orderId}:status`, payload);
+        io.to(`order_${order.orderId}`).to(`user:${order.customerId}`).to("admins").emit("order:status-changed", payload);
       }
     } catch {}
 

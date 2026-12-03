@@ -48,6 +48,8 @@ export interface User {
   kycStatus?: KycStatus;
   shopId?: string;
   assignedPartnerId?: string;
+  loginId?: string;
+  mustChangePassword?: boolean;
   isOnline?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -65,6 +67,9 @@ export interface KycDocument {
 export interface ProviderProfile {
   id: string;
   userId: string;
+  partnerId?: string;
+  name?: string;
+  phone?: string;
   businessName?: string;
   servicesOffered: string[];
   kycStatus: KycStatus;
@@ -454,10 +459,16 @@ export type StoreOrderStatus =
   | "AWAITING_APPROVAL"
   | "PENDING_ADMIN_APPROVAL"
   | "APPROVED"
+  | "ADMIN_APPROVED"
   | "ASSIGNED"
+  | "RIDER_ASSIGNED"
+  | "RIDER_ACCEPTED"
+  | "PICKED_UP"
   | "PENDING"
   | "PLACED"
   | "ACCEPTED"
+  | "SHOP_ACCEPTED"
+  | "SHOP_REJECTED"
   | "PACKED"
   | "PREPARING"
   | "READY_FOR_PICKUP"

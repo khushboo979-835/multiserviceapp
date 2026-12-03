@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Linking, S
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBookingStore } from "../../../src/store/useBookingStore";
+import { useAuthStore } from "../../../src/store/useAuthStore";
 import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import { io, Socket } from "socket.io-client";
@@ -17,9 +18,6 @@ import {
   sendServiceCompletedNotification,
   triggerLocalNotification,
 } from "../../../src/utils/notifications";
-
-import { db } from "../../../src/config/firebase";
-import { doc, onSnapshot } from "firebase/firestore";
 
 export default function TrackBookingScreen() {
   const router = useRouter();
@@ -52,6 +50,17 @@ export default function TrackBookingScreen() {
           const pVehicle = b.assignedPartner?.vehicleNumber || b.providerVehicle || "";
           const otpVal = b.startServiceOtp || b.otp || "";
 
+          if (b.providerCoords?.latitude && b.providerCoords?.longitude) {
+            setProviderLoc({
+              latitude: Number(b.providerCoords.latitude),
+              longitude: Number(b.providerCoords.longitude),
+              heading: Number(b.providerCoords.heading || 45),
+              timestamp: b.providerCoords.updatedAt ? new Date(b.providerCoords.updatedAt).getTime() : Date.now(),
+            });
+          } else if (!pName) {
+            setProviderLoc(null);
+          }
+
           setActiveBooking({
             ...(prev || ({} as any)),
             ...b,
@@ -76,7 +85,7 @@ export default function TrackBookingScreen() {
     };
 
     fetchBookingFromApi();
-    const pollInterval = setInterval(fetchBookingFromApi, 5000);
+    const pollInterval = setInterval(fetchBookingFromApi, 15000);
     return () => clearInterval(pollInterval);
   }, [id]);
 
@@ -84,40 +93,6 @@ export default function TrackBookingScreen() {
   const partnerPhone = activeBooking?.assignedPartner?.phone || activeBooking?.providerPhone || "";
   const vehicleNo = activeBooking?.assignedPartner?.vehicleNumber || activeBooking?.providerVehicle || "Verified Vehicle";
   const partnerRating = `${Number(activeBooking?.assignedPartner?.rating || 4.9).toFixed(1)} ★`;
-
-  // 1. Real-time Firestore Booking Sync (only updates real fields, no dummy fallback)
-  useEffect(() => {
-    if (!id) return;
-
-    let unsubFs: any = null;
-    try {
-      unsubFs = onSnapshot(doc(db, "bookings", id), (docSnap) => {
-        if (docSnap.exists()) {
-          const d = docSnap.data();
-          if (d.status) {
-            updateActiveBookingStatus(d.status as BookingStatus, d.timeline || []);
-          }
-          const prev = useBookingStore.getState().activeBooking;
-          setActiveBooking({
-            ...(prev || ({} as any)),
-            ...d,
-            id: id,
-            providerName: d.assignedPartner?.name || d.providerName || d.partnerName || prev?.providerName || null,
-            providerPhone: d.assignedPartner?.phone || d.providerPhone || d.partnerPhone || prev?.providerPhone || "",
-            providerVehicle: d.assignedPartner?.vehicleNumber || d.providerVehicle || prev?.providerVehicle || "",
-            serviceTitle: d.serviceTitle || d.serviceName || prev?.serviceTitle || "Doorstep Service",
-            serviceName: d.serviceName || d.serviceTitle || prev?.serviceName || "Doorstep Service",
-            status: (d.status as BookingStatus) || prev?.status || "AWAITING_APPROVAL",
-            otp: d.startServiceOtp || d.otp || prev?.otp || "",
-          } as Booking);
-        }
-      });
-    } catch {}
-
-    return () => {
-      if (unsubFs) unsubFs();
-    };
-  }, [id]);
 
   useEffect(() => {
     if (!activeBooking) {
@@ -127,28 +102,14 @@ export default function TrackBookingScreen() {
 
     setLoading(false);
 
-    // Show partner pin ONLY when a real partner is assigned
-    if (partnerName && activeBooking.selectedAddress) {
-      setProviderLoc({
-        latitude: activeBooking.selectedAddress.latitude - 0.006,
-        longitude: activeBooking.selectedAddress.longitude - 0.005,
-        heading: LocationService.calculateBearing(
-          activeBooking.selectedAddress.latitude - 0.006,
-          activeBooking.selectedAddress.longitude - 0.005,
-          activeBooking.selectedAddress.latitude,
-          activeBooking.selectedAddress.longitude
-        ),
-        timestamp: Date.now(),
-      });
-    } else {
-      setProviderLoc(null);
-    }
-
     let socketClient: Socket | null = null;
     try {
       const socketUrl = process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+      const token = useAuthStore.getState().token;
       socketClient = io(socketUrl, {
+        auth: token ? { token } : undefined,
         transports: ["websocket", "polling"],
+        reconnection: true,
         autoConnect: true,
       });
 
@@ -186,13 +147,17 @@ export default function TrackBookingScreen() {
         } else if (status === "ARRIVED") {
           sendProviderArrivedNotification(id);
         } else if (status === "COMPLETED") {
-          sendServiceCompletedNotification(id, activeBooking?.pricing?.finalAmount || 499);
+          sendServiceCompletedNotification(id, activeBooking?.pricing?.finalAmount || 0);
         }
       };
 
       socketClient.on("booking:status-changed", handleStatusUpdate);
       socketClient.on("booking:status_update", handleStatusUpdate);
+      socketClient.on("booking:status", handleStatusUpdate);
       socketClient.on(`booking:${id}:status`, handleStatusUpdate);
+      socketClient.on("connect", () => {
+        if (id) socketClient?.emit("booking:join-room", { bookingId: id });
+      });
     } catch {
       // Offline fallback
     }
@@ -516,7 +481,7 @@ export default function TrackBookingScreen() {
                 </Text>
               </View>
               <Text style={styles.paymentCardAmount}>
-                ₹{activeBooking.pricing?.finalAmount || 1599}
+                ₹{activeBooking.pricing?.finalAmount ?? 0}
               </Text>
             </View>
 
@@ -529,7 +494,7 @@ export default function TrackBookingScreen() {
               <View style={styles.paymentReviewPill}>
                 <ShieldCheck size={16} color="#0284c7" />
                 <Text style={styles.paymentReviewText}>
-                  UTR Verification Pending with Partner
+                  UTR Submitted • Pending Admin Verification
                 </Text>
               </View>
             ) : (
@@ -540,7 +505,7 @@ export default function TrackBookingScreen() {
               >
                 <QrCode size={18} color="#ffffff" style={{ marginRight: 8 }} />
                 <Text style={styles.payNowText}>
-                  Pay via UPI / QR Code (₹{activeBooking.pricing?.finalAmount || 1599})
+                  Pay via UPI / QR Code (₹{activeBooking.pricing?.finalAmount ?? 0})
                 </Text>
               </TouchableOpacity>
             )}
@@ -602,16 +567,45 @@ export default function TrackBookingScreen() {
                     )}
                   </View>
                 </View>
-                );
-              })}
+              );
+            })}
+          </View>
+
+          {/* Detailed Persisted Audit Log (stored timeline entries with actor & timestamp) */}
+          {Array.isArray(activeBooking.timeline) && activeBooking.timeline.length > 0 && (
+            <View style={{ marginTop: 14, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 14, padding: 12 }}>
+              <Text style={{ fontSize: 12, fontWeight: "800", color: "#0f172a", marginBottom: 8 }}>
+                Activity History
+              </Text>
+              {activeBooking.timeline.map((ev: any, i: number) => (
+                <View key={i} style={{ paddingVertical: 6, borderTopWidth: i > 0 ? 1 : 0, borderTopColor: "#e2e8f0" }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: "#0f172a" }}>
+                      {String(ev.status || "").replace(/_/g, " ")}
+                    </Text>
+                    {ev.timestamp && (
+                      <Text style={{ fontSize: 10, color: "#64748b" }}>
+                        {new Date(ev.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </Text>
+                    )}
+                  </View>
+                  {ev.note ? <Text style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>{ev.note}</Text> : null}
+                  {ev.by ? (
+                    <Text style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>
+                      Updated by: {typeof ev.by === "string" ? ev.by : ev.by.name || ev.by.role || "System"}
+                    </Text>
+                  ) : null}
+                </View>
+              ))}
             </View>
+          )}
 
           {/* Service Bill Summary & Support Actions */}
           <View style={{ gap: 10, marginTop: 18 }}>
             <TouchableOpacity
               onPress={async () => {
                 const svc = (activeBooking as any).serviceTitle || (activeBooking as any).serviceName || "Doorstep Service";
-                const amt = activeBooking.pricing?.finalAmount || 499;
+                const amt = activeBooking.pricing?.finalAmount ?? 0;
                 try {
                   await Share.share({
                     title: `GST Service Invoice - #${String(activeBooking.id).slice(-6)}`,

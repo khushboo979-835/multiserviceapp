@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
-import { User, IUser, AppUserRole } from "../models/User";
+import { AppUserRole } from "../models/User";
+import { getValidAuthSecrets } from "../config/env";
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -14,15 +15,7 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
-const getAllPossibleSecrets = (): string[] => {
-  const secrets = [
-    process.env.ADMIN_JWT_SECRET,
-    process.env.JWT_SECRET,
-    "supersecret_admin_jwt_token_key_inisha_2026_secured_token",
-    "supersecretkey_change_me_in_production_inisha_city_2026_secured",
-  ].filter((s): s is string => typeof s === "string" && s.trim().length > 0);
-  return Array.from(new Set(secrets));
-};
+const getAllPossibleSecrets = (): string[] => getValidAuthSecrets();
 
 export const verifyJwtToken = (token: string): any | null => {
   try {

@@ -36,6 +36,7 @@ interface RiderData {
   profilePhoto?: string;
   kycDocument?: string;
   isOnline: boolean;
+  isBlocked?: boolean;
   walletBalance: number;
   totalTrips?: number;
   rating?: number;
@@ -50,6 +51,7 @@ export default function DeliveryFleetPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
+  const [credModal, setCredModal] = useState<{ title: string; loginId: string; temporaryPassword: string } | null>(null);
 
   const [newRider, setNewRider] = useState({
     name: "",
@@ -60,8 +62,7 @@ export default function DeliveryFleetPage() {
     deliveryVehicleNumber: "",
     profilePhoto: "",
     aadhaarDocumentUrl: "",
-    password: "InishaRider@2026",
-    initialBalance: 500,
+    password: "",
   });
 
   useEffect(() => {
@@ -85,9 +86,10 @@ export default function DeliveryFleetPage() {
             deliveryVehicleType: p.vehicleType || p.deliveryVehicleType || "BIKE",
             deliveryVehicleNumber: p.vehicleNumber || p.deliveryVehicleNumber || "BR-01-XX-0000",
             isOnline: p.isAvailable !== false && p.isOnline !== false,
-            walletBalance: p.walletBalance || 500,
+            isBlocked: !!p.isBlocked,
+            walletBalance: Number(p.walletBalance || 0),
             totalTrips: p.totalDeliveries || p.totalTrips || 0,
-            rating: p.rating || 4.9,
+            rating: p.rating || 5.0,
           }));
           setRiders(mapped);
           return;
@@ -137,13 +139,19 @@ export default function DeliveryFleetPage() {
         deliveryVehicleNumber: rawReg,
         profilePhoto: newRider.profilePhoto,
         aadhaarNumber: newRider.aadhaarDocumentUrl,
-        password: newRider.password || "InishaRider@2026",
-        initialBalance: newRider.initialBalance,
+        ...(newRider.password.trim() ? { password: newRider.password.trim() } : {}),
       });
 
       if (res.data?.success) {
         setToastMessage(`Rider "${newRider.name}" onboarded successfully!`);
         setIsModalOpen(false);
+        if (res.data?.credentials) {
+          setCredModal({
+            title: `Credentials for ${newRider.name}`,
+            loginId: res.data.credentials.loginId,
+            temporaryPassword: res.data.credentials.temporaryPassword,
+          });
+        }
         setNewRider({
           name: "",
           phoneNumber: "",
@@ -153,8 +161,7 @@ export default function DeliveryFleetPage() {
           deliveryVehicleNumber: "",
           profilePhoto: "",
           aadhaarDocumentUrl: "",
-          password: "InishaRider@2026",
-          initialBalance: 500,
+          password: "",
         });
         await fetchRiders();
       } else {
@@ -166,6 +173,34 @@ export default function DeliveryFleetPage() {
       alert("Failed to onboard rider: " + (err.response?.data?.message || err.message));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetPassword = async (partnerId: string, name: string) => {
+    try {
+      const res = await apiClient.put(`/admin/delivery-partners/${partnerId}/reset-password`, {});
+      if (res.data?.credentials) {
+        setCredModal({
+          title: `Password Reset for ${name}`,
+          loginId: res.data.credentials.loginId,
+          temporaryPassword: res.data.credentials.temporaryPassword,
+        });
+      }
+    } catch (err: any) {
+      alert("Reset password failed: " + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleToggleBlock = async (rider: RiderData) => {
+    const targetId = rider._id || rider.assignedPartnerId;
+    try {
+      const nextBlocked = !rider.isBlocked;
+      await apiClient.put(`/admin/delivery-partners/${targetId}/block`, { isBlocked: nextBlocked });
+      setRiders((prev) => prev.map((r) => (r.assignedPartnerId === rider.assignedPartnerId ? { ...r, isBlocked: nextBlocked } : r)));
+      setToastMessage(`Rider "${rider.name}" ${nextBlocked ? "blocked" : "unblocked"}.`);
+      setTimeout(() => setToastMessage(""), 3500);
+    } catch (err: any) {
+      alert("Block toggle failed: " + (err.response?.data?.message || err.message));
     }
   };
 
@@ -387,16 +422,32 @@ export default function DeliveryFleetPage() {
                       </span>
                     </td>
 
-                    <td className="py-4 px-6 text-right space-x-2">
+                    <td className="py-4 px-6 text-right space-x-1.5 whitespace-nowrap">
                       <button
                         onClick={() => toggleRiderOnline(rider.assignedPartnerId, rider.isOnline)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                           rider.isOnline
                             ? "bg-slate-100 hover:bg-slate-200 text-slate-700"
                             : "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold"
                         }`}
                       >
                         {rider.isOnline ? "Set Offline" : "Set Online"}
+                      </button>
+                      <button
+                        onClick={() => handleResetPassword(rider._id || rider.assignedPartnerId, rider.name)}
+                        className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg text-xs font-semibold transition"
+                      >
+                        Reset Pass
+                      </button>
+                      <button
+                        onClick={() => handleToggleBlock(rider)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          rider.isBlocked
+                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
+                            : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        }`}
+                      >
+                        {rider.isBlocked ? "Unblock" : "Block"}
                       </button>
                       <button
                         onClick={() => handleDeleteRider(rider._id || rider.assignedPartnerId || "", rider.name)}
@@ -566,6 +617,38 @@ export default function DeliveryFleetPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Issued Credentials */}
+        {credModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                  {credModal.title}
+                </h3>
+                <button onClick={() => setCredModal(null)} className="text-slate-400 hover:text-slate-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                Share these credentials securely with the rider. They will be forced to change this temporary password on first login.
+              </p>
+              <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200 font-mono text-sm">
+                <div><span className="text-slate-500">Login ID / Phone:</span> <strong>{credModal.loginId}</strong></div>
+                <div><span className="text-slate-500">Temp Password:</span> <strong>{credModal.temporaryPassword}</strong></div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setCredModal(null)}
+                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-sm font-semibold"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           </div>
         )}

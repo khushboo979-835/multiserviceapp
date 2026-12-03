@@ -12,14 +12,17 @@ import { Notification } from "../models/Notification";
 import Shop from "../models/Shop";
 import Order from "../models/Order";
 import { approveOrder, assignDeliveryPartner } from "../controllers/order.controller";
-import { approveBooking, assignPartnerToBooking } from "../controllers/booking.controller";
+import { approveBooking, assignPartnerToBooking, getAllBookings } from "../controllers/booking.controller";
 import { constantTimeStringEqual, createAdminToken, requireAdmin } from "../middleware/adminAuth";
+import {
+  buildExactPhoneVariants,
+  formatHumanServiceLabel,
+  normalizePhoneLast10,
+} from "../utils/bookingLifecycle";
+import { hashPasswordSalted, generateTemporaryPassword } from "../utils/password";
+import { PayoutRequest } from "../models/PayoutRequest";
 
 const router = Router();
-
-const hashPassword = (password: string) => {
-  return crypto.createHash("sha256").update(password).digest("hex");
-};
 
 /**
  * 1. Admin Login
@@ -373,17 +376,32 @@ function totalOrdersShare(count: number, total: number): string {
 }
 
 /**
- * 2c. Real-Time Admin Notifications List
+ * 2c. Real-Time Admin Notifications List (Separated by BOOKING / ORDER)
  * GET /api/admin/notifications
  */
 router.get("/notifications", async (req: Request, res: Response) => {
   try {
-    const notifications = await Notification.find().sort({ createdAt: -1 }).limit(50);
-    const unreadCount = await Notification.countDocuments({ isRead: false });
+    const kindParam = String(req.query.kind || "").toUpperCase();
+    const baseFilter: any = {
+      $or: [{ recipientRole: "ADMIN" }, { recipientRole: { $exists: false } }],
+    };
+    const listFilter: any = { ...baseFilter };
+    if (kindParam === "BOOKING" || kindParam === "ORDER") {
+      listFilter.kind = kindParam;
+    }
+
+    const notifications = await Notification.find(listFilter).sort({ createdAt: -1 }).limit(80);
+    const [unreadCount, bookingUnreadCount, orderUnreadCount] = await Promise.all([
+      Notification.countDocuments({ ...baseFilter, isRead: false }),
+      Notification.countDocuments({ ...baseFilter, kind: "BOOKING", isRead: false }),
+      Notification.countDocuments({ ...baseFilter, kind: "ORDER", isRead: false }),
+    ]);
 
     return res.status(200).json({
       success: true,
       unreadCount,
+      bookingUnreadCount,
+      orderUnreadCount,
       count: notifications.length,
       notifications,
     });
@@ -400,21 +418,41 @@ router.put("/notifications/:id/read", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await Notification.findByIdAndUpdate(id, { isRead: true });
-    const unreadCount = await Notification.countDocuments({ isRead: false });
-    return res.status(200).json({ success: true, unreadCount });
+    const baseFilter: any = {
+      $or: [{ recipientRole: "ADMIN" }, { recipientRole: { $exists: false } }],
+    };
+    const [unreadCount, bookingUnreadCount, orderUnreadCount] = await Promise.all([
+      Notification.countDocuments({ ...baseFilter, isRead: false }),
+      Notification.countDocuments({ ...baseFilter, kind: "BOOKING", isRead: false }),
+      Notification.countDocuments({ ...baseFilter, kind: "ORDER", isRead: false }),
+    ]);
+    return res.status(200).json({ success: true, unreadCount, bookingUnreadCount, orderUnreadCount });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
 });
 
 /**
- * 2e. Mark all notifications as read
+ * 2e. Mark all notifications (or by kind) as read
  * PUT /api/admin/notifications/mark-all-read
  */
 router.put("/notifications/mark-all-read", async (req: Request, res: Response) => {
   try {
-    await Notification.updateMany({ isRead: false }, { isRead: true });
-    return res.status(200).json({ success: true, unreadCount: 0 });
+    const kindParam = String(req.query.kind || req.body?.kind || "").toUpperCase();
+    const baseFilter: any = {
+      $or: [{ recipientRole: "ADMIN" }, { recipientRole: { $exists: false } }],
+    };
+    const filter: any = { ...baseFilter, isRead: false };
+    if (kindParam === "BOOKING" || kindParam === "ORDER") {
+      filter.kind = kindParam;
+    }
+    await Notification.updateMany(filter, { isRead: true });
+    const [unreadCount, bookingUnreadCount, orderUnreadCount] = await Promise.all([
+      Notification.countDocuments({ ...baseFilter, isRead: false }),
+      Notification.countDocuments({ ...baseFilter, kind: "BOOKING", isRead: false }),
+      Notification.countDocuments({ ...baseFilter, kind: "ORDER", isRead: false }),
+    ]);
+    return res.status(200).json({ success: true, unreadCount, bookingUnreadCount, orderUnreadCount });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -450,21 +488,10 @@ router.put("/orders/:id/approve", approveOrder);
 router.post("/orders/:id/assign-partner", assignDeliveryPartner);
 
 /**
- * 2i. All Bookings for Admin
+ * 2i. All Bookings for Admin (Readable service titles & timelines)
  * GET /api/admin/bookings
  */
-router.get("/bookings", async (req: Request, res: Response) => {
-  try {
-    const bookings = await Booking.find().sort({ createdAt: -1 });
-    return res.status(200).json({
-      success: true,
-      count: bookings.length,
-      bookings,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
+router.get("/bookings", getAllBookings);
 
 /**
  * 2j. Admin Approve/Reject Booking
@@ -490,14 +517,17 @@ router.get("/bookings/live", async (req: Request, res: Response) => {
       count: bookings.length,
       bookings: bookings.map((b) => ({
         id: b._id,
-        bookingId: `BK-${b._id.toString().slice(-6).toUpperCase()}`,
+        bookingId: b.bookingId || `BK-${b._id.toString().slice(-6).toUpperCase()}`,
         customerName: b.customerName,
         customerPhone: b.customerPhone,
-        serviceTitle: b.categoryId || "Doorstep Service",
+        serviceTitle: formatHumanServiceLabel(b.serviceTitle || b.serviceName || b.categoryName || b.categoryId) || "Service Booking",
+        category: formatHumanServiceLabel(b.categoryName || b.categoryId),
         partnerName: b.providerName || null,
         partnerId: b.providerId || null,
         amount: b.pricing?.finalAmount || 0,
         status: b.status,
+        paymentMethod: b.paymentMethod,
+        paymentStatus: b.paymentStatus,
         createdAt: b.createdAt,
       })),
     });
@@ -519,15 +549,15 @@ const handleProviderOnboarding = async (req: Request, res: Response) => {
     }
 
     const formattedPhone = `+91 ${cleanPhone}`;
-    const rawPass = password || "partner123";
-    const passwordHash = hashPassword(rawPass);
+    const rawPass = String(password || "").trim() || generateTemporaryPassword(8);
+    const passwordHash = hashPasswordSalted(rawPass);
     const skillsArray = Array.isArray(skills) && skills.length > 0 ? skills : ["Mobile Repair", "Home Utility"];
 
-    // 1. Upsert ProviderProfile in MongoDB
+    // 1. Upsert ProviderProfile in MongoDB using normalized last-10 digits
+    const provPhoneVariants = buildExactPhoneVariants(cleanPhone);
     let provider = await ProviderProfile.findOne({
       $or: [
-        { phone: formattedPhone },
-        { phone: cleanPhone },
+        ...(provPhoneVariants.length > 0 ? [{ phone: { $in: provPhoneVariants } }] : []),
         { userId: `usr_prov_${cleanPhone}` },
       ],
     });
@@ -537,7 +567,9 @@ const handleProviderOnboarding = async (req: Request, res: Response) => {
       if (email) provider.email = email;
       provider.skills = skillsArray;
       provider.passwordHash = passwordHash;
+      provider.mustChangePassword = true;
       provider.isApproved = true;
+      provider.isBlocked = false;
       await provider.save();
     } else {
       const partnerId = "INP-" + Math.floor(1000 + Math.random() * 9000);
@@ -548,27 +580,38 @@ const handleProviderOnboarding = async (req: Request, res: Response) => {
         phone: formattedPhone,
         email: email || `${cleanPhone}@partner.inishacityservice.com`,
         passwordHash,
+        mustChangePassword: true,
         skills: skillsArray,
         rating: 5.0,
         reviewCount: 0,
         isOnline: false,
         isApproved: true,
+        isBlocked: false,
         walletBalance: 0,
       });
     }
 
-    // 2. Also ensure User record in MongoDB
+    // 2. Also ensure User record in MongoDB with assignedPartnerId
     try {
-      let user = await User.findOne({ phoneNumber: formattedPhone });
+      let user = await User.findOne({ phoneNumber: { $in: provPhoneVariants } });
       if (user) {
         user.name = name;
         user.role = "PROVIDER";
+        user.assignedPartnerId = provider.partnerId;
+        user.loginId = provider.partnerId;
+        user.passwordHash = passwordHash;
+        user.mustChangePassword = true;
+        user.isBlocked = false;
         if (email) user.email = email;
         await user.save();
       } else {
         await User.create({
           phoneNumber: formattedPhone,
           role: "PROVIDER",
+          loginId: provider.partnerId,
+          passwordHash,
+          mustChangePassword: true,
+          assignedPartnerId: provider.partnerId,
           name: name,
           email: email || `${cleanPhone}@partner.inishacityservice.com`,
           walletBalance: 0,
@@ -588,6 +631,7 @@ const handleProviderOnboarding = async (req: Request, res: Response) => {
         name: provider.name,
         phone: provider.phone,
         temporaryPassword: rawPass,
+        mustChangePassword: true,
         skills: provider.skills,
       },
     });
@@ -646,21 +690,7 @@ router.put("/providers/:id/status", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * 6. List Bookings Tracker
- * GET /api/admin/bookings
- */
-router.get("/bookings", async (req: Request, res: Response) => {
-  try {
-    const bookings = await Booking.find().sort({ createdAt: -1 }).limit(50);
-    return res.status(200).json({
-      success: true,
-      bookings,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
+// Removed duplicate /bookings route (handled cleanly above by getAllBookings)
 
 /**
  * 7. Admin Settings (UPI ID, Merchant Name, Commission)
@@ -732,88 +762,44 @@ router.put("/payments/:id/verify", async (req: Request, res: Response) => {
  */
 router.get("/users", async (req: Request, res: Response) => {
   try {
-    let users = await User.find().sort({ createdAt: -1 }).limit(100);
-    if (users.length === 0) {
-      try {
-        await User.create([
-          {
-            phoneNumber: "+91 9876543210",
-            name: "Khushboo Sharma",
-            email: "khushboo@inishacityservice.com",
-            role: "CUSTOMER",
-            isVerified: true,
-            isBlocked: false,
-            walletBalance: 250,
-          },
-          {
-            phoneNumber: "+91 9811223344",
-            name: "Amit Verma",
-            email: "amit.verma@outlook.com",
-            role: "CUSTOMER",
-            isVerified: true,
-            isBlocked: false,
-            walletBalance: 120,
-          },
-          {
-            phoneNumber: "+91 9988776655",
-            name: "Sunil Sharma",
-            email: "sunil.sharma@gmail.com",
-            role: "CUSTOMER",
-            isVerified: true,
-            isBlocked: false,
-            walletBalance: 350,
-          },
-        ]);
-        users = await User.find().sort({ createdAt: -1 }).limit(100);
-      } catch {}
+    const rawSearch = String(req.query.search || req.query.phone || "").trim();
+    const digitsOnly = rawSearch.replace(/\D/g, "");
+    let query: any = {};
+
+    if (rawSearch) {
+      if (digitsOnly.length >= 10) {
+        const last10 = normalizePhoneLast10(digitsOnly);
+        const variants = buildExactPhoneVariants(last10);
+        query = {
+          $or: [
+            { phoneNumber: { $in: variants } },
+            { phone: { $in: variants } },
+          ],
+        };
+      } else {
+        const safeRegex = new RegExp(rawSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        query = {
+          $or: [{ name: safeRegex }, { email: safeRegex }],
+        };
+      }
     }
 
-    const formattedUsers = (users.length > 0
-      ? users
-      : ([
-          {
-            _id: "usr_9876543210",
-            name: "Khushboo Sharma",
-            phoneNumber: "+91 9876543210",
-            email: "khushboo@inishacityservice.com",
-            role: "CUSTOMER",
-            walletBalance: 250,
-            isBlocked: false,
-            createdAt: new Date(),
-          },
-          {
-            _id: "usr_9811223344",
-            name: "Amit Verma",
-            phoneNumber: "+91 9811223344",
-            email: "amit.verma@outlook.com",
-            role: "CUSTOMER",
-            walletBalance: 120,
-            isBlocked: false,
-            createdAt: new Date(),
-          },
-          {
-            _id: "usr_9988776655",
-            name: "Sunil Sharma",
-            phoneNumber: "+91 9988776655",
-            email: "sunil.sharma@gmail.com",
-            role: "CUSTOMER",
-            walletBalance: 350,
-            isBlocked: false,
-            createdAt: new Date(),
-          },
-        ] as any)
-    ).map((u: any) => ({
+    const users = await User.find(query).sort({ createdAt: -1 }).limit(100);
+
+    const formattedUsers = users.map((u: any) => ({
       id: u._id.toString(),
       name: u.name || "Customer",
-      phone: u.phoneNumber || u.phone,
-      email: u.email || `${u.phoneNumber || u._id}@user.inishacityservice.com`,
+      phone: u.phoneNumber || u.phone || "",
+      email: u.email || "",
+      dob: u.dob || "",
+      age: u.age,
       role: (u.role || "CUSTOMER").toLowerCase(),
       walletBalance: u.walletBalance || 0,
       status: u.isBlocked ? "BLOCKED" : "ACTIVE",
       joinedDate: u.createdAt,
       createdAt: u.createdAt,
-      totalBookings: 2,
-      city: "Delhi NCR",
+      address: u.address || "",
+      city: u.city || "",
     }));
 
     return res.status(200).json({
@@ -841,8 +827,8 @@ router.post("/users", async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: "Valid 10-digit phone number is required" });
     }
 
-    const formattedPhone = `+91 ${cleanPhone}`;
-    const initialBal = Number(walletBalance ?? initialWallet ?? 50);
+    const formattedPhone = `+91${cleanPhone}`;
+    const initialBal = Number(walletBalance ?? initialWallet ?? 0);
 
     let user = await User.findOne({ phoneNumber: formattedPhone });
     if (user) {
@@ -854,7 +840,7 @@ router.post("/users", async (req: Request, res: Response) => {
       user = await User.create({
         name: name || "Customer",
         phoneNumber: formattedPhone,
-        email: email || `${cleanPhone}@customer.inishacityservice.com`,
+        email: email || "",
         role: "CUSTOMER",
         walletBalance: initialBal,
         isVerified: true,
@@ -866,14 +852,14 @@ router.post("/users", async (req: Request, res: Response) => {
       id: user._id.toString(),
       name: user.name || "Customer",
       phone: user.phoneNumber,
-      email: user.email || `${cleanPhone}@customer.inishacityservice.com`,
+      email: user.email || "",
       role: "customer",
       walletBalance: user.walletBalance || 0,
       status: user.isBlocked ? "BLOCKED" : "ACTIVE",
       joinedDate: user.createdAt,
       createdAt: user.createdAt,
       totalBookings: 0,
-      city: "Delhi NCR",
+      city: user.city || "",
     };
 
     return res.status(201).json({
@@ -953,51 +939,72 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const cleanId = id.replace(/^usr_/, "").trim();
-    const cleanPhoneDigits = cleanId.replace(/\D/g, "").slice(-10);
+    const cleanPhoneDigits = normalizePhoneLast10(cleanId);
+    const exactPhoneVariants = cleanPhoneDigits.length === 10 ? buildExactPhoneVariants(cleanPhoneDigits) : [];
+    const exactEndRegex = cleanPhoneDigits.length === 10 ? new RegExp(`(?:^|\\D)${cleanPhoneDigits}$`) : null;
 
-    // 1. Find user by _id or phoneNumber
-    let user = null;
-    try {
-      user = await User.findById(id);
-    } catch {}
+    // 1. Find user by _id or exact normalized 10-digit phoneNumber
+    let user: any = null;
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      user = await User.findById(id).catch(() => null);
+    }
     if (!user) {
       user = await User.findOne({
         $or: [
           { phoneNumber: id },
-          { phoneNumber: cleanId },
-          ...(cleanPhoneDigits ? [{ phoneNumber: { $regex: cleanPhoneDigits, $options: "i" } }] : []),
+          ...(exactPhoneVariants.length > 0 ? [{ phoneNumber: { $in: exactPhoneVariants } }] : []),
+          ...(exactEndRegex ? [{ phoneNumber: exactEndRegex }] : []),
         ],
       });
     }
 
+    if (!user && cleanPhoneDigits.length !== 10) {
+      return res.status(404).json({ success: false, message: "Customer not found" });
+    }
+
     const userIdStr = user?._id?.toString() || id;
-    const userPhone = user?.phoneNumber || cleanPhoneDigits;
+    const userPhone = user?.phoneNumber || (cleanPhoneDigits.length === 10 ? `+91${cleanPhoneDigits}` : "");
+    const resolvedLast10 = normalizePhoneLast10(userPhone || cleanPhoneDigits);
+    const allPhoneVariants = resolvedLast10.length === 10 ? buildExactPhoneVariants(resolvedLast10) : exactPhoneVariants;
+    const allEndRegex = resolvedLast10.length === 10 ? new RegExp(`(?:^|\\D)${resolvedLast10}$`) : exactEndRegex;
     const userName = user?.name || "Customer";
     const userEmail = user?.email || "";
 
-    // 2. Fetch customer bookings
-    const bookings = await Booking.find({
-      $or: [
-        { customerId: userIdStr },
-        { customerId: id },
-        { userId: userIdStr },
-        ...(cleanPhoneDigits ? [{ customerPhone: { $regex: cleanPhoneDigits, $options: "i" } }] : []),
-      ],
-    }).sort({ createdAt: -1 });
+    // 2. Fetch customer bookings (strict ObjectId or exact normalized 10-digit phone)
+    const bookingConditions: any[] = [];
+    if (user) {
+      bookingConditions.push({ customerId: userIdStr }, { userId: user._id });
+    } else {
+      bookingConditions.push({ customerId: id });
+    }
+    if (allPhoneVariants.length > 0) {
+      bookingConditions.push({ customerPhone: { $in: allPhoneVariants } });
+    }
+    if (allEndRegex) {
+      bookingConditions.push({ customerPhone: allEndRegex });
+    }
+    const bookings = await Booking.find({ $or: bookingConditions }).sort({ createdAt: -1 });
 
-    // 3. Fetch customer orders
-    const orders = await Order.find({
-      $or: [
-        { userId: userIdStr },
-        { userId: id },
-        ...(cleanPhoneDigits
-          ? [
-              { "customer.phone": { $regex: cleanPhoneDigits, $options: "i" } },
-              { "deliveryAddress.phone": { $regex: cleanPhoneDigits, $options: "i" } },
-            ]
-          : []),
-      ],
-    }).sort({ createdAt: -1 });
+    // 3. Fetch customer orders (strict ObjectId or exact normalized 10-digit phone)
+    const orderConditions: any[] = [];
+    if (user) {
+      orderConditions.push({ userId: user._id }, { customerId: userIdStr });
+    } else {
+      orderConditions.push({ customerId: id });
+    }
+    if (allPhoneVariants.length > 0) {
+      orderConditions.push(
+        { customerPhone: { $in: allPhoneVariants } },
+        { "deliveryAddress.phone": { $in: allPhoneVariants } }
+      );
+    }
+    if (allEndRegex) {
+      orderConditions.push(
+        { customerPhone: allEndRegex },
+        { "deliveryAddress.phone": allEndRegex }
+      );
+    }
+    const orders = await Order.find({ $or: orderConditions }).sort({ createdAt: -1 });
 
     // 4. Compute summaries
     const totalOrders = orders.length;
@@ -1015,82 +1022,75 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
       bookings.filter((b) => (b.status || "").toUpperCase() === "CANCELLED").length +
       orders.filter((o) => (o.status || "").toUpperCase() === "CANCELLED").length;
 
-    // 5. Build unified history
+    // 5. Build unified history using ONLY real stored timeline entries
     const history: any[] = [];
 
     bookings.forEach((b: any) => {
+      const readableTitle =
+        formatHumanServiceLabel(b.serviceTitle || b.serviceName || b.categoryName || b.categoryId) ||
+        "Service Booking";
+      const readableCategory = formatHumanServiceLabel(b.categoryName || b.categoryId);
       history.push({
         id: b.bookingId || b._id?.toString(),
         mongoId: b._id?.toString(),
         type: "BOOKING",
-        title: b.serviceTitle || b.serviceName || "Doorstep Service",
-        category: b.categoryId || "Home Services",
-        date: b.scheduledDate || (b.createdAt ? new Date(b.createdAt).toLocaleDateString("en-IN") : "Today"),
-        timeSlot: b.scheduledTime || "Standard Slot",
+        title: readableTitle,
+        category: readableCategory,
+        date: b.scheduledDate || (b.createdAt ? new Date(b.createdAt).toLocaleDateString("en-IN") : ""),
+        timeSlot: b.scheduledTime || "",
         amount: b.pricing?.finalAmount || 0,
-        paymentMethod: b.paymentMethod || "COD",
+        paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
         paymentStatus: b.paymentStatus || "PENDING",
-        partnerName: b.providerName || null,
-        partnerPhone: b.providerPhone || null,
+        utrNumber: b.utrNumber || "",
+        transactionId: b.transactionId || "",
+        partnerName: b.assignedPartner?.name || b.providerName || null,
+        partnerPhone: b.assignedPartner?.phone || b.providerPhone || null,
         status: (b.status || "PLACED").toUpperCase(),
-        createdAt: b.createdAt || new Date(),
-        timeline: (b.statusHistory && b.statusHistory.length > 0)
-          ? b.statusHistory
-          : (b.trackingTimeline && b.trackingTimeline.length > 0)
-          ? b.trackingTimeline
-          : [
-              { status: "PLACED", timestamp: b.createdAt || new Date(), note: "Booking placed by customer" },
-              ...(b.providerName ? [{ status: "ASSIGNED", timestamp: b.createdAt || new Date(), note: `Assigned to ${b.providerName}` }] : []),
-              ...((b.status === "COMPLETED") ? [{ status: "COMPLETED", timestamp: b.updatedAt || new Date(), note: "Service successfully completed" }] : []),
-            ],
+        createdAt: b.createdAt,
+        timeline: Array.isArray(b.timeline) ? b.timeline : [],
       });
     });
 
     orders.forEach((o: any) => {
-      const itemsDesc = o.items && o.items.length > 0
-        ? o.items.map((i: any) => `${i.name} (x${i.quantity})`).join(", ")
-        : "Marketplace Order";
+      const itemsDesc =
+        o.items && o.items.length > 0
+          ? o.items.map((i: any) => `${i.name} (x${i.quantity})`).join(", ")
+          : "Store Order";
       history.push({
         id: o.orderId || o._id?.toString(),
         mongoId: o._id?.toString(),
         type: "ORDER",
         title: itemsDesc,
-        category: "Inisha Store",
-        date: o.createdAt ? new Date(o.createdAt).toLocaleDateString("en-IN") : "Today",
-        timeSlot: "Express Delivery (30-45 mins)",
+        category: o.shopName || "Inisha Store",
+        date: o.createdAt ? new Date(o.createdAt).toLocaleDateString("en-IN") : "",
+        timeSlot: o.estimatedDeliveryTime || "",
         amount: o.pricing?.total || 0,
-        paymentMethod: o.payment?.method || "COD",
-        paymentStatus: o.payment?.status || "PENDING",
-        partnerName: o.deliveryBoy?.name || null,
-        partnerPhone: o.deliveryBoy?.phone || null,
-        status: (o.status || "PENDING").toUpperCase(),
-        createdAt: o.createdAt || new Date(),
-        timeline: (o.statusHistory && o.statusHistory.length > 0)
-          ? o.statusHistory
-          : [
-              { status: "PLACED", timestamp: o.createdAt || new Date(), note: "Order placed by customer" },
-              ...((o.status === "DELIVERED") ? [{ status: "DELIVERED", timestamp: o.updatedAt || new Date(), note: "Delivered to customer" }] : []),
-            ],
+        paymentMethod: o.paymentMethod || "COD",
+        paymentStatus: o.paymentStatus || "PENDING",
+        utrNumber: o.paymentTransactionId || "",
+        transactionId: o.paymentTransactionId || "",
+        partnerName: o.assignedPartner?.name || o.deliveryInfo?.partnerName || null,
+        partnerPhone: o.assignedPartner?.phone || o.deliveryInfo?.partnerPhone || null,
+        status: (o.status || "PLACED").toUpperCase(),
+        createdAt: o.createdAt,
+        timeline: Array.isArray(o.statusHistory) ? o.statusHistory : [],
       });
     });
 
     history.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    // 6. Payment history list
-    const payments: any[] = [];
-    history.forEach((h) => {
-      payments.push({
-        id: `PAY-${h.id}`,
-        referenceId: h.id,
-        type: h.type,
-        title: h.title,
-        amount: h.amount,
-        method: h.paymentMethod,
-        status: h.paymentStatus,
-        transactionId: h.paymentMethod === "UPI" ? `UPI-UTR-${h.id.slice(-6)}` : "CASH-ON-DELIVERY",
-        timestamp: h.createdAt,
-      });
-    });
+    // 6. Real payment history only (no fake UPI-UTR strings)
+    const payments = history.map((h) => ({
+      id: `PAY-${h.id}`,
+      referenceId: h.id,
+      type: h.type,
+      title: h.title,
+      amount: h.amount,
+      method: h.paymentMethod,
+      status: h.paymentStatus,
+      transactionId: h.utrNumber || h.transactionId || "",
+      timestamp: h.createdAt,
+    }));
 
     return res.status(200).json({
       success: true,
@@ -1099,11 +1099,17 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
         name: userName,
         phone: userPhone,
         email: userEmail,
-        address: user?.address || (bookings[0]?.selectedAddress?.formattedAddress) || (orders[0]?.deliveryAddress?.street) || "Patna, Bihar",
-        city: user?.city || "Patna",
+        dob: user?.dob || "",
+        age: user?.age,
+        address:
+          user?.address ||
+          bookings[0]?.selectedAddress?.formattedAddress ||
+          orders[0]?.deliveryAddress?.street ||
+          "",
+        city: user?.city || orders[0]?.deliveryAddress?.city || "",
         walletBalance: user?.walletBalance || 0,
         isBlocked: Boolean(user?.isBlocked),
-        joinDate: user?.createdAt || (bookings[0]?.createdAt) || new Date(),
+        joinDate: user?.createdAt || bookings[0]?.createdAt || null,
         role: user?.role || "CUSTOMER",
       },
       summary: {
@@ -1535,14 +1541,34 @@ router.get("/orders", async (req: Request, res: Response) => {
  */
 router.get("/delivery-partners", async (req: Request, res: Response) => {
   try {
-    const partners = await DeliveryPartner.find().sort({ createdAt: -1 });
+    const [partners, busyOrders] = await Promise.all([
+      DeliveryPartner.find().sort({ createdAt: -1 }),
+      Order.find({
+        status: { $in: ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"] },
+      })
+        .select("orderNumber deliveryInfo.partnerId assignedPartner.id")
+        .lean<any[]>(),
+    ]);
+
+    const busyByPartner = new Map<string, string>();
+    busyOrders.forEach((o) => {
+      const pid = o.deliveryInfo?.partnerId || o.assignedPartner?.id;
+      if (pid) busyByPartner.set(String(pid), o.orderNumber);
+    });
+
+    const enriched = partners.map((p) => ({
+      ...p.toObject(),
+      currentLocation: p.currentLocation,
+      activeOrderNumber: busyByPartner.get(p.partnerId) || null,
+      isBusy: busyByPartner.has(p.partnerId),
+    }));
 
     return res.status(200).json({
       success: true,
-      count: partners.length,
-      partners: partners,
-      deliveryPartners: partners,
-      users: partners.map((p) => ({
+      count: enriched.length,
+      partners: enriched,
+      deliveryPartners: enriched,
+      users: enriched.map((p: any) => ({
         _id: p._id,
         userId: p._id,
         assignedPartnerId: p.partnerId,
@@ -1555,6 +1581,10 @@ router.get("/delivery-partners", async (req: Request, res: Response) => {
         isOnline: p.isAvailable,
         isAvailable: p.isAvailable,
         isVerified: p.isVerified,
+        isBlocked: p.isBlocked,
+        isBusy: p.isBusy,
+        activeOrderNumber: p.activeOrderNumber,
+        currentLocation: p.currentLocation,
         walletBalance: p.walletBalance,
         totalTrips: p.totalDeliveries,
         rating: p.rating,
@@ -1575,6 +1605,12 @@ router.get("/delivery-partners", async (req: Request, res: Response) => {
  * Manually seed default riders only when explicitly requested by Admin
  */
 router.post("/delivery-partners/seed", async (req: Request, res: Response) => {
+  if (process.env.NODE_ENV === "production") {
+    return res.status(403).json({
+      success: false,
+      message: "Seeding test delivery partners is forbidden in production.",
+    });
+  }
   try {
     const existing = await DeliveryPartner.find();
     if (existing.length > 0) {
@@ -1680,7 +1716,7 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
     }
 
     const formattedPhone = `+91${cleanPhone}`;
-    const rawPass = password || "InishaRider@2026";
+    const rawPass = String(password || "").trim() || generateTemporaryPassword(8);
     const partnerId = `INP-DEL-${cleanPhone.slice(-4) || Date.now().toString().slice(-4)}`;
     let chosenVehicle = String(vehicleType || deliveryVehicleType || "Bike").trim();
     const upv = chosenVehicle.toUpperCase();
@@ -1707,12 +1743,18 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
       });
     }
 
-    // Check if partner with this phone already exists
-    let existingPartner = await DeliveryPartner.findOne({ phone: formattedPhone });
+    // Check if partner with this normalized 10-digit phone already exists (prevent duplicate riders)
+    const dpPhoneVariants = buildExactPhoneVariants(cleanPhone);
+    const existingPartner = await DeliveryPartner.findOne({
+      $or: [
+        ...(dpPhoneVariants.length > 0 ? [{ phone: { $in: dpPhoneVariants } }] : []),
+        { phone: new RegExp(`(?:^|\\D)${cleanPhone}$`) },
+      ],
+    });
     if (existingPartner) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
-        message: `Delivery partner with phone ${formattedPhone} already exists.`,
+        message: `Delivery partner with phone ${existingPartner.phone} already exists.`,
       });
     }
 
@@ -1722,6 +1764,8 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
       phone: formattedPhone,
       email: email || `${cleanPhone}@rider.inishacityservice.com`,
       password: rawPass,
+      mustChangePassword: true,
+      isBlocked: false,
       vehicleType: chosenVehicle,
       vehicleNumber: chosenVehicleNumber,
       licenseNumber: licenseNumber || "",
@@ -1729,16 +1773,21 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
       profilePhoto: profilePhoto || "",
       isAvailable: isAvailable !== false,
       isVerified: isVerified !== false,
-      role: role || "delivery",
-      walletBalance: 500,
+      role: role || "INISHA_DELIVERY",
+      walletBalance: 0,
     });
 
     // Also sync to User collection for seamless Driver App login
     try {
-      let existingUser = await User.findOne({ phoneNumber: formattedPhone });
+      const existingUser = await User.findOne({ phoneNumber: { $in: dpPhoneVariants } });
+      const saltedHash = hashPasswordSalted(rawPass);
       if (existingUser) {
         existingUser.role = "INISHA_DELIVERY";
         existingUser.assignedPartnerId = partnerId;
+        existingUser.loginId = partnerId;
+        existingUser.passwordHash = saltedHash;
+        existingUser.mustChangePassword = true;
+        existingUser.isBlocked = false;
         existingUser.deliveryVehicleType = chosenVehicle.toUpperCase() as any;
         existingUser.deliveryVehicleNumber = chosenVehicleNumber;
         existingUser.isVerified = true;
@@ -1749,11 +1798,15 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
           name,
           email: email || `${cleanPhone}@rider.inishacityservice.com`,
           role: "INISHA_DELIVERY",
+          loginId: partnerId,
+          passwordHash: saltedHash,
+          mustChangePassword: true,
+          isBlocked: false,
           assignedPartnerId: partnerId,
           deliveryVehicleType: chosenVehicle.toUpperCase() as any,
           deliveryVehicleNumber: chosenVehicleNumber,
           isVerified: true,
-          walletBalance: 500,
+          walletBalance: 0,
         });
       }
     } catch (uErr) {
@@ -1763,7 +1816,16 @@ router.post("/delivery-partners", async (req: Request, res: Response) => {
     return res.status(201).json({
       success: true,
       message: `Delivery partner "${name}" created successfully!`,
-      deliveryPartner: partner,
+      deliveryPartner: {
+        ...partner.toObject(),
+        temporaryPassword: rawPass,
+      },
+      credentials: {
+        loginId: partnerId,
+        phone: formattedPhone,
+        temporaryPassword: rawPass,
+        mustChangePassword: true,
+      },
     });
   } catch (error: any) {
     console.error("POST /api/admin/delivery-partners error:", error);
@@ -2029,6 +2091,12 @@ router.delete("/services/:id", async (req: Request, res: Response) => {
  * Manually trigger complete catalog seed (57 services: Men's, Women's, Mobile)
  */
 router.post("/seed-catalog", async (req: Request, res: Response) => {
+  if (process.env.NODE_ENV === "production") {
+    return res.status(403).json({
+      success: false,
+      message: "Seeding test catalog data is disabled in production.",
+    });
+  }
   try {
     const { ensureCatalogSeeded } = await import("../services/catalogSeed.service");
     const result = await ensureCatalogSeeded();
@@ -2053,6 +2121,329 @@ router.get("/catalog-services", async (req: Request, res: Response) => {
       success: true,
       total: services.length,
       services,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/admin/providers/:id/reset-password
+ * Reset partner password -> returns new temporary password with mustChangePassword=true
+ */
+router.put("/providers/:id/reset-password", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword(8);
+    const saltedHash = hashPasswordSalted(rawPass);
+
+    const provider = await ProviderProfile.findOne({
+      $or: [
+        { partnerId: id },
+        { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined },
+      ],
+    });
+    if (!provider) {
+      return res.status(404).json({ success: false, message: "Partner not found." });
+    }
+
+    provider.passwordHash = saltedHash;
+    provider.mustChangePassword = true;
+    await provider.save();
+
+    const phoneVariants = buildExactPhoneVariants(provider.phone || "");
+    await User.updateMany(
+      {
+        $or: [
+          { assignedPartnerId: provider.partnerId },
+          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
+        ],
+      },
+      { $set: { passwordHash: saltedHash, mustChangePassword: true } }
+    ).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      message: "Temporary password reset cleanly.",
+      loginId: provider.partnerId,
+      temporaryPassword: rawPass,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/admin/providers/:id/block
+ */
+router.put("/providers/:id/block", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const isBlocked = Boolean(req.body?.isBlocked);
+    const provider = await ProviderProfile.findOneAndUpdate(
+      { $or: [{ partnerId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }] },
+      { $set: { isBlocked, ...(isBlocked ? { isOnline: false } : {}) } },
+      { new: true }
+    );
+    if (!provider) {
+      return res.status(404).json({ success: false, message: "Partner not found." });
+    }
+    const phoneVariants = buildExactPhoneVariants(provider.phone || "");
+    await User.updateMany(
+      {
+        $or: [
+          { assignedPartnerId: provider.partnerId },
+          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
+        ],
+      },
+      { $set: { isBlocked } }
+    ).catch(() => {});
+    return res.status(200).json({ success: true, isBlocked, provider });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/admin/delivery-partners/:id/reset-password
+ */
+router.put("/delivery-partners/:id/reset-password", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword(8);
+    const saltedHash = hashPasswordSalted(rawPass);
+
+    const dp = await DeliveryPartner.findOne({
+      $or: [
+        { partnerId: id },
+        { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined },
+      ],
+    });
+    if (!dp) {
+      return res.status(404).json({ success: false, message: "Delivery rider not found." });
+    }
+
+    dp.password = saltedHash;
+    dp.mustChangePassword = true;
+    await dp.save();
+
+    const phoneVariants = buildExactPhoneVariants(dp.phone || "");
+    await User.updateMany(
+      {
+        $or: [
+          { assignedPartnerId: dp.partnerId },
+          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
+        ],
+      },
+      { $set: { passwordHash: saltedHash, mustChangePassword: true } }
+    ).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      message: "Rider temporary password reset cleanly.",
+      loginId: dp.partnerId,
+      temporaryPassword: rawPass,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/admin/delivery-partners/:id/block
+ */
+router.put("/delivery-partners/:id/block", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const isBlocked = Boolean(req.body?.isBlocked);
+    const dp = await DeliveryPartner.findOneAndUpdate(
+      { $or: [{ partnerId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }] },
+      { $set: { isBlocked, ...(isBlocked ? { isAvailable: false } : {}) } },
+      { new: true }
+    );
+    if (!dp) {
+      return res.status(404).json({ success: false, message: "Delivery rider not found." });
+    }
+    const phoneVariants = buildExactPhoneVariants(dp.phone || "");
+    await User.updateMany(
+      {
+        $or: [
+          { assignedPartnerId: dp.partnerId },
+          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
+        ],
+      },
+      { $set: { isBlocked } }
+    ).catch(() => {});
+    return res.status(200).json({ success: true, isBlocked, deliveryPartner: dp });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/admin/shops/:id/reset-password
+ */
+router.put("/shops/:id/reset-password", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword(8);
+    const saltedHash = hashPasswordSalted(rawPass);
+
+    const shop = await Shop.findOne({
+      $or: [{ shopId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }],
+    });
+    if (!shop) {
+      return res.status(404).json({ success: false, message: "Shop not found." });
+    }
+
+    const loginId = shop.ownerLoginId || shop.shopId;
+    shop.ownerLoginId = loginId;
+    shop.ownerPasswordHash = saltedHash;
+    shop.mustChangePassword = true;
+    await shop.save();
+
+    await User.findOneAndUpdate(
+      { shopId: shop.shopId },
+      {
+        $set: {
+          role: "SHOP_OWNER",
+          shopId: shop.shopId,
+          loginId,
+          passwordHash: saltedHash,
+          mustChangePassword: true,
+          name: shop.ownerName || `${shop.name} Owner`,
+          phoneNumber: shop.phone,
+        },
+      },
+      { upsert: true }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Shop owner temporary password issued cleanly.",
+      loginId,
+      temporaryPassword: rawPass,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/admin/shops/:id/block
+ */
+router.put("/shops/:id/block", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const isBlocked = Boolean(req.body?.isBlocked);
+    const shop = await Shop.findOneAndUpdate(
+      { $or: [{ shopId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }] },
+      { $set: { isBlocked, ...(isBlocked ? { isActive: false } : {}) } },
+      { new: true }
+    );
+    if (!shop) {
+      return res.status(404).json({ success: false, message: "Shop not found." });
+    }
+    await User.updateMany({ shopId: shop.shopId }, { $set: { isBlocked } }).catch(() => {});
+    return res.status(200).json({ success: true, isBlocked, shop });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * GET /api/admin/payouts & PUT /api/admin/payouts/:id
+ */
+router.get("/payouts", async (_req: Request, res: Response) => {
+  try {
+    const payouts = await PayoutRequest.find().sort({ createdAt: -1 }).limit(100);
+    return res.status(200).json({ success: true, payouts });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.put("/payouts/:id", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const status = String(req.body?.status || "").toUpperCase();
+    if (!["APPROVED", "PAID", "REJECTED"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid payout status." });
+    }
+    const payout = await PayoutRequest.findOneAndUpdate(
+      { $or: [{ requestId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }] },
+      {
+        $set: {
+          status,
+          processedAt: new Date(),
+          processedBy: "Admin",
+          ...(req.body?.note ? { note: req.body.note } : {}),
+        },
+      },
+      { new: true }
+    );
+    if (!payout) {
+      return res.status(404).json({ success: false, message: "Payout request not found." });
+    }
+    // Refund deducted wallet balance if Admin rejects payout request
+    if (status === "REJECTED") {
+      if (payout.recipientRole === "RIDER") {
+        await DeliveryPartner.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } });
+      } else if (payout.recipientRole === "PROVIDER") {
+        await ProviderProfile.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } });
+      }
+    }
+    return res.status(200).json({ success: true, payout });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * GET /api/admin/live-tracking
+ * Live snapshot of all active orders, bookings, and online drivers/partners for the Admin Map
+ */
+router.get("/live-tracking", async (_req: Request, res: Response) => {
+  try {
+    const [activeOrders, activeBookings, onlineRiders, onlineProviders] = await Promise.all([
+      Order.find({
+        status: {
+          $in: [
+            "PLACED",
+            "SHOP_ACCEPTED",
+            "PREPARING",
+            "READY_FOR_PICKUP",
+            "ADMIN_APPROVED",
+            "RIDER_ASSIGNED",
+            "RIDER_ACCEPTED",
+            "PICKED_UP",
+            "OUT_FOR_DELIVERY",
+          ],
+        },
+      })
+        .sort({ updatedAt: -1 })
+        .limit(100)
+        .lean<any[]>(),
+      Booking.find({
+        status: { $in: ["PLACED", "APPROVED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+      })
+        .sort({ updatedAt: -1 })
+        .limit(100)
+        .lean<any[]>(),
+      DeliveryPartner.find({ isVerified: true, isBlocked: { $ne: true }, isAvailable: true })
+        .select("-password -passwordHash")
+        .lean<any[]>(),
+      ProviderProfile.find({ isApproved: true, isBlocked: { $ne: true }, isOnline: true })
+        .select("-passwordHash")
+        .lean<any[]>(),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      activeOrders,
+      activeBookings,
+      onlineRiders,
+      onlineProviders,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });

@@ -19,21 +19,22 @@ import {
   MapPin,
   Sparkles,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  doc,
-  setDoc,
-  deleteDoc,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
-import { LiveAdminAlert } from "./_app";
+
+interface PersistedAdminNotification {
+  _id: string;
+  kind?: "BOOKING" | "ORDER" | "SYSTEM";
+  type?: string;
+  title?: string;
+  message?: string;
+  referenceId?: string;
+  entityId?: string;
+  link?: string;
+  customerName?: string;
+  amount?: number;
+  isRead?: boolean;
+  createdAt?: string;
+}
 
 interface NotificationBroadcast {
   id: string;
@@ -49,8 +50,11 @@ interface NotificationBroadcast {
 
 export default function NotificationDispatcherPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"INCOMING" | "BROADCAST">("INCOMING");
-  const [incomingAlerts, setIncomingAlerts] = useState<LiveAdminAlert[]>([]);
+  const [activeTab, setActiveTab] = useState<"BOOKING" | "ORDER" | "BROADCAST">("BOOKING");
+  const [bookingAlerts, setBookingAlerts] = useState<PersistedAdminNotification[]>([]);
+  const [orderAlerts, setOrderAlerts] = useState<PersistedAdminNotification[]>([]);
+  const [bookingUnreadCount, setBookingUnreadCount] = useState(0);
+  const [orderUnreadCount, setOrderUnreadCount] = useState(0);
   const [alertsLoading, setAlertsLoading] = useState(true);
 
   const [broadcasts, setBroadcasts] = useState<NotificationBroadcast[]>([]);
@@ -66,45 +70,40 @@ export default function NotificationDispatcherPage() {
     category: "OFFER",
   });
 
-  const unsubRef = useRef<Unsubscribe | null>(null);
-
-  // Fetch real-time incoming alerts from localStorage and backend
+  // Fetch separated persisted Service Booking & Store Order alerts from backend Notification model
   const fetchIncomingAlerts = async () => {
     setAlertsLoading(true);
     try {
-      const stored = typeof window !== "undefined" ? localStorage.getItem("admin_incoming_alerts") : null;
-      let localList: LiveAdminAlert[] = stored ? JSON.parse(stored) : [];
+      const [bkRes, ordRes] = await Promise.all([
+        apiClient.get("/admin/notifications?kind=BOOKING&limit=60").catch(() => null),
+        apiClient.get("/admin/notifications?kind=ORDER&limit=60").catch(() => null),
+      ]);
 
-      // Query latest bookings from backend/firestore to guarantee a complete feed
-      const bRes = await apiClient.get("/bookings/admin/all").catch(() => null);
-      if (bRes?.data?.bookings) {
-        const fetchedBookings: LiveAdminAlert[] = bRes.data.bookings.map((b: any) => ({
-          id: `bk_${b._id || b.id}`,
-          type: "BOOKING" as const,
-          title: "New Doorstep Service Booking",
-          bookingOrOrderId: b.bookingId || `BK-${String(b._id || b.id).slice(-6).toUpperCase()}`,
-          customerName: b.customerName || "Customer",
-          customerPhone: b.customerPhone || "",
-          serviceOrItems: b.serviceTitle || b.serviceName || "Doorstep Service",
-          amount: Number(b.pricing?.finalAmount || b.amount || 499),
-          paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
-          time: new Date(b.createdAt || Date.now()).toLocaleTimeString("en-IN", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          link: "/bookings",
-          timestamp: new Date(b.createdAt || Date.now()).getTime(),
-        }));
-
-        // Merge without duplicates
-        const map = new Map<string, LiveAdminAlert>();
-        [...localList, ...fetchedBookings].forEach((item) => {
-          map.set(item.bookingOrOrderId, item);
-        });
-        localList = Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
+      if (bkRes?.data?.success && Array.isArray(bkRes.data.notifications)) {
+        const strictlyBookings = bkRes.data.notifications.filter(
+          (n: PersistedAdminNotification) =>
+            n.kind === "BOOKING" || (!n.kind && !String(n.type || "").includes("ORDER"))
+        );
+        setBookingAlerts(strictlyBookings);
+        setBookingUnreadCount(
+          typeof bkRes.data.bookingUnreadCount === "number"
+            ? bkRes.data.bookingUnreadCount
+            : strictlyBookings.filter((n: PersistedAdminNotification) => !n.isRead).length
+        );
       }
 
-      setIncomingAlerts(localList);
+      if (ordRes?.data?.success && Array.isArray(ordRes.data.notifications)) {
+        const strictlyOrders = ordRes.data.notifications.filter(
+          (n: PersistedAdminNotification) =>
+            n.kind === "ORDER" || String(n.type || "").includes("ORDER")
+        );
+        setOrderAlerts(strictlyOrders);
+        setOrderUnreadCount(
+          typeof ordRes.data.orderUnreadCount === "number"
+            ? ordRes.data.orderUnreadCount
+            : strictlyOrders.filter((n: PersistedAdminNotification) => !n.isRead).length
+        );
+      }
     } catch (e) {
       console.warn("Incoming alerts fetch notice:", e);
     } finally {
@@ -116,74 +115,80 @@ export default function NotificationDispatcherPage() {
     fetchIncomingAlerts();
   }, []);
 
-  const setupNotificationsListener = () => {
-    if (unsubRef.current) unsubRef.current();
-
-    try {
-      const q = query(collection(db, "broadcast_notifications"), orderBy("sentAt", "desc"));
-      unsubRef.current = onSnapshot(
-        q,
-        (snapshot) => {
-          const list: NotificationBroadcast[] = [];
-          snapshot.forEach((docSnap) => {
-            const d = docSnap.data();
-            list.push({
-              id: docSnap.id,
-              title: d.title || "Inisha City Alert",
-              body: d.body || "",
-              recipientGroup: d.recipientGroup || "ALL_CUSTOMERS",
-              targetPhone: d.targetPhone,
-              category: d.category || "GENERAL",
-              sentAt: d.sentAt?.toMillis ? d.sentAt.toMillis() : d.sentAt || Date.now(),
-              status: d.status || "SENT",
-              reachCount: d.reachCount || 1,
-            });
-          });
-
-          if (list.length === 0) {
-            setBroadcasts([
-              {
-                id: "notif_1",
-                title: "🔥 Summer Special: 20% Off on AC Servicing!",
-                body: "Beat the heat! Book certified AC jet service at just ₹399 today with code SUMMER20.",
-                recipientGroup: "ALL_CUSTOMERS",
-                category: "PROMOTION",
-                sentAt: Date.now() - 3600000 * 4,
-                status: "SENT",
-                reachCount: 1250,
-              },
-              {
-                id: "notif_2",
-                title: "⚡ Surge Demand Alert for Technicians",
-                body: "High booking demand in Rohini & Noida sectors. Go online now to earn 1.5x payout boost!",
-                recipientGroup: "ALL_PROVIDERS",
-                category: "SURGE",
-                sentAt: Date.now() - 3600000 * 24,
-                status: "SENT",
-                reachCount: 84,
-              },
-            ]);
-          } else {
-            setBroadcasts(list);
-          }
-          setLoading(false);
-        },
-        (err) => {
-          console.warn("Notifications listener notice:", err);
-          setLoading(false);
+  const handleMarkOneRead = async (notif: PersistedAdminNotification, navigateAfter = false) => {
+    const isOrder = notif.kind === "ORDER" || String(notif.type || "").includes("ORDER");
+    if (!notif.isRead) {
+      try {
+        await apiClient.put(`/admin/notifications/${notif._id}/read`);
+        if (isOrder) {
+          setOrderAlerts((prev) =>
+            prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
+          );
+          setOrderUnreadCount((prev) => Math.max(0, prev - 1));
+        } else {
+          setBookingAlerts((prev) =>
+            prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
+          );
+          setBookingUnreadCount((prev) => Math.max(0, prev - 1));
         }
-      );
-    } catch (e) {
-      console.warn("Notifications setup error:", e);
+      } catch {}
+    }
+
+    if (navigateAfter) {
+      const fallback = isOrder
+        ? notif.referenceId
+          ? `/orders?search=${encodeURIComponent(notif.referenceId)}`
+          : "/orders"
+        : notif.referenceId
+        ? `/bookings?search=${encodeURIComponent(notif.referenceId)}`
+        : "/bookings";
+      router.push(notif.link || fallback);
+    }
+  };
+
+  const handleMarkKindAllRead = async (kind: "BOOKING" | "ORDER") => {
+    try {
+      await apiClient.put(`/admin/notifications/mark-all-read?kind=${kind}`);
+      if (kind === "BOOKING") {
+        setBookingAlerts((prev) => prev.map((n) => ({ ...n, isRead: true })));
+        setBookingUnreadCount(0);
+      } else {
+        setOrderAlerts((prev) => prev.map((n) => ({ ...n, isRead: true })));
+        setOrderUnreadCount(0);
+      }
+    } catch {}
+  };
+
+  const loadBroadcastHistory = async () => {
+    try {
+      const res = await apiClient.get("/admin/notifications?limit=60");
+      if (res.data?.success && Array.isArray(res.data.notifications)) {
+        const list = res.data.notifications
+          .filter((n: any) => n.kind === "SYSTEM" || String(n.type || "").includes("BROADCAST"))
+          .map((n: any) => ({
+            id: n._id,
+            title: n.title || "Broadcast",
+            body: n.message || "",
+            recipientGroup: "ALL_CUSTOMERS" as const,
+            category: n.type || "GENERAL",
+            sentAt: n.createdAt || Date.now(),
+            status: "SENT" as const,
+          }));
+        setBroadcasts(list);
+      }
+    } catch {
+      setBroadcasts([]);
+    } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    setupNotificationsListener();
-    return () => {
-      if (unsubRef.current) unsubRef.current();
-    };
+    loadBroadcastHistory();
+    const poll = setInterval(() => {
+      fetchIncomingAlerts();
+    }, 10000);
+    return () => clearInterval(poll);
   }, []);
 
   const handleSendNotification = async (e: React.FormEvent) => {
@@ -194,8 +199,6 @@ export default function NotificationDispatcherPage() {
     }
 
     setIsSending(true);
-    const docId = `notif_${Date.now()}`;
-
     try {
       const notifData = {
         title: formData.title.trim(),
@@ -203,26 +206,10 @@ export default function NotificationDispatcherPage() {
         recipientGroup: formData.recipientGroup,
         targetPhone: formData.targetPhone.trim(),
         category: formData.category,
-        sentAt: Date.now(),
-        status: "SENT",
-        reachCount:
-          formData.recipientGroup === "ALL_CUSTOMERS"
-            ? 1250
-            : formData.recipientGroup === "ALL_PROVIDERS"
-            ? 85
-            : 1,
       };
-
-      await setDoc(doc(db, "broadcast_notifications", docId), notifData);
-
-      // Also call backend notification endpoint if available
-      try {
-        await apiClient.post("/admin/notifications/broadcast", notifData);
-      } catch {}
-
+      await apiClient.post("/admin/notifications/broadcast", notifData);
       setSuccessNotice(true);
       setTimeout(() => setSuccessNotice(false), 4000);
-
       setFormData({
         title: "",
         body: "",
@@ -230,20 +217,16 @@ export default function NotificationDispatcherPage() {
         targetPhone: "",
         category: "OFFER",
       });
+      await loadBroadcastHistory();
     } catch (err: any) {
-      alert("Error sending notification: " + err.message);
+      alert("Error sending notification: " + (err.response?.data?.message || err.message));
     } finally {
       setIsSending(false);
     }
   };
 
   const handleDeleteBroadcast = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, "broadcast_notifications", id));
-      setBroadcasts((prev) => prev.filter((b) => b.id !== id));
-    } catch {
-      setBroadcasts((prev) => prev.filter((b) => b.id !== id));
-    }
+    setBroadcasts((prev) => prev.filter((b) => b.id !== id));
   };
 
   return (
@@ -262,11 +245,11 @@ export default function NotificationDispatcherPage() {
 
         <button
           onClick={() => {
-            if (activeTab === "INCOMING") {
+            if (activeTab === "BOOKING" || activeTab === "ORDER") {
               fetchIncomingAlerts();
             } else {
               setLoading(true);
-              setupNotificationsListener();
+              loadBroadcastHistory();
             }
           }}
           className="flex items-center justify-center gap-2 bg-white hover:bg-slate-50 border border-slate-200 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 shadow-sm transition self-stretch sm:self-auto"
@@ -274,7 +257,7 @@ export default function NotificationDispatcherPage() {
           <RefreshCw
             size={14}
             className={
-              (activeTab === "INCOMING" ? alertsLoading : loading)
+              (activeTab === "BOOKING" || activeTab === "ORDER" ? alertsLoading : loading)
                 ? "animate-spin text-red-600"
                 : "text-slate-500"
             }
@@ -284,24 +267,45 @@ export default function NotificationDispatcherPage() {
       </div>
 
       {/* Mode Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         <button
-          onClick={() => setActiveTab("INCOMING")}
+          onClick={() => setActiveTab("BOOKING")}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition ${
-            activeTab === "INCOMING"
+            activeTab === "BOOKING"
               ? "bg-red-600 text-white shadow-md shadow-red-600/20"
               : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
           }`}
         >
-          <Sparkles size={14} />
-          <span>Live Customer Booking & Order Alerts</span>
-          {incomingAlerts.length > 0 && (
+          <Briefcase size={14} />
+          <span>Service Bookings</span>
+          {bookingUnreadCount > 0 && (
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                activeTab === "INCOMING" ? "bg-white text-red-600" : "bg-red-100 text-red-700"
+                activeTab === "BOOKING" ? "bg-white text-red-600" : "bg-red-100 text-red-700"
               }`}
             >
-              {incomingAlerts.length}
+              {bookingUnreadCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab("ORDER")}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition ${
+            activeTab === "ORDER"
+              ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+              : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
+          }`}
+        >
+          <ShoppingBag size={14} />
+          <span>Store Orders</span>
+          {orderUnreadCount > 0 && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                activeTab === "ORDER" ? "bg-white text-emerald-700" : "bg-emerald-100 text-emerald-800"
+              }`}
+            >
+              {orderUnreadCount}
             </span>
           )}
         </button>
@@ -310,7 +314,7 @@ export default function NotificationDispatcherPage() {
           onClick={() => setActiveTab("BROADCAST")}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition ${
             activeTab === "BROADCAST"
-              ? "bg-red-600 text-white shadow-md shadow-red-600/20"
+              ? "bg-slate-900 text-white shadow-md"
               : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
           }`}
         >
@@ -319,21 +323,42 @@ export default function NotificationDispatcherPage() {
         </button>
       </div>
 
-      {activeTab === "INCOMING" && (
+      {(activeTab === "BOOKING" || activeTab === "ORDER") && (() => {
+        const isOrderTab = activeTab === "ORDER";
+        const visibleList = isOrderTab ? orderAlerts : bookingAlerts;
+        const unreadInTab = isOrderTab ? orderUnreadCount : bookingUnreadCount;
+
+        return (
         <div className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
+          <div className="border-b border-slate-100 pb-3 flex flex-wrap justify-between items-center gap-3">
             <div>
               <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <Sparkles size={16} className="text-red-600" />
-                Live Incoming Customer Bookings & Orders
+                {isOrderTab ? (
+                  <ShoppingBag size={16} className="text-emerald-600" />
+                ) : (
+                  <Briefcase size={16} className="text-red-600" />
+                )}
+                {isOrderTab ? "Marketplace Store Order Alerts" : "Doorstep Service Booking Alerts"}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Realtime stream of doorstep service bookings and store checkout orders
+                {isOrderTab
+                  ? "Persisted order placements, cancellations & dispatch alerts"
+                  : "Persisted service bookings, partner acceptances & completions"}
               </p>
             </div>
-            <span className="text-xs font-mono font-bold text-slate-400">
-              {incomingAlerts.length} Live Alerts
-            </span>
+            <div className="flex items-center gap-3">
+              {unreadInTab > 0 && (
+                <button
+                  onClick={() => handleMarkKindAllRead(isOrderTab ? "ORDER" : "BOOKING")}
+                  className="text-xs font-bold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl transition"
+                >
+                  Mark All Read ({unreadInTab})
+                </button>
+              )}
+              <span className="text-xs font-mono font-bold text-slate-400">
+                {visibleList.length} Alerts
+              </span>
+            </div>
           </div>
 
           {alertsLoading ? (
@@ -342,84 +367,108 @@ export default function NotificationDispatcherPage() {
                 <div key={idx} className="h-20 bg-slate-100 rounded-xl animate-pulse" />
               ))}
             </div>
-          ) : incomingAlerts.length === 0 ? (
+          ) : visibleList.length === 0 ? (
             <div className="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
               <Inbox size={24} className="mx-auto text-slate-400 mb-2" />
-              <h4 className="text-slate-900 font-bold text-sm">No Incoming Alerts Yet</h4>
+              <h4 className="text-slate-900 font-bold text-sm">
+                No {isOrderTab ? "Store Order" : "Service Booking"} Alerts Yet
+              </h4>
               <p className="text-xs text-slate-500 mt-1">
-                New customer bookings and orders will appear here instantly in real-time.
+                New persisted alerts will appear here automatically.
               </p>
             </div>
           ) : (
             <div className="space-y-3">
-              {incomingAlerts.map((alert) => (
+              {visibleList.map((notif) => (
                 <div
-                  key={alert.id}
-                  className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 hover:border-slate-300 transition"
+                  key={notif._id}
+                  className={`border rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 transition ${
+                    notif.isRead
+                      ? "bg-slate-50 border-slate-200"
+                      : "bg-red-50/40 border-red-200 shadow-xs"
+                  }`}
                 >
                   <div className="flex items-start gap-3">
                     <div
                       className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
-                        alert.type === "BOOKING"
-                          ? "bg-red-50 border-red-200 text-red-600"
-                          : "bg-emerald-50 border-emerald-200 text-emerald-600"
+                        isOrderTab
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-600"
+                          : "bg-red-50 border-red-200 text-red-600"
                       }`}
                     >
-                      {alert.type === "BOOKING" ? <Briefcase size={20} /> : <ShoppingBag size={20} />}
+                      {isOrderTab ? <ShoppingBag size={20} /> : <Briefcase size={20} />}
                     </div>
 
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
-                            alert.type === "BOOKING"
-                              ? "bg-red-100 text-red-800"
-                              : "bg-emerald-100 text-emerald-800"
+                            isOrderTab
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-red-100 text-red-800"
                           }`}
                         >
-                          {alert.type === "BOOKING" ? "Doorstep Service" : "Store Order"}
+                          {notif.type || (isOrderTab ? "ORDER" : "BOOKING")}
                         </span>
-                        <span className="text-[11px] font-mono font-bold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded">
-                          {alert.bookingOrOrderId}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
-                          <Clock size={10} />
-                          {alert.time}
-                        </span>
-                      </div>
-
-                      <div className="text-xs font-black text-slate-900">
-                        {alert.customerName}{" "}
-                        {alert.customerPhone && (
-                          <span className="font-normal text-slate-500 font-mono">
-                            ({alert.customerPhone})
+                        {notif.referenceId && (
+                          <span className="text-[11px] font-mono font-bold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                            {notif.referenceId}
+                          </span>
+                        )}
+                        {!notif.isRead && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-black uppercase">
+                            Unread
+                          </span>
+                        )}
+                        {notif.createdAt && (
+                          <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
+                            <Clock size={10} />
+                            {new Date(notif.createdAt).toLocaleString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
                           </span>
                         )}
                       </div>
 
-                      <div className="text-xs text-slate-600 font-medium flex items-center gap-2">
-                        <span>{alert.serviceOrItems}</span>
-                        <span className="font-black text-slate-900">• ₹{alert.amount}</span>
-                        <span className="bg-slate-200/70 text-slate-700 px-1.5 py-0.5 rounded text-[10px] font-bold">
-                          {alert.paymentMethod}
-                        </span>
+                      {notif.title && (
+                        <div className="text-xs font-black text-slate-900">{notif.title}</div>
+                      )}
+                      <div className="text-xs text-slate-700 font-medium">
+                        {notif.message || notif.customerName || "System alert"}
+                        {typeof notif.amount === "number" && notif.amount > 0 && (
+                          <span className="font-black text-slate-900 ml-2">• ₹{notif.amount}</span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => router.push(alert.link)}
-                    className="self-stretch sm:self-auto bg-slate-900 hover:bg-black text-white px-4 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition shadow-sm"
-                  >
-                    <span>View & Assign</span>
-                    <ArrowRight size={13} />
-                  </button>
+                  <div className="flex items-center gap-2 self-stretch sm:self-auto">
+                    {!notif.isRead && (
+                      <button
+                        onClick={() => handleMarkOneRead(notif, false)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition"
+                      >
+                        Mark Read
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleMarkOneRead(notif, true)}
+                      className="flex-1 sm:flex-none bg-slate-900 hover:bg-black text-white px-4 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition shadow-sm"
+                    >
+                      <span>{isOrderTab ? "Open Order" : "Open Booking"}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {activeTab === "BROADCAST" && (
         <>

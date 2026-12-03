@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document } from "mongoose";
 
+export type ShopVerticalType = "FOOD" | "GROCERY" | "STORE";
 export type ShopCategoryType =
   | "RESTAURANT"
   | "GROCERY"
@@ -39,9 +40,14 @@ export interface IShop extends Document {
   shopId: string;
   ownerId?: string;
   ownerName?: string;
+  ownerLoginId?: string;
+  ownerPasswordHash?: string;
+  mustChangePassword?: boolean;
+  isBlocked?: boolean;
   name: string;
   shopName?: string;
   legalName?: string;
+  vertical?: ShopVerticalType;
   category: ShopCategoryType;
   subCategories: string[];
   description: string;
@@ -88,9 +94,19 @@ const ShopSchema: Schema = new Schema(
     shopId: { type: String, required: true, unique: true, index: true },
     ownerId: { type: String, default: "", index: true },
     ownerName: { type: String, default: "" },
+    ownerLoginId: { type: String, default: "", index: true },
+    ownerPasswordHash: { type: String, default: "" },
+    mustChangePassword: { type: Boolean, default: true },
+    isBlocked: { type: Boolean, default: false, index: true },
     name: { type: String, required: true },
     shopName: { type: String, default: "" },
     legalName: { type: String, default: "" },
+    vertical: {
+      type: String,
+      enum: ["FOOD", "GROCERY", "STORE"],
+      default: "STORE",
+      index: true,
+    },
     category: {
       type: String,
       enum: [

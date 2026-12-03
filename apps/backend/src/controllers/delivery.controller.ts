@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import Delivery, { IDelivery } from "../models/Delivery";
 import Order from "../models/Order";
+import Shop from "../models/Shop";
 import { User } from "../models/User";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
 
@@ -283,6 +284,9 @@ export const acceptOrder = async (req: AuthenticatedRequest, res: Response) => {
     // Create or update linked Delivery tracking record
     let delivery = await Delivery.findOne({ orderId: order.orderId });
     if (!delivery) {
+      const shopDoc = await Shop.findOne({ shopId: order.shopId }).select("location").lean<any>().catch(() => null);
+      const shopCoords = shopDoc?.location?.coordinates?.length === 2 ? shopDoc.location.coordinates : [];
+      const dropCoords = order.deliveryAddress?.coordinates?.length === 2 ? order.deliveryAddress.coordinates : [];
       delivery = await Delivery.create({
         deliveryId: `del_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         orderId: order.orderId,
@@ -292,12 +296,11 @@ export const acceptOrder = async (req: AuthenticatedRequest, res: Response) => {
         partnerPhone,
         deliveryModel: order.deliveryInfo?.deliveryModel || "INISHA_DELIVERY",
         status: "ACCEPTED",
-        pickupCoords: [86.7381, 25.2425],
-        dropCoords: order.deliveryAddress?.coordinates || [86.7381, 25.2425],
-        pickupOtp: order.deliveryInfo?.pickupOtp || "1234",
-        deliveryOtp: order.deliveryInfo?.deliveryOtp || "5678",
-        distanceKm: 2.5,
-        deliveryFeeEarned: 35,
+        pickupCoords: shopCoords,
+        dropCoords,
+        pickupOtp: order.deliveryInfo?.pickupOtp || "",
+        deliveryOtp: order.deliveryInfo?.deliveryOtp || "",
+        deliveryFeeEarned: Number(order.pricing?.deliveryFee || 35),
         acceptedAt: new Date(),
       });
     } else {

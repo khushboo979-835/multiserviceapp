@@ -29,6 +29,7 @@ import {
   KeyRound,
 } from "lucide-react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Notifications from "expo-notifications";
 import { useAuthStore } from "../../store/useAuthStore";
 import { fetchWithTimeout } from "../../api/fetchWithTimeout";
 import BrandLogo from "../common/BrandLogo";
@@ -59,7 +60,7 @@ const MODE_META: Record<
     heading: "Partner / Technician Login",
     subtitle: "Enter your Admin-issued Partner ID or Mobile Number and password",
     idLabel: "PARTNER ID / PHONE NUMBER",
-    idPlaceholder: "e.g. INP-8842 or 9812345678",
+    idPlaceholder: "Enter Admin-issued Partner ID or 10-digit phone",
     ctaLabel: "Login to Partner Dashboard",
     endpoint: "/auth/provider/login",
     accentColor: "#ea580c",
@@ -70,7 +71,7 @@ const MODE_META: Record<
     heading: "Delivery Rider Login",
     subtitle: "Enter your Admin-issued Rider ID or Mobile Number and password",
     idLabel: "RIDER ID / PHONE NUMBER",
-    idPlaceholder: "e.g. RDR-1024 or 9812345678",
+    idPlaceholder: "Enter Admin-issued Rider ID or 10-digit phone",
     ctaLabel: "Login to Rider Dashboard",
     endpoint: "/auth/delivery/login",
     accentColor: "#2563eb",
@@ -81,7 +82,7 @@ const MODE_META: Record<
     heading: "Shop / Restaurant Login",
     subtitle: "Enter your Admin-issued Shop Login ID or Phone Number and password",
     idLabel: "SHOP LOGIN ID / PHONE",
-    idPlaceholder: "e.g. SHOP-ABC or 9812345678",
+    idPlaceholder: "Enter Admin-issued Shop Login ID or 10-digit phone",
     ctaLabel: "Login to Shop Dashboard",
     endpoint: "/auth/merchant/login",
     accentColor: "#059669",
@@ -135,10 +136,24 @@ export default function RolePortalLogin({ initialMode = "PARTNER" }: { initialMo
     setError("");
 
     try {
+      let expoPushToken = "";
+      try {
+        const perm = await Notifications.getPermissionsAsync();
+        let finalStatus = perm.status;
+        if (finalStatus !== "granted") {
+          const reqPerm = await Notifications.requestPermissionsAsync();
+          finalStatus = reqPerm.status;
+        }
+        if (finalStatus === "granted") {
+          const tokRes = await Notifications.getExpoPushTokenAsync().catch(() => null);
+          if (tokRes?.data) expoPushToken = tokRes.data;
+        }
+      } catch {}
+
       const payload =
         mode === "SHOP"
-          ? { loginId: cleanId, shopId: cleanId, phone: cleanId, password: cleanPass }
-          : { partnerId: cleanId, phone: cleanId, password: cleanPass };
+          ? { loginId: cleanId, shopId: cleanId, phone: cleanId, password: cleanPass, ...(expoPushToken ? { expoPushToken } : {}) }
+          : { partnerId: cleanId, phone: cleanId, password: cleanPass, ...(expoPushToken ? { expoPushToken } : {}) };
 
       const response = await fetchWithTimeout(
         `${API_URL}${meta.endpoint}`,

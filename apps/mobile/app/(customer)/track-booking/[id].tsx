@@ -50,14 +50,19 @@ export default function TrackBookingScreen() {
           const pVehicle = b.assignedPartner?.vehicleNumber || b.providerVehicle || "";
           const otpVal = b.startServiceOtp || b.otp || "";
 
-          if (b.providerCoords?.latitude && b.providerCoords?.longitude) {
+          if (
+            b.providerCoords?.latitude &&
+            b.providerCoords?.longitude &&
+            b.providerCoords?.updatedAt &&
+            Date.now() - new Date(b.providerCoords.updatedAt).getTime() <= 15 * 60 * 1000
+          ) {
             setProviderLoc({
               latitude: Number(b.providerCoords.latitude),
               longitude: Number(b.providerCoords.longitude),
               heading: Number(b.providerCoords.heading || 45),
-              timestamp: b.providerCoords.updatedAt ? new Date(b.providerCoords.updatedAt).getTime() : Date.now(),
+              timestamp: new Date(b.providerCoords.updatedAt).getTime(),
             });
-          } else if (!pName) {
+          } else {
             setProviderLoc(null);
           }
 
@@ -91,8 +96,9 @@ export default function TrackBookingScreen() {
 
   const partnerName = activeBooking?.assignedPartner?.name || activeBooking?.providerName || null;
   const partnerPhone = activeBooking?.assignedPartner?.phone || activeBooking?.providerPhone || "";
-  const vehicleNo = activeBooking?.assignedPartner?.vehicleNumber || activeBooking?.providerVehicle || "Verified Vehicle";
-  const partnerRating = `${Number(activeBooking?.assignedPartner?.rating || 4.9).toFixed(1)} ★`;
+  const vehicleNo = activeBooking?.assignedPartner?.vehicleNumber || activeBooking?.providerVehicle || "";
+  const partnerRatingVal = Number(activeBooking?.assignedPartner?.rating || (activeBooking as any)?.providerRating || 0);
+  const partnerRating = partnerRatingVal > 0 ? `${partnerRatingVal.toFixed(1)} ★` : "";
 
   useEffect(() => {
     if (!activeBooking) {
@@ -309,8 +315,8 @@ export default function TrackBookingScreen() {
       <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
         <LiveTrackingMap
           customerCoords={{
-            latitude: activeBooking.selectedAddress?.latitude || 25.2425,
-            longitude: activeBooking.selectedAddress?.longitude || 86.7381,
+            latitude: Number(activeBooking.selectedAddress?.latitude || 0),
+            longitude: Number(activeBooking.selectedAddress?.longitude || 0),
           }}
           providerCoords={providerLoc}
           statusText={getStatusDescription()}
@@ -352,7 +358,18 @@ export default function TrackBookingScreen() {
               {!isAwaitingOrApproved && activeBooking.status !== "CANCELLED" && (
                 <View style={styles.ucEtaPill}>
                   <Sparkles size={11} color="#dc2626" />
-                  <Text style={styles.ucEtaText}>25-30 mins</Text>
+                  <Text style={styles.ucEtaText}>
+                    {providerLoc && activeBooking.selectedAddress?.latitude
+                      ? `${LocationService.calculateEtaMinutes(
+                          LocationService.calculateDistanceKm(
+                            activeBooking.selectedAddress.latitude,
+                            activeBooking.selectedAddress.longitude,
+                            providerLoc.latitude,
+                            providerLoc.longitude
+                          )
+                        )} min`
+                      : (activeBooking as any).promisedServiceTime || "GPS pending"}
+                  </Text>
                 </View>
               )}
             </View>
@@ -412,12 +429,16 @@ export default function TrackBookingScreen() {
                 <View style={{ marginLeft: 12, flex: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center" }}>
                     <Text style={styles.driverName}>{partnerName}</Text>
-                    <View style={styles.ratingBadge}>
-                      <Star size={11} color="#f59e0b" fill="#f59e0b" />
-                      <Text style={styles.ratingText}>{partnerRating}</Text>
-                    </View>
+                    {partnerRating ? (
+                      <View style={styles.ratingBadge}>
+                        <Star size={11} color="#f59e0b" fill="#f59e0b" />
+                        <Text style={styles.ratingText}>{partnerRating}</Text>
+                      </View>
+                    ) : null}
                   </View>
-                  <Text style={styles.vehicleNoText}>Vehicle: {vehicleNo} • Verified</Text>
+                  <Text style={styles.vehicleNoText}>
+                    {vehicleNo ? `${vehicleNo} • ` : ""}Verified Partner
+                  </Text>
                   {partnerPhone ? <Text style={styles.phoneSubtext}>{partnerPhone}</Text> : null}
                 </View>
               </View>

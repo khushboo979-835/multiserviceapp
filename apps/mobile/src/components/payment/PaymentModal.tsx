@@ -41,7 +41,7 @@ export default function PaymentModal({
   visible,
   onClose,
   pricing,
-  bookingId = "bk_884291",
+  bookingId = "",
   onPaymentSuccess,
 }: PaymentModalProps) {
   const { user } = useAuthStore();

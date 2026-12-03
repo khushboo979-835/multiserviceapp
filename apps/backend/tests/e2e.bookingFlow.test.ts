@@ -756,6 +756,7 @@ async function runTests() {
     assert.equal(ord3Res.status, 201);
     const ord3Id = ord3Res.data.order.orderId;
 
+    await api.put(`/admin/partners/${riderId}`, { maxActiveJobs: 1 }, { headers: adminHeaders });
     await api.put(`/orders/${ord2Id}/shop-response`, { action: "ACCEPT" }, { headers: shopHeaders });
     await api.put(`/orders/${ord2Id}/approve`, {}, { headers: adminHeaders });
     const assignOrd2 = await api.post(

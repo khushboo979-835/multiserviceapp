@@ -727,9 +727,9 @@ export default function CartScreen() {
         onClose={() => setIsAddressModalOpen(false)}
         currentLocation={{
           formattedAddress: deliveryAddress,
-          city: user?.city || "Bhagalpur",
-          latitude: 25.2425,
-          longitude: 86.7381,
+          city: user?.city || "",
+          latitude: 0,
+          longitude: 0,
         }}
         onSelectLocation={(loc) => {
           if (loc.formattedAddress) {

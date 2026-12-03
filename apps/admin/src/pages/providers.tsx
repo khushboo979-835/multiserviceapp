@@ -71,8 +71,10 @@ export default function AdminProviders() {
   const fetchBackendFallback = async () => {
     try {
       const res = await apiClient.get("/admin/providers");
-      if (res.data && res.data.providers && res.data.providers.length > 0) {
+      if (res.data && Array.isArray(res.data.providers)) {
         setProviders(res.data.providers);
+      } else {
+        setProviders([]);
       }
     } catch (apiErr) {
       console.warn("Backend providers sync notice:", apiErr);

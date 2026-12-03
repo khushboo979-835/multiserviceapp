@@ -9,6 +9,7 @@ import {
   verifyStartOtp,
   updateStatus,
   assignPartnerToBooking,
+  unassignPartnerFromBooking,
   partnerResponse,
   approveBooking,
   cancelBooking,
@@ -37,6 +38,7 @@ router.post(
 );
 router.put("/:id/approve", requireAuth, requireRole("ADMIN"), approveBooking);
 router.post("/:id/assign-partner", requireAuth, requireRole("ADMIN"), assignPartnerToBooking);
+router.post("/:id/unassign-partner", requireAuth, requireRole("ADMIN"), unassignPartnerFromBooking);
 router.put(
   "/:id/partner-response",
   requireAuth,

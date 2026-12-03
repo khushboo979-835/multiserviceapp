@@ -98,6 +98,23 @@ export interface IOrder extends Document {
   paymentTransactionId?: string;
   idempotencyKey?: string;
   promisedDeliveryTime?: string;
+  offerStatus?: "NONE" | "OFFERED" | "ACCEPTED" | "REJECTED" | "TIMEOUT";
+  offerSentAt?: Date;
+  offerExpiresAt?: Date;
+  dispatchOverride?: {
+    isOverride: boolean;
+    reason?: string;
+    by?: string;
+    at?: Date;
+  };
+  assignmentHistory?: {
+    partnerId: string;
+    partnerName?: string;
+    action: "ASSIGNED" | "ACCEPTED" | "REJECTED" | "TIMEOUT" | "REASSIGNED" | "UNASSIGNED" | "DELIVERED" | "CANCELLED";
+    reason?: string;
+    by?: { role: string; id?: string; name?: string };
+    at: Date;
+  }[];
   driverCoords?: {
     latitude: number;
     longitude: number;
@@ -223,6 +240,36 @@ const OrderSchema: Schema = new Schema(
     paymentTransactionId: { type: String, default: "" },
     idempotencyKey: { type: String, unique: true, sparse: true, index: true },
     promisedDeliveryTime: { type: String, default: "" },
+    offerStatus: {
+      type: String,
+      enum: ["NONE", "OFFERED", "ACCEPTED", "REJECTED", "TIMEOUT"],
+      default: "NONE",
+    },
+    offerSentAt: { type: Date },
+    offerExpiresAt: { type: Date, index: true },
+    dispatchOverride: {
+      isOverride: { type: Boolean, default: false },
+      reason: { type: String, default: "" },
+      by: { type: String, default: "" },
+      at: { type: Date },
+    },
+    assignmentHistory: [
+      {
+        partnerId: { type: String, default: "" },
+        partnerName: { type: String, default: "" },
+        action: {
+          type: String,
+          enum: ["ASSIGNED", "ACCEPTED", "REJECTED", "TIMEOUT", "REASSIGNED", "UNASSIGNED", "DELIVERED", "CANCELLED"],
+        },
+        reason: { type: String, default: "" },
+        by: {
+          role: { type: String, default: "SYSTEM" },
+          id: { type: String, default: "" },
+          name: { type: String, default: "" },
+        },
+        at: { type: Date, default: Date.now },
+      },
+    ],
     driverCoords: {
       latitude: Number,
       longitude: Number,

@@ -2,657 +2,842 @@ import React, { useState, useEffect, useMemo } from "react";
 import Head from "next/head";
 import {
   Bike,
+  Wrench,
   Plus,
   Search,
-  Filter,
   RefreshCw,
   CheckCircle2,
   XCircle,
-  Truck,
   Phone,
-  User,
-  Store,
-  MapPin,
   X,
-  AlertTriangle,
   Award,
   Wallet,
-  ShieldCheck,
+  KeyRound,
+  ShieldBan,
+  Edit3,
+  Trash2,
+  MapPin,
+  Power,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
 import ImageUploadPicker from "../components/ImageUploadPicker";
 
-interface RiderData {
+interface UnifiedPartner {
   _id?: string;
-  userId: string;
-  assignedPartnerId: string;
+  partnerId: string;
+  type: "TECHNICIAN" | "DELIVERY_RIDER";
+  deliveryModel?: "INISHA_DELIVERY" | "SHOP_DELIVERY";
   name: string;
-  phoneNumber: string;
-  role: "SHOP_DELIVERY" | "INISHA_DELIVERY";
-  shopId?: string;
-  shopName?: string;
-  deliveryVehicleType: string;
-  deliveryVehicleNumber: string;
+  phone: string;
+  email?: string;
+  serviceCategories: string[];
+  skills: string[];
+  vehicleType?: string;
+  vehicleNumber?: string;
+  licenseNumber?: string;
+  aadhaarNumber?: string;
+  documents?: string[];
   profilePhoto?: string;
-  kycDocument?: string;
   isOnline: boolean;
-  isBlocked?: boolean;
+  isVerified: boolean;
+  isBlocked: boolean;
+  activeJobCount: number;
+  maxActiveJobs: number;
+  locationUpdatedAt?: string | null;
+  hasRecentLocation?: boolean;
   walletBalance: number;
-  totalTrips?: number;
-  rating?: number;
+  totalTrips: number;
+  rating: number;
   createdAt?: string;
 }
 
-export default function DeliveryFleetPage() {
-  const [riders, setRiders] = useState<RiderData[]>([]);
+export default function UnifiedPartnersFleetPage() {
+  const [partners, setPartners] = useState<UnifiedPartner[]>([]);
+  const [catalogCategories, setCatalogCategories] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
-  const [filterRole, setFilterRole] = useState<"ALL" | "INISHA_DELIVERY" | "SHOP_DELIVERY">("ALL");
+
+  // Filters
+  const [filterType, setFilterType] = useState<"ALL" | "TECHNICIAN" | "DELIVERY_RIDER">("ALL");
+  const [filterCategory, setFilterCategory] = useState("ALL");
+  const [filterOnline, setFilterOnline] = useState<"ALL" | "ONLINE" | "OFFLINE">("ALL");
+  const [filterBusy, setFilterBusy] = useState<"ALL" | "BUSY" | "AVAILABLE">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [isModalOpen, setIsModalOpen] = useState(false);
+
+  // Modals
+  const [isOnboardOpen, setIsOnboardOpen] = useState(false);
+  const [editingPartner, setEditingPartner] = useState<UnifiedPartner | null>(null);
   const [saving, setSaving] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
   const [credModal, setCredModal] = useState<{ title: string; loginId: string; temporaryPassword: string } | null>(null);
 
-  const [newRider, setNewRider] = useState({
+  const [formState, setFormState] = useState({
+    type: "TECHNICIAN" as "TECHNICIAN" | "DELIVERY_RIDER",
     name: "",
-    phoneNumber: "",
-    role: "INISHA_DELIVERY" as "INISHA_DELIVERY" | "SHOP_DELIVERY",
-    shopId: "",
-    deliveryVehicleType: "BIKE",
-    deliveryVehicleNumber: "",
-    profilePhoto: "",
-    aadhaarDocumentUrl: "",
+    phone: "",
+    email: "",
+    loginId: "",
     password: "",
+    selectedCategories: [] as string[],
+    customSkill: "",
+    documentsText: "",
+    deliveryModel: "INISHA_DELIVERY" as "INISHA_DELIVERY" | "SHOP_DELIVERY",
+    vehicleType: "Bike",
+    vehicleNumber: "",
+    licenseNumber: "",
+    aadhaarNumber: "",
+    profilePhoto: "",
+    maxActiveJobs: "1",
   });
 
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(""), 4000);
+  };
+
   useEffect(() => {
-    fetchRiders();
+    fetchAll();
   }, []);
 
-  const fetchRiders = async () => {
+  const fetchAll = async () => {
     try {
       setLoading(true);
-      const res = await apiClient.get("/admin/delivery-partners").catch(() => null);
-      if (res?.data?.success) {
-        const partnersList = res.data.deliveryPartners || res.data.partners || res.data.users || [];
-        if (Array.isArray(partnersList)) {
-          const mapped = partnersList.map((p: any) => ({
-            _id: p._id || p.id,
-            userId: p.userId || p._id || p.partnerId,
-            assignedPartnerId: p.partnerId || p.assignedPartnerId || `INP-${String(p._id).slice(-4)}`,
-            name: p.name,
-            phoneNumber: p.phone || p.phoneNumber,
-            role: p.role || "INISHA_DELIVERY",
-            deliveryVehicleType: p.vehicleType || p.deliveryVehicleType || "BIKE",
-            deliveryVehicleNumber: p.vehicleNumber || p.deliveryVehicleNumber || "BR-01-XX-0000",
-            isOnline: p.isAvailable !== false && p.isOnline !== false,
-            isBlocked: !!p.isBlocked,
-            walletBalance: Number(p.walletBalance || 0),
-            totalTrips: p.totalDeliveries || p.totalTrips || 0,
-            rating: p.rating || 5.0,
-          }));
-          setRiders(mapped);
-          return;
-        }
+      const [partnersRes, catsRes] = await Promise.all([
+        apiClient.get("/admin/partners").catch(() => null),
+        apiClient.get("/categories").catch(() => null),
+      ]);
+
+      if (partnersRes?.data?.success && Array.isArray(partnersRes.data.partners)) {
+        setPartners(partnersRes.data.partners);
+      } else {
+        setPartners([]);
       }
 
-      setRiders([]);
-    } catch {
-      setRiders([]);
+      const rawCats = catsRes?.data?.categories || catsRes?.data?.data || [];
+      if (Array.isArray(rawCats)) {
+        setCatalogCategories(
+          rawCats.map((c: any) => ({
+            id: c.categoryId || c.slug || c.name || c._id,
+            name: c.name || c.slug || c.categoryId,
+          }))
+        );
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCreateRider = async (e: React.FormEvent) => {
+  const resetForm = (nextType: "TECHNICIAN" | "DELIVERY_RIDER" = "TECHNICIAN") => {
+    setFormState({
+      type: nextType,
+      name: "",
+      phone: "",
+      email: "",
+      loginId: "",
+      password: "",
+      selectedCategories: [],
+      customSkill: "",
+      documentsText: "",
+      deliveryModel: "INISHA_DELIVERY",
+      vehicleType: "Bike",
+      vehicleNumber: "",
+      licenseNumber: "",
+      aadhaarNumber: "",
+      profilePhoto: "",
+      maxActiveJobs: nextType === "DELIVERY_RIDER" ? "3" : "1",
+    });
+  };
+
+  const openEditModal = (p: UnifiedPartner) => {
+    setEditingPartner(p);
+    setFormState({
+      type: p.type,
+      name: p.name,
+      phone: String(p.phone || "").replace(/\D/g, "").slice(-10),
+      email: p.email || "",
+      loginId: p.partnerId,
+      password: "",
+      selectedCategories: Array.isArray(p.serviceCategories) && p.serviceCategories.length > 0 ? p.serviceCategories : p.skills || [],
+      customSkill: "",
+      documentsText: (p.documents || []).join(", "),
+      deliveryModel: p.deliveryModel || "INISHA_DELIVERY",
+      vehicleType: p.vehicleType || "Bike",
+      vehicleNumber: p.vehicleNumber || "",
+      licenseNumber: p.licenseNumber || "",
+      aadhaarNumber: p.aadhaarNumber || "",
+      profilePhoto: p.profilePhoto || "",
+      maxActiveJobs: String(p.maxActiveJobs || (p.type === "DELIVERY_RIDER" ? 3 : 1)),
+    });
+    setIsOnboardOpen(true);
+  };
+
+  const toggleCategoryChip = (catName: string) => {
+    setFormState((prev) => {
+      const exists = prev.selectedCategories.includes(catName);
+      return {
+        ...prev,
+        selectedCategories: exists
+          ? prev.selectedCategories.filter((c) => c !== catName)
+          : [...prev.selectedCategories, catName],
+      };
+    });
+  };
+
+  const handleSavePartner = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!newRider.name.trim()) {
-      alert("Please enter rider full name.");
+    const cleanPhone = formState.phone.replace(/\D/g, "").slice(-10);
+    if (!formState.name.trim() || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      alert("Enter valid Partner Name and 10-digit Indian phone number.");
       return;
     }
 
-    const cleanPhone = newRider.phoneNumber.replace(/\D/g, "").slice(-10);
-    if (cleanPhone.length !== 10) {
-      alert("Please enter a valid 10-digit mobile phone number.");
+    const extraSkills = formState.customSkill
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allCats = Array.from(new Set([...formState.selectedCategories, ...extraSkills]));
+
+    if (formState.type === "TECHNICIAN" && allCats.length === 0) {
+      alert("Select or enter at least one Service Category / Skill for Technician.");
       return;
     }
 
-    const rawReg = String(newRider.deliveryVehicleNumber || "").trim().toUpperCase();
-    if (!rawReg || rawReg.includes("XX-0000") || rawReg === "BR-01-XX-0000") {
-      alert("Please enter a valid vehicle registration number (e.g. BR-01-AB-1234). Placeholder XX-0000 is not allowed.");
-      return;
+    if (formState.type === "DELIVERY_RIDER") {
+      const plate = formState.vehicleNumber.trim().toUpperCase();
+      if (!plate || plate.length < 6 || plate.includes("XX-0000") || plate.includes("XX0000")) {
+        alert("Enter a valid real Vehicle Number (e.g. BR-01-AB-1234). Placeholder XX-0000 is not allowed.");
+        return;
+      }
     }
 
     setSaving(true);
-
     try {
-      const res = await apiClient.post("/admin/delivery-partners", {
-        name: newRider.name.trim(),
-        phoneNumber: cleanPhone,
+      const payload: any = {
+        type: formState.type,
+        name: formState.name.trim(),
         phone: cleanPhone,
-        role: newRider.role,
-        shopId: newRider.shopId,
-        vehicleType: newRider.deliveryVehicleType,
-        deliveryVehicleType: newRider.deliveryVehicleType,
-        vehicleNumber: rawReg,
-        deliveryVehicleNumber: rawReg,
-        profilePhoto: newRider.profilePhoto,
-        aadhaarNumber: newRider.aadhaarDocumentUrl,
-        ...(newRider.password.trim() ? { password: newRider.password.trim() } : {}),
-      });
+        email: formState.email.trim(),
+        maxActiveJobs: Math.max(1, Number(formState.maxActiveJobs || (formState.type === "DELIVERY_RIDER" ? 3 : 1))),
+        profilePhoto: formState.profilePhoto,
+        aadhaarNumber: formState.aadhaarNumber.trim(),
+        documents: formState.documentsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      };
 
-      if (res.data?.success) {
-        setToastMessage(`Rider "${newRider.name}" onboarded successfully!`);
-        setIsModalOpen(false);
+      if (formState.type === "TECHNICIAN") {
+        payload.serviceCategories = allCats;
+        payload.skills = allCats;
+      } else {
+        payload.deliveryModel = formState.deliveryModel;
+        payload.vehicleType = formState.vehicleType;
+        payload.vehicleNumber = formState.vehicleNumber.trim().toUpperCase();
+        payload.licenseNumber = formState.licenseNumber.trim();
+      }
+
+      if (editingPartner) {
+        await apiClient.put(`/admin/partners/${encodeURIComponent(editingPartner.partnerId)}`, payload);
+        showToast(`Updated ${formState.name} cleanly.`);
+        setIsOnboardOpen(false);
+        setEditingPartner(null);
+        await fetchAll();
+      } else {
+        if (formState.loginId.trim()) payload.loginId = formState.loginId.trim().toUpperCase();
+        if (formState.password.trim()) payload.password = formState.password.trim();
+
+        const res = await apiClient.post("/admin/partners", payload);
+        setIsOnboardOpen(false);
+        resetForm("TECHNICIAN");
         if (res.data?.credentials) {
           setCredModal({
-            title: `Credentials for ${newRider.name}`,
+            title: `Credentials for ${formState.name}`,
             loginId: res.data.credentials.loginId,
             temporaryPassword: res.data.credentials.temporaryPassword,
           });
         }
-        setNewRider({
-          name: "",
-          phoneNumber: "",
-          role: "INISHA_DELIVERY",
-          shopId: "",
-          deliveryVehicleType: "BIKE",
-          deliveryVehicleNumber: "",
-          profilePhoto: "",
-          aadhaarDocumentUrl: "",
-          password: "",
-        });
-        await fetchRiders();
-      } else {
-        throw new Error(res.data?.message || "Failed to onboard rider");
+        showToast(`${formState.type === "DELIVERY_RIDER" ? "Rider" : "Technician"} onboarded cleanly.`);
+        await fetchAll();
       }
-
-      setTimeout(() => setToastMessage(""), 4000);
     } catch (err: any) {
-      alert("Failed to onboard rider: " + (err.response?.data?.message || err.message));
+      alert(err?.response?.data?.message || err?.message || "Failed to save partner.");
     } finally {
       setSaving(false);
     }
   };
 
-  const handleResetPassword = async (partnerId: string, name: string) => {
+  const handleToggleOnline = async (p: UnifiedPartner) => {
     try {
-      const res = await apiClient.put(`/admin/delivery-partners/${partnerId}/reset-password`, {});
+      const next = !p.isOnline;
+      await apiClient.put(`/admin/partners/${encodeURIComponent(p.partnerId)}`, { isOnline: next });
+      setPartners((prev) => prev.map((item) => (item.partnerId === p.partnerId ? { ...item, isOnline: next } : item)));
+      showToast(`${p.name} marked ${next ? "ONLINE" : "OFFLINE"}.`);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "Failed to toggle duty status");
+    }
+  };
+
+  const handleToggleBlock = async (p: UnifiedPartner) => {
+    try {
+      const nextBlocked = !p.isBlocked;
+      await apiClient.put(`/admin/partners/${encodeURIComponent(p.partnerId)}/block`, { isBlocked: nextBlocked });
+      setPartners((prev) =>
+        prev.map((item) =>
+          item.partnerId === p.partnerId ? { ...item, isBlocked: nextBlocked, ...(nextBlocked ? { isOnline: false } : {}) } : item
+        )
+      );
+      showToast(`${p.name} ${nextBlocked ? "blocked" : "unblocked"}.`);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "Block update failed");
+    }
+  };
+
+  const handleResetPassword = async (p: UnifiedPartner) => {
+    try {
+      const res = await apiClient.put(`/admin/partners/${encodeURIComponent(p.partnerId)}/reset-password`, {});
       if (res.data?.credentials) {
         setCredModal({
-          title: `Password Reset for ${name}`,
+          title: `Password Reset: ${p.name}`,
           loginId: res.data.credentials.loginId,
           temporaryPassword: res.data.credentials.temporaryPassword,
         });
       }
     } catch (err: any) {
-      alert("Reset password failed: " + (err.response?.data?.message || err.message));
+      alert(err?.response?.data?.message || "Password reset failed");
     }
   };
 
-  const handleToggleBlock = async (rider: RiderData) => {
-    const targetId = rider._id || rider.assignedPartnerId;
+  const handleSoftDelete = async (p: UnifiedPartner) => {
+    if (!window.confirm(`Deactivate & soft-delete ${p.name} (${p.partnerId})?`)) return;
     try {
-      const nextBlocked = !rider.isBlocked;
-      await apiClient.put(`/admin/delivery-partners/${targetId}/block`, { isBlocked: nextBlocked });
-      setRiders((prev) => prev.map((r) => (r.assignedPartnerId === rider.assignedPartnerId ? { ...r, isBlocked: nextBlocked } : r)));
-      setToastMessage(`Rider "${rider.name}" ${nextBlocked ? "blocked" : "unblocked"}.`);
-      setTimeout(() => setToastMessage(""), 3500);
+      await apiClient.delete(`/admin/partners/${encodeURIComponent(p.partnerId)}`);
+      setPartners((prev) => prev.filter((item) => item.partnerId !== p.partnerId));
+      showToast(`${p.name} deactivated (soft-deleted).`);
     } catch (err: any) {
-      alert("Block toggle failed: " + (err.response?.data?.message || err.message));
+      alert(err?.response?.data?.message || "Cannot deactivate partner");
     }
   };
 
-  const toggleRiderOnline = async (partnerId: string, currentOnline?: boolean) => {
-    try {
-      const targetStatus = currentOnline !== undefined ? !currentOnline : false;
-      setRiders((prev) =>
-        prev.map((r) =>
-          r.assignedPartnerId === partnerId || r.userId === partnerId || r._id === partnerId
-            ? { ...r, isOnline: targetStatus }
-            : r
-        )
-      );
-
-      await apiClient.patch(`/admin/delivery-partners/${partnerId}/status`, {
-        isAvailable: targetStatus,
-      });
-      await fetchRiders();
-    } catch (err) {
-      console.warn("Failed to update rider status:", err);
-      await fetchRiders();
-    }
-  };
-
-  const handleDeleteRider = async (partnerId: string, name: string) => {
-    if (!window.confirm(`Are you sure you want to remove rider "${name}"?`)) return;
-    try {
-      setRiders((prev) =>
-        prev.filter((r) => r.assignedPartnerId !== partnerId && r._id !== partnerId && r.userId !== partnerId)
-      );
-      const res = await apiClient.delete(`/admin/delivery-partners/${partnerId}`);
-      if (res.data?.success) {
-        setToastMessage(`Rider "${name}" deleted permanently.`);
-      }
-      setTimeout(() => setToastMessage(""), 4000);
-      await fetchRiders();
-    } catch (err: any) {
-      alert("Failed to delete rider: " + (err.response?.data?.message || err.message));
-      await fetchRiders();
-    }
-  };
-
-  const filteredRiders = useMemo(() => {
-    return riders.filter((r) => {
-      const matchesRole = filterRole === "ALL" || r.role === filterRole;
-      const q = searchQuery.toLowerCase();
-      const matchesSearch =
-        searchQuery === "" ||
-        r.name.toLowerCase().includes(q) ||
-        r.assignedPartnerId.toLowerCase().includes(q) ||
-        r.phoneNumber.includes(q);
-
-      return matchesRole && matchesSearch;
+  const categoryFilterOptions = useMemo(() => {
+    const set = new Set<string>(catalogCategories.map((c) => c.name));
+    partners.forEach((p) => {
+      (p.serviceCategories || []).forEach((c) => set.add(c));
+      (p.skills || []).forEach((s) => set.add(s));
     });
-  }, [riders, filterRole, searchQuery]);
+    return Array.from(set).filter(Boolean).sort();
+  }, [catalogCategories, partners]);
+
+  const filteredPartners = useMemo(() => {
+    return partners.filter((p) => {
+      if (filterType !== "ALL" && p.type !== filterType) return false;
+      if (filterOnline === "ONLINE" && !p.isOnline) return false;
+      if (filterOnline === "OFFLINE" && p.isOnline) return false;
+      if (filterBusy === "BUSY" && p.activeJobCount === 0) return false;
+      if (filterBusy === "AVAILABLE" && p.activeJobCount >= p.maxActiveJobs) return false;
+      if (filterCategory !== "ALL") {
+        const cats = [...(p.serviceCategories || []), ...(p.skills || [])].map((s) => s.toLowerCase());
+        if (!cats.some((c) => c.includes(filterCategory.toLowerCase()))) return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const hay = `${p.name} ${p.partnerId} ${p.phone} ${p.vehicleNumber || ""} ${(p.skills || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [partners, filterType, filterOnline, filterBusy, filterCategory, searchQuery]);
+
+  const formatGpsTime = (ts?: string | null) => {
+    if (!ts) return "No GPS yet";
+    const diffMin = Math.floor((Date.now() - new Date(ts).getTime()) / 60000);
+    if (diffMin < 1) return "Just now";
+    if (diffMin < 60) return `${diffMin}m ago`;
+    return `${Math.floor(diffMin / 60)}h ago`;
+  };
 
   return (
-    <>
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       <Head>
-        <title>Delivery Fleet & Riders | Inisha Super Admin</title>
+        <title>Unified Fleet & Partners | Inisha Admin</title>
       </Head>
 
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-red-50 text-red-600 rounded-xl">
-              <Bike className="w-7 h-7" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">
-                Delivery Fleet & Dispatch Network
-              </h1>
-              <p className="text-sm text-slate-500">
-                Manage Inisha Automated Pool Riders and dedicated Shop Delivery Boys.
-              </p>
-            </div>
-          </div>
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-xl shadow-xl font-bold text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          {toastMessage}
+        </div>
+      )}
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl flex items-center gap-2 shadow-sm transition"
-            >
-              <Plus className="w-5 h-5" />
-              Onboard Delivery Rider
-            </button>
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="p-3 bg-red-50 rounded-xl text-red-600">
+            <Bike className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-xl font-black text-slate-900">Unified Fleet & Service Partners</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Single Source of Truth for Technicians ({partners.filter((p) => p.type === "TECHNICIAN").length}) & Delivery Riders ({partners.filter((p) => p.type === "DELIVERY_RIDER").length})
+            </p>
           </div>
         </div>
 
-        {/* Toast */}
-        {toastMessage && (
-          <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl flex items-center gap-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-            <span className="font-medium">{toastMessage}</span>
-          </div>
-        )}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={fetchAll}
+            className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5"
+          >
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh
+          </button>
+          <button
+            onClick={() => {
+              setEditingPartner(null);
+              resetForm("TECHNICIAN");
+              setIsOnboardOpen(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Onboard Partner / Rider
+          </button>
+        </div>
+      </div>
 
-        {/* Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Filters */}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {(["ALL", "TECHNICIAN", "DELIVERY_RIDER"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setFilterType(t)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                filterType === t ? "bg-red-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              {t === "ALL" ? `All (${partners.length})` : t === "TECHNICIAN" ? "Technicians" : "Delivery Riders"}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="relative md:col-span-2">
-            <Search className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
-              placeholder="Search rider by name, Partner ID, or phone number..."
+              placeholder="Search name, Partner ID, phone, vehicle, skill..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500 shadow-sm"
+              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium"
             />
           </div>
 
-          <div>
+          <select
+            value={filterCategory}
+            onChange={(e) => setFilterCategory(e.target.value)}
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+          >
+            <option value="ALL">All Categories / Skills</option>
+            {categoryFilterOptions.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex gap-2">
             <select
-              value={filterRole}
-              onChange={(e) => setFilterRole(e.target.value as any)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-red-500 shadow-sm"
+              value={filterOnline}
+              onChange={(e) => setFilterOnline(e.target.value as any)}
+              className="flex-1 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
             >
-              <option value="ALL">All Delivery Models</option>
-              <option value="INISHA_DELIVERY">Inisha Central Fleet Pool</option>
-              <option value="SHOP_DELIVERY">Dedicated Shop Delivery Boys</option>
+              <option value="ALL">Duty: All</option>
+              <option value="ONLINE">Online Only</option>
+              <option value="OFFLINE">Offline Only</option>
+            </select>
+            <select
+              value={filterBusy}
+              onChange={(e) => setFilterBusy(e.target.value as any)}
+              className="flex-1 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+            >
+              <option value="ALL">Load: All</option>
+              <option value="AVAILABLE">Has Capacity</option>
+              <option value="BUSY">Busy (&gt;0 jobs)</option>
             </select>
           </div>
         </div>
+      </div>
 
-        {/* Riders Table */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-4 px-6">Rider Profile</th>
-                  <th className="py-4 px-6">Delivery Model</th>
-                  <th className="py-4 px-6">Vehicle & Reg No.</th>
-                  <th className="py-4 px-6">Wallet Balance</th>
-                  <th className="py-4 px-6">Performance</th>
-                  <th className="py-4 px-6">Status</th>
-                  <th className="py-4 px-6 text-right">Toggle Duty</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredRiders.map((rider) => (
-                  <tr key={rider.assignedPartnerId} className="hover:bg-slate-50 transition">
-                    <td className="py-4 px-6">
-                      <div className="flex items-center gap-3">
-                        {rider.profilePhoto ? (
-                          <img
-                            src={rider.profilePhoto}
-                            alt={rider.name}
-                            className="w-10 h-10 rounded-xl object-cover border border-slate-200"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center font-bold text-slate-700 border border-slate-200">
-                            {rider.name.charAt(0)}
-                          </div>
-                        )}
-                        <div>
-                          <div className="font-bold text-slate-900">{rider.name}</div>
-                          <div className="text-xs font-mono text-red-600 font-bold">
-                            {rider.assignedPartnerId}
-                          </div>
-                          <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                            <Phone className="w-3 h-3" />
-                            {rider.phoneNumber}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    <td className="py-4 px-6">
-                      <span
-                        className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${
-                          rider.role === "INISHA_DELIVERY"
-                            ? "bg-blue-50 text-blue-700 border border-blue-200"
-                            : "bg-purple-50 text-purple-700 border border-purple-200"
-                        }`}
-                      >
-                        {rider.role === "INISHA_DELIVERY" ? "Inisha Pool Rider" : "Shop Delivery Boy"}
-                      </span>
-                      {rider.shopName && (
-                        <div className="text-xs text-slate-500 mt-1">
-                          Store: {rider.shopName}
-                        </div>
-                      )}
-                    </td>
-
-                    <td className="py-4 px-6 text-xs text-slate-700">
-                      <div className="font-semibold">{rider.deliveryVehicleType}</div>
-                      <div className="font-mono text-slate-500">{rider.deliveryVehicleNumber}</div>
-                    </td>
-
-                    <td className="py-4 px-6">
-                      <div className="font-bold text-slate-900">₹{rider.walletBalance}</div>
-                      <div className="text-[11px] text-emerald-600">Active Payout</div>
-                    </td>
-
-                    <td className="py-4 px-6 text-xs">
-                      <div className="font-semibold text-slate-800">
-                        {rider.totalTrips || 0} Trips
-                      </div>
-                      <div className="text-amber-600 font-bold">
-                        ★ {rider.rating || 5.0} Rating
-                      </div>
-                    </td>
-
-                    <td className="py-4 px-6">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1.5 ${
-                          rider.isOnline
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-slate-100 text-slate-600 border border-slate-200"
-                        }`}
-                      >
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            rider.isOnline ? "bg-emerald-500" : "bg-slate-400"
-                          }`}
-                        />
-                        {rider.isOnline ? "On Duty" : "Offline"}
-                      </span>
-                    </td>
-
-                    <td className="py-4 px-6 text-right space-x-1.5 whitespace-nowrap">
-                      <button
-                        onClick={() => toggleRiderOnline(rider.assignedPartnerId, rider.isOnline)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                          rider.isOnline
-                            ? "bg-slate-100 hover:bg-slate-200 text-slate-700"
-                            : "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold"
-                        }`}
-                      >
-                        {rider.isOnline ? "Set Offline" : "Set Online"}
-                      </button>
-                      <button
-                        onClick={() => handleResetPassword(rider._id || rider.assignedPartnerId, rider.name)}
-                        className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg text-xs font-semibold transition"
-                      >
-                        Reset Pass
-                      </button>
-                      <button
-                        onClick={() => handleToggleBlock(rider)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                          rider.isBlocked
-                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
-                            : "bg-slate-100 hover:bg-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {rider.isBlocked ? "Unblock" : "Block"}
-                      </button>
-                      <button
-                        onClick={() => handleDeleteRider(rider._id || rider.assignedPartnerId || "", rider.name)}
-                        className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold transition"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-
-                {filteredRiders.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-16 text-center text-slate-500">
-                      <div className="flex flex-col items-center justify-center gap-3">
-                        <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400">
-                          <Bike className="w-6 h-6" />
-                        </div>
-                        <div className="text-base font-bold text-slate-800">No delivery partners found</div>
-                        <p className="text-xs text-slate-400 max-w-sm">
-                          There are currently no active delivery partners in the system. Click below to onboard a new delivery rider.
-                        </p>
-                        <button
-                          onClick={() => setIsModalOpen(true)}
-                          className="mt-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-semibold shadow-sm transition"
-                        >
-                          + Onboard Delivery Partner
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+      {/* Unified Partners List */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+        {loading && partners.length === 0 ? (
+          <div className="p-12 text-center text-slate-400 text-xs">Loading unified Partner directory...</div>
+        ) : filteredPartners.length === 0 ? (
+          <div className="p-12 text-center text-slate-500 text-xs">
+            No partners match this filter. Click <strong>Onboard Partner / Rider</strong> to add one.
           </div>
-        </div>
+        ) : (
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-100 text-[10px] font-black text-slate-500 uppercase tracking-wider bg-slate-50">
+                <th className="py-3.5 px-4">Partner & ID</th>
+                <th className="py-3.5 px-4">Type & Skills / Vehicle</th>
+                <th className="py-3.5 px-4">Load & GPS</th>
+                <th className="py-3.5 px-4">Trips / Rating / Wallet</th>
+                <th className="py-3.5 px-4">Duty & Access</th>
+                <th className="py-3.5 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {filteredPartners.map((p) => (
+                <tr key={p.partnerId} className="hover:bg-slate-50/70">
+                  <td className="py-3.5 px-4">
+                    <div className="font-bold text-slate-900">{p.name}</div>
+                    <div className="text-[11px] font-mono text-slate-500">{p.partnerId}</div>
+                    <div className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5">
+                      <Phone size={11} /> {p.phone}
+                    </div>
+                  </td>
 
-        {/* Modal: Onboard Rider */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-100 p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <Bike className="w-6 h-6 text-red-600" />
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Onboard Delivery Partner
-                  </h2>
-                </div>
+                  <td className="py-3.5 px-4">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black mb-1 ${
+                        p.type === "TECHNICIAN" ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
+                      }`}
+                    >
+                      {p.type === "TECHNICIAN" ? <Wrench size={10} /> : <Bike size={10} />}
+                      {p.type === "TECHNICIAN" ? "TECHNICIAN" : "DELIVERY RIDER"}
+                    </span>
+                    {p.type === "TECHNICIAN" ? (
+                      <div className="flex flex-wrap gap-1 max-w-xs">
+                        {(p.serviceCategories || p.skills || []).map((cat, idx) => (
+                          <span key={idx} className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] text-slate-700 font-semibold">
+                            {cat}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-700 font-mono">
+                        {p.vehicleType} • <strong>{p.vehicleNumber}</strong>
+                      </div>
+                    )}
+                  </td>
+
+                  <td className="py-3.5 px-4">
+                    <div className={`font-black text-xs ${p.activeJobCount >= p.maxActiveJobs ? "text-rose-600" : "text-slate-800"}`}>
+                      {p.activeJobCount} / {p.maxActiveJobs} active
+                    </div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                      <MapPin size={11} /> {formatGpsTime(p.locationUpdatedAt)}
+                    </div>
+                  </td>
+
+                  <td className="py-3.5 px-4">
+                    <div className="font-bold text-slate-800 flex items-center gap-1">
+                      <Award size={12} className="text-amber-500" /> {Number(p.rating || 5).toFixed(1)} ★ ({p.totalTrips} trips)
+                    </div>
+                    <div className="text-emerald-700 font-bold flex items-center gap-1 mt-0.5">
+                      <Wallet size={12} /> ₹{Number(p.walletBalance || 0).toLocaleString()}
+                    </div>
+                  </td>
+
+                  <td className="py-3.5 px-4 space-y-1.5">
+                    <button
+                      onClick={() => handleToggleOnline(p)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black transition ${
+                        p.isOnline ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
+                      }`}
+                    >
+                      <Power size={10} /> {p.isOnline ? "ONLINE" : "OFFLINE"}
+                    </button>
+                    {p.isBlocked && (
+                      <div className="inline-flex ml-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                        BLOCKED
+                      </div>
+                    )}
+                  </td>
+
+                  <td className="py-3.5 px-4 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        onClick={() => openEditModal(p)}
+                        title="Edit Partner"
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                      >
+                        <Edit3 size={14} />
+                      </button>
+                      <button
+                        onClick={() => handleResetPassword(p)}
+                        title="Reset Password"
+                        className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700"
+                      >
+                        <KeyRound size={14} />
+                      </button>
+                      <button
+                        onClick={() => handleToggleBlock(p)}
+                        title={p.isBlocked ? "Unblock" : "Block"}
+                        className={`p-1.5 rounded-lg ${
+                          p.isBlocked ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        <ShieldBan size={14} />
+                      </button>
+                      <button
+                        onClick={() => handleSoftDelete(p)}
+                        title="Soft Delete"
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Onboard / Edit Modal */}
+      {isOnboardOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+              <h2 className="font-black text-base text-slate-900">
+                {editingPartner ? `Edit ${editingPartner.name}` : "Onboard New Partner / Rider"}
+              </h2>
+              <button
+                onClick={() => {
+                  setIsOnboardOpen(false);
+                  setEditingPartner(null);
+                }}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-500"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {!editingPartner && (
+              <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
                 <button
-                  onClick={() => setIsModalOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                  type="button"
+                  onClick={() =>
+                    setFormState((prev) => ({ ...prev, type: "TECHNICIAN", maxActiveJobs: "1" }))
+                  }
+                  className={`py-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 ${
+                    formState.type === "TECHNICIAN" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
+                  }`}
                 >
-                  <X className="w-5 h-5" />
+                  <Wrench size={14} /> Service Technician
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormState((prev) => ({ ...prev, type: "DELIVERY_RIDER", maxActiveJobs: "3" }))
+                  }
+                  className={`py-2 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 ${
+                    formState.type === "DELIVERY_RIDER" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
+                  }`}
+                >
+                  <Bike size={14} /> Delivery Rider
                 </button>
               </div>
+            )}
 
-              <form onSubmit={handleCreateRider} className="space-y-4">
+            <form onSubmit={handleSavePartner} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Full Name *
-                  </label>
+                  <label className="font-bold text-slate-600 block mb-1">Full Name *</label>
                   <input
-                    type="text"
                     required
-                    value={newRider.name}
-                    onChange={(e) => setNewRider({ ...newRider, name: e.target.value })}
-                    placeholder="e.g. Rahul Kumar"
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    value={formState.name}
+                    onChange={(e) => setFormState({ ...formState, name: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    placeholder="Full name"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Mobile Phone *
-                  </label>
+                  <label className="font-bold text-slate-600 block mb-1">10-Digit Mobile *</label>
                   <input
-                    type="text"
                     required
-                    value={newRider.phoneNumber}
-                    onChange={(e) => setNewRider({ ...newRider, phoneNumber: e.target.value })}
-                    placeholder="9812345678"
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    value={formState.phone}
+                    onChange={(e) => setFormState({ ...formState, phone: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    placeholder="10-digit mobile"
                   />
                 </div>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Delivery Fleet Model
-                  </label>
-                  <select
-                    value={newRider.role}
-                    onChange={(e) =>
-                      setNewRider({ ...newRider, role: e.target.value as any })
-                    }
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
-                  >
-                    <option value="INISHA_DELIVERY">Inisha Central Pool Partner</option>
-                    <option value="SHOP_DELIVERY">Shop's Dedicated Delivery Boy</option>
-                  </select>
-                </div>
-
+              {!editingPartner && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                      Vehicle Type
-                    </label>
-                    <select
-                      value={newRider.deliveryVehicleType}
-                      onChange={(e) =>
-                        setNewRider({ ...newRider, deliveryVehicleType: e.target.value })
-                      }
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
-                    >
-                      <option value="BIKE">Motorcycle</option>
-                      <option value="SCOOTER">Scooter / Activa</option>
-                      <option value="BICYCLE">Bicycle</option>
-                      <option value="EV">Electric Scooter</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                      Vehicle Reg No.
-                    </label>
+                    <label className="font-bold text-slate-600 block mb-1">Custom Login ID (optional)</label>
                     <input
-                      type="text"
-                      value={newRider.deliveryVehicleNumber}
-                      onChange={(e) =>
-                        setNewRider({ ...newRider, deliveryVehicleNumber: e.target.value })
-                      }
-                      placeholder="BR-01-XX-1234"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                      value={formState.loginId}
+                      onChange={(e) => setFormState({ ...formState, loginId: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono"
+                      placeholder="Auto-generated if empty"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Temp Password (optional)</label>
+                    <input
+                      value={formState.password}
+                      onChange={(e) => setFormState({ ...formState, password: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono"
+                      placeholder="Auto-generated if empty"
                     />
                   </div>
                 </div>
+              )}
 
-                <ImageUploadPicker
-                  label="Rider Profile Photo"
-                  value={newRider.profilePhoto}
-                  onChange={(url) => setNewRider({ ...newRider, profilePhoto: url })}
-                  placeholderText="Upload Rider Photo from Gallery / Camera"
-                  accept="image/*"
-                />
-
-                <ImageUploadPicker
-                  label="Driving License / Aadhaar KYC Document (Image or PDF)"
-                  value={newRider.aadhaarDocumentUrl}
-                  onChange={(url) => setNewRider({ ...newRider, aadhaarDocumentUrl: url })}
-                  placeholderText="Upload DL / Aadhaar Document"
-                  accept="image/*,.pdf"
-                />
-
-                <div className="pt-2 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 bg-slate-100 text-slate-700 font-semibold rounded-xl text-sm"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl text-sm shadow-sm"
-                  >
-                    {saving ? "Saving..." : "Add Rider"}
-                  </button>
+              {formState.type === "TECHNICIAN" ? (
+                <div className="space-y-2 p-3 rounded-xl bg-amber-50/50 border border-amber-200">
+                  <label className="font-bold text-slate-700 block">
+                    Service Categories / Skills * (Pick one or many)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {catalogCategories.map((cat) => {
+                      const active = formState.selectedCategories.includes(cat.name);
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => toggleCategoryChip(cat.name)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                            active
+                              ? "bg-red-600 text-white border-red-600"
+                              : "bg-white text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {cat.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    value={formState.customSkill}
+                    onChange={(e) => setFormState({ ...formState, customSkill: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl"
+                    placeholder="Additional skills (comma-separated, e.g. AC Repair, Mobile Repair)"
+                  />
+                  <input
+                    value={formState.documentsText}
+                    onChange={(e) => setFormState({ ...formState, documentsText: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl"
+                    placeholder="KYC Document refs/URLs (comma-separated)"
+                  />
                 </div>
-              </form>
-            </div>
-          </div>
-        )}
+              ) : (
+                <div className="space-y-2 p-3 rounded-xl bg-blue-50/50 border border-blue-200">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Vehicle Type</label>
+                      <select
+                        value={formState.vehicleType}
+                        onChange={(e) => setFormState({ ...formState, vehicleType: e.target.value })}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl"
+                      >
+                        <option value="Bike">Bike</option>
+                        <option value="Scooter">Scooter</option>
+                        <option value="Van">Van</option>
+                        <option value="Auto">Auto</option>
+                        <option value="Bicycle">Bicycle</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Vehicle Number *</label>
+                      <input
+                        required
+                        value={formState.vehicleNumber}
+                        onChange={(e) => setFormState({ ...formState, vehicleNumber: e.target.value })}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono uppercase"
+                        placeholder="e.g. BR-01-AB-1234"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={formState.licenseNumber}
+                      onChange={(e) => setFormState({ ...formState, licenseNumber: e.target.value })}
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl"
+                      placeholder="Driving License No."
+                    />
+                    <input
+                      value={formState.aadhaarNumber}
+                      onChange={(e) => setFormState({ ...formState, aadhaarNumber: e.target.value })}
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl"
+                      placeholder="Aadhaar / ID No."
+                    />
+                  </div>
+                </div>
+              )}
 
-        {/* Modal: Issued Credentials */}
-        {credModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="font-bold text-slate-900 flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                  {credModal.title}
-                </h3>
-                <button onClick={() => setCredModal(null)} className="text-slate-400 hover:text-slate-600">
-                  <X className="w-5 h-5" />
-                </button>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">Max Active Jobs</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={formState.maxActiveJobs}
+                    onChange={(e) => setFormState({ ...formState, maxActiveJobs: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">Email (optional)</label>
+                  <input
+                    type="email"
+                    value={formState.email}
+                    onChange={(e) => setFormState({ ...formState, email: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  />
+                </div>
               </div>
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                Share these credentials securely with the rider. They will be forced to change this temporary password on first login.
-              </p>
-              <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200 font-mono text-sm">
-                <div><span className="text-slate-500">Login ID / Phone:</span> <strong>{credModal.loginId}</strong></div>
-                <div><span className="text-slate-500">Temp Password:</span> <strong>{credModal.temporaryPassword}</strong></div>
+
+              <ImageUploadPicker
+                label="Partner Profile Photo (Optional)"
+                value={formState.profilePhoto}
+                onChange={(url) => setFormState({ ...formState, profilePhoto: url })}
+              />
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full py-3 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-xl font-black text-xs"
+              >
+                {saving ? "Saving..." : editingPartner ? "Save Changes" : "Create Partner & Generate Credentials"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Credentials Display Modal */}
+      {credModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="font-black text-base text-slate-900">{credModal.title}</h3>
+            <p className="text-xs text-slate-500">
+              Share these one-time credentials securely with the partner. They must change their password on first login.
+            </p>
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 font-mono text-xs">
+              <div>
+                <span className="text-slate-400">Login ID:</span> <strong>{credModal.loginId}</strong>
               </div>
-              <div className="flex justify-end">
-                <button
-                  onClick={() => setCredModal(null)}
-                  className="px-5 py-2 bg-slate-900 text-white rounded-xl text-sm font-semibold"
-                >
-                  Done
-                </button>
+              <div>
+                <span className="text-slate-400">Temporary Password:</span>{" "}
+                <strong className="text-red-600">{credModal.temporaryPassword}</strong>
               </div>
             </div>
+            <button
+              onClick={() => setCredModal(null)}
+              className="w-full py-2.5 bg-slate-900 text-white rounded-xl font-bold text-xs"
+            >
+              Done
+            </button>
           </div>
-        )}
-      </div>
-    </>
+        </div>
+      )}
+    </div>
   );
 }

@@ -378,6 +378,13 @@ if (process.env.NODE_ENV !== "test") {
   server.listen(PORT, () => {
     console.log(`🚀 Production server executing on port ${PORT}`);
 
+    // Sweep timed-out partner dispatch offers every 15s
+    setInterval(() => {
+      import("./services/partnerDispatch.service")
+        .then(({ expireTimedOutOffers }) => expireTimedOutOffers(io))
+        .catch(() => {});
+    }, 15_000);
+
     // Keep-Alive Self-Ping: prevent Render free tier from going to sleep during active hours
     const EXTERNAL_URL = process.env.RENDER_EXTERNAL_URL || "https://multiserviceapp-4pdw.onrender.com";
     setInterval(() => {

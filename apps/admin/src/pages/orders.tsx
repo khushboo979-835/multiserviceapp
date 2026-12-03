@@ -150,16 +150,11 @@ export default function MarketplaceOrdersPage() {
           if (refreshed) setSelectedOrder(refreshed);
         }
       }
-      const partnersList = fleetRes.data?.deliveryPartners || fleetRes.data?.partners || [];
+      const partnersList = fleetRes.data?.partners || fleetRes.data?.deliveryPartners || [];
       if (Array.isArray(partnersList)) {
-        const verifiedOnlineRiders = partnersList.filter(
-          (p: any) =>
-            p.isVerified !== false &&
-            !p.isBlocked &&
-            p.isAvailable !== false &&
-            p.isOnline !== false
+        setDeliveryPartners(
+          partnersList.filter((p: any) => p.isVerified !== false && !p.isBlocked)
         );
-        setDeliveryPartners(verifiedOnlineRiders);
       }
     } catch (err: any) {
       console.error("Failed to fetch orders:", err);
@@ -216,28 +211,44 @@ export default function MarketplaceOrdersPage() {
     }
   };
 
+  const [riderDispatchReason, setRiderDispatchReason] = useState("");
+  const [allowRiderOverride, setAllowRiderOverride] = useState(false);
+
   const handleAssignDriver = async (orderId: string) => {
     const partner = deliveryPartners.find((p) => (p.partnerId || p._id) === selectedDriverId);
     if (!partner) return;
+    const isReassign = Boolean(selectedOrder?.deliveryInfo?.partnerName);
+    const needsOverride = !partner.isOnline || Boolean(partner.atCapacity);
+    if (needsOverride && (!allowRiderOverride || riderDispatchReason.trim().length < 3)) {
+      alert("Override for offline/at-capacity rider requires checking override and entering a reason (min 3 chars).");
+      return;
+    }
+    if (isReassign && riderDispatchReason.trim().length < 3) {
+      alert("Reassigning requires a reason (min 3 chars).");
+      return;
+    }
+
     try {
       setAssigningDriver(true);
       const res = await apiClient.post(`/orders/${orderId}/assign-partner`, {
         partnerId: partner.partnerId || partner._id,
-        partnerName: partner.name,
         partnerPhone: partner.phone,
-        partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
-        partnerRating: partner.rating || 4.9,
+        reassign: isReassign,
+        allowOverride: needsOverride && allowRiderOverride,
+        reason: riderDispatchReason.trim() || undefined,
         ...(promisedDeliveryTime.trim() ? { promisedDeliveryTime: promisedDeliveryTime.trim() } : {}),
       });
       setPromisedDeliveryTime("");
+      setRiderDispatchReason("");
+      setAllowRiderOverride(false);
 
-      const updatedStatus = res.data?.order?.status || "ASSIGNED";
-      const updatedDeliveryInfo = {
+      const updatedStatus = res.data?.order?.status || "RIDER_ASSIGNED";
+      const updatedDeliveryInfo = res.data?.order?.deliveryInfo || {
         ...selectedOrder?.deliveryInfo,
+        partnerId: partner.partnerId,
         partnerName: partner.name,
         partnerPhone: partner.phone,
-        partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || "Verified"})`,
-        deliveryOtp: res.data?.deliveryOtp || selectedOrder?.deliveryInfo?.deliveryOtp,
+        partnerVehicle: `${partner.vehicleType || "Bike"} (${partner.vehicleNumber || ""})`,
       };
 
       setOrders((prev) =>
@@ -266,8 +277,25 @@ export default function MarketplaceOrdersPage() {
       setSelectedDriverId("");
       setToastMessage(`Assigned driver ${partner.name} to order #${orderId}`);
       setTimeout(() => setToastMessage(""), 4000);
+      await fetchOrders(true);
     } catch (err: any) {
       alert("Failed to assign driver: " + (err.response?.data?.message || err.message));
+    } finally {
+      setAssigningDriver(false);
+    }
+  };
+
+  const handleUnassignDriver = async (orderId: string) => {
+    const reason = window.prompt("Enter reason to unassign rider (min 3 chars):");
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      setAssigningDriver(true);
+      await apiClient.post(`/orders/${orderId}/unassign-partner`, { reason: reason.trim() });
+      setToastMessage(`Rider unassigned from order #${orderId}.`);
+      setTimeout(() => setToastMessage(""), 4000);
+      await fetchOrders(true);
+    } catch (err: any) {
+      alert("Failed to unassign rider: " + (err.response?.data?.message || err.message));
     } finally {
       setAssigningDriver(false);
     }
@@ -628,15 +656,27 @@ export default function MarketplaceOrdersPage() {
                   </div>
 
                   {selectedOrder.deliveryInfo?.partnerName ? (
-                    <div className="text-xs bg-white p-2.5 rounded-lg border border-slate-200">
-                      <div className="font-bold text-slate-800">{selectedOrder.deliveryInfo.partnerName}</div>
-                      <div className="text-slate-500">{selectedOrder.deliveryInfo.partnerPhone} • {selectedOrder.deliveryInfo.partnerVehicle}</div>
+                    <div className="text-xs bg-white p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-slate-800">{selectedOrder.deliveryInfo.partnerName}</div>
+                        <div className="text-slate-500">{selectedOrder.deliveryInfo.partnerPhone} • {selectedOrder.deliveryInfo.partnerVehicle}</div>
+                      </div>
+                      <button
+                        onClick={() => handleUnassignDriver(selectedOrder.orderId)}
+                        disabled={assigningDriver}
+                        className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[10px]"
+                      >
+                        Unassign
+                      </button>
                     </div>
                   ) : null}
 
                   {deliveryPartners.length === 0 ? (
-                    <div className="text-xs text-amber-800 bg-amber-50 border border-dashed border-amber-300 rounded-lg p-2.5 text-center font-medium">
-                      No online verified riders available right now.
+                    <div className="text-xs text-amber-800 bg-amber-50 border border-dashed border-amber-300 rounded-lg p-3 text-center font-medium space-y-1.5">
+                      <div>No partner of this type/category yet — onboard one</div>
+                      <a href="/fleet" className="inline-block px-3 py-1 bg-red-600 text-white rounded font-bold text-[11px]">
+                        Onboard Delivery Rider
+                      </a>
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -646,24 +686,26 @@ export default function MarketplaceOrdersPage() {
                           onChange={(e) => setSelectedDriverId(e.target.value)}
                           className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
                         >
-                          <option value="">-- Choose Online Verified Rider --</option>
-                          {deliveryPartners.map((p) => {
+                          <option value="">-- Choose Delivery Rider --</option>
+                          {deliveryPartners.map((p: any) => {
                             const dropCoords = selectedOrder.deliveryAddress?.coordinates;
-                            const riderCoords = p.currentLocation?.coordinates;
+                            const riderCoords = p.hasRecentLocation ? p.currentLocation?.coordinates : null;
                             const distKm =
                               Array.isArray(dropCoords) && dropCoords.length === 2 && Array.isArray(riderCoords) && riderCoords.length === 2
                                 ? haversineKm(Number(riderCoords[1]), Number(riderCoords[0]), Number(dropCoords[1]), Number(dropCoords[0]))
                                 : null;
                             const eta = estimateEtaMins(distKm);
-                            const distSuffix = distKm !== null ? ` • ${distKm} km (~${eta} min)` : "";
-                            const busySuffix = p.isBusy ? ` [Busy on ${p.activeOrderNumber}]` : "";
+                            const distSuffix = distKm !== null ? ` • ${distKm} km (~${eta} min)` : " • GPS unavailable";
+                            const loadText = ` [${p.activeJobCount ?? 0}/${p.maxActiveJobs ?? 3}]`;
+                            const stateTag = !p.isOnline ? " [OFFLINE]" : p.atCapacity ? " [AT CAPACITY]" : "";
+                            const isDisabled = (!p.isOnline || Boolean(p.atCapacity)) && !allowRiderOverride;
                             return (
                               <option
                                 key={p.partnerId || p._id}
                                 value={p.partnerId || p._id}
-                                disabled={Boolean(p.isBusy)}
+                                disabled={isDisabled}
                               >
-                                {p.name} ({p.vehicleType || "Bike"} - {p.phone}){distSuffix}{busySuffix}
+                                {p.name} ({p.vehicleType || "Bike"} - {p.phone}){loadText}{distSuffix}{stateTag}
                               </option>
                             );
                           })}
@@ -673,9 +715,26 @@ export default function MarketplaceOrdersPage() {
                           onClick={() => handleAssignDriver(selectedOrder.orderId)}
                           className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700 disabled:opacity-50 transition"
                         >
-                          {assigningDriver ? "..." : "Assign"}
+                          {assigningDriver ? "..." : selectedOrder.deliveryInfo?.partnerName ? "Reassign" : "Assign"}
                         </button>
                       </div>
+                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={allowRiderOverride}
+                          onChange={(e) => setAllowRiderOverride(e.target.checked)}
+                        />
+                        Override offline / at-capacity check (requires reason)
+                      </label>
+                      {(allowRiderOverride || Boolean(selectedOrder.deliveryInfo?.partnerName)) && (
+                        <input
+                          type="text"
+                          value={riderDispatchReason}
+                          onChange={(e) => setRiderDispatchReason(e.target.value)}
+                          placeholder="Reason for reassign / override (min 3 chars)"
+                          className="w-full bg-amber-50/40 border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-700"
+                        />
+                      )}
                       <input
                         type="text"
                         value={promisedDeliveryTime}

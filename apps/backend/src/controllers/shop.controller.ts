@@ -222,6 +222,8 @@ const INITIAL_SHOPS = [
  */
 const ensureShopsSeeded = async () => {
   if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test") return;
+  const dbName = mongoose.connection?.db?.databaseName || "";
+  if (["multiserviceapp", "test", "production"].includes(dbName)) return;
   try {
     const count = await Shop.countDocuments();
     if (count === 0) {

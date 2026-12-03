@@ -168,13 +168,8 @@ export default function CustomerHomeScreen() {
   const topDeals = ((productsQuery.data && productsQuery.data.length > 0) ? productsQuery.data : MOCK_PRODUCTS).filter(
     (p) => Number(p.price) > 0 && !p.name?.toLowerCase().includes("home")
   );
-  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops"); return res.data?.shops || []; } catch { return []; } }, staleTime: 60000 });
-  const localShops = (shopsQuery.data && shopsQuery.data.length > 0) ? shopsQuery.data : [
-    { shopId: "shop_bihar_sweets_101", name: "Patna Special Sweets & Chaat", category: "SWEETS_BAKERY", logoUrl: "https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=400&q=80", rating: 4.9, ratingsCount: 240, deliverySettings: { estimatedPrepMins: 15, baseDeliveryFee: 25 }, address: { street: "Kidwaipuri", city: "Patna" } },
-    { shopId: "shop_royal_biryani_102", name: "Royal Darbar Restaurant & Biryani", category: "RESTAURANT", logoUrl: "https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=400&q=80", rating: 4.8, ratingsCount: 412, deliverySettings: { estimatedPrepMins: 25, baseDeliveryFee: 30 }, address: { street: "Kankarbagh", city: "Patna" } },
-    { shopId: "shop_apna_grocery_103", name: "Apna Super Mart & Fresh Grocery", category: "GROCERY", logoUrl: "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&q=80", rating: 4.8, ratingsCount: 180, deliverySettings: { estimatedPrepMins: 15, baseDeliveryFee: 20 }, address: { street: "Bailey Road", city: "Danapur" } },
-    { shopId: "shop_chhotu_mobile_104", name: "Chhotu Mobile & Electronics Hub", category: "MOBILE_ELECTRONICS", logoUrl: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=400&q=80", rating: 5.0, ratingsCount: 520, deliverySettings: { estimatedPrepMins: 20, baseDeliveryFee: 30 }, address: { street: "Suruchi Complex", city: "Sultanganj" } }
-  ];
+  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops?activeOnly=true"); return res.data?.shops || []; } catch { return []; } }, staleTime: 60000 });
+  const localShops = Array.isArray(shopsQuery.data) ? shopsQuery.data : [];
 
   // Focus refetch for instant live sync
   useFocusEffect(
@@ -271,7 +266,7 @@ export default function CustomerHomeScreen() {
   const [callType, setCallType] = useState<"AUDIO" | "VIDEO">("AUDIO");
 
   // Preferences State
-  const [selectedCity, setSelectedCity] = useState("Sultanganj");
+  const [selectedCity, setSelectedCity] = useState("Select City");
   const [selectedLanguage, setSelectedLanguage] = useState<"en" | "hi" | "hinglish">("en");
 
   const [refreshing, setRefreshing] = useState(false);
@@ -303,7 +298,7 @@ export default function CustomerHomeScreen() {
     }
   };
 
-  const userLocationCity = liveLocation?.city || selectedCity || "Sultanganj";
+  const userLocationCity = liveLocation?.city || selectedCity || "Select City";
 
   const handleCategoryPress = (category: Category) => {
     const norm = (category.name || category.slug || "").toLowerCase();

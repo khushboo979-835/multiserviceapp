@@ -68,6 +68,24 @@ export interface IBooking extends Document {
   utrNumber?: string;
   transactionId?: string;
   idempotencyKey?: string;
+  offerStatus?: "NONE" | "OFFERED" | "ACCEPTED" | "REJECTED" | "TIMEOUT";
+  offerSentAt?: Date;
+  offerExpiresAt?: Date;
+  promisedServiceTime?: string;
+  dispatchOverride?: {
+    isOverride: boolean;
+    reason?: string;
+    by?: string;
+    at?: Date;
+  };
+  assignmentHistory?: {
+    partnerId: string;
+    partnerName?: string;
+    action: "ASSIGNED" | "ACCEPTED" | "REJECTED" | "TIMEOUT" | "REASSIGNED" | "UNASSIGNED" | "COMPLETED" | "CANCELLED";
+    reason?: string;
+    by?: { role: string; id?: string; name?: string };
+    at: Date;
+  }[];
   pricing: {
     basePrice: number;
     tax: number;
@@ -243,6 +261,37 @@ const BookingSchema = new Schema<IBooking>(
     utrNumber: String,
     transactionId: String,
     idempotencyKey: { type: String, unique: true, sparse: true, index: true },
+    offerStatus: {
+      type: String,
+      enum: ["NONE", "OFFERED", "ACCEPTED", "REJECTED", "TIMEOUT"],
+      default: "NONE",
+    },
+    offerSentAt: { type: Date },
+    offerExpiresAt: { type: Date, index: true },
+    promisedServiceTime: { type: String, default: "" },
+    dispatchOverride: {
+      isOverride: { type: Boolean, default: false },
+      reason: { type: String, default: "" },
+      by: { type: String, default: "" },
+      at: { type: Date },
+    },
+    assignmentHistory: [
+      {
+        partnerId: { type: String, default: "" },
+        partnerName: { type: String, default: "" },
+        action: {
+          type: String,
+          enum: ["ASSIGNED", "ACCEPTED", "REJECTED", "TIMEOUT", "REASSIGNED", "UNASSIGNED", "COMPLETED", "CANCELLED"],
+        },
+        reason: { type: String, default: "" },
+        by: {
+          role: { type: String, default: "SYSTEM" },
+          id: { type: String, default: "" },
+          name: { type: String, default: "" },
+        },
+        at: { type: Date, default: Date.now },
+      },
+    ],
     pricing: {
       basePrice: { type: Number, required: true },
       tax: { type: Number, required: true },

@@ -37,6 +37,7 @@ import {
   Sparkles,
   Search,
   Navigation,
+  TrendingUp,
 } from "lucide-react";
 import Logo from "../components/Logo";
 import { io, Socket } from "socket.io-client";
@@ -354,8 +355,9 @@ export default function App({ Component, pageProps }: AppProps) {
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { name: "Local Shops & Vendors", href: "/shops", icon: Store },
     { name: "Marketplace Orders", href: "/orders", icon: ShoppingBag },
+    { name: "Live Dispatch Board", href: "/dispatch-board", icon: TrendingUp },
     { name: "Live Orders Map", href: "/live-orders", icon: Navigation },
-    { name: "Delivery Fleet", href: "/fleet", icon: Bike },
+    { name: "Fleet & Partners", href: "/fleet", icon: Bike },
     { name: "Products & Inventory", href: "/products", icon: Package },
     { name: "Categories & Services", href: "/categories", icon: Layers },
     { name: "Mobile Repairs Catalog", href: "/mobile-repairs", icon: Smartphone },

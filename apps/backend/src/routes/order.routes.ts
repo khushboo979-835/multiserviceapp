@@ -7,6 +7,7 @@ import {
   updateOrderStatus,
   verifyDeliveryOtp,
   assignDeliveryPartner,
+  unassignDeliveryPartner,
   approveOrder,
   cancelOrder,
   shopOrderResponse,
@@ -53,5 +54,6 @@ router.post(
   updateOrderTelemetry
 );
 router.post("/:id/assign-partner", requireAuth, requireRole("ADMIN"), assignDeliveryPartner);
+router.post("/:id/unassign-partner", requireAuth, requireRole("ADMIN"), unassignDeliveryPartner);
 
 export default router;

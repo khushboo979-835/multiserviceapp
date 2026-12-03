@@ -34,47 +34,9 @@ interface InAppAdminPortalModalProps {
   onAddCategory?: (category: any) => void;
 }
 
-const MOCK_PENDING_KYCS = [
-  {
-    id: "kyc_1",
-    providerName: "Mohan Kumar (Certified AC Tech)",
-    phone: "+91 98351 22334",
-    services: "AC Repair & Jet Service",
-    docs: ["Aadhaar Verified", "PAN Verified", "Diploma Certified"],
-    date: "Today, 10:15 AM",
-  },
-  {
-    id: "kyc_2",
-    providerName: "Rahul Sharma (Master Plumber)",
-    phone: "+91 94311 88776",
-    services: "Plumbing & Sanitary Works",
-    docs: ["Aadhaar Verified", "Driving License"],
-    date: "Yesterday",
-  },
-];
+const MOCK_PENDING_KYCS: any[] = [];
 
-const MOCK_WITHDRAWALS: WithdrawalRequest[] = [
-  {
-    id: "wd_1",
-    providerId: "prv_101",
-    providerName: "Mohan Kumar",
-    amount: 3450,
-    payoutMethod: "UPI",
-    upiId: "mohan.ac@okhdfcbank",
-    status: "PENDING",
-    requestedAt: "Today, 09:30 AM",
-  },
-  {
-    id: "wd_2",
-    providerId: "prv_102",
-    providerName: "Rakesh Mobile Doctor",
-    amount: 8200,
-    payoutMethod: "UPI",
-    upiId: "rakesh.repair@ybl",
-    status: "PENDING",
-    requestedAt: "Today, 08:45 AM",
-  },
-];
+const MOCK_WITHDRAWALS: WithdrawalRequest[] = [];
 
 export default function InAppAdminPortalModal({
   visible,
@@ -293,7 +255,7 @@ export default function InAppAdminPortalModal({
                     <Text style={styles.kycName}>{kyc.providerName}</Text>
                     <Text style={styles.kycPhone}>📱 {kyc.phone} • {kyc.services}</Text>
                     <View style={styles.docsRow}>
-                      {kyc.docs.map((doc, idx) => (
+                      {(kyc.docs || []).map((doc: string, idx: number) => (
                         <View key={idx} style={styles.docBadge}>
                           <FileCheck size={12} color="#16a34a" />
                           <Text style={styles.docText}>{doc}</Text>

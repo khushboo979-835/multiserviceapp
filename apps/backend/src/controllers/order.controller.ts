@@ -9,6 +9,16 @@ import { User } from "../models/User";
 import { dispatchNotification } from "../services/notification.service";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
 import { DeliveryPartner } from "../models/DeliveryPartner";
+import { Partner } from "../models/Partner";
+import {
+  assignOrderRiderAtomic,
+  getValidPartnerLocation,
+  isFakeOrDefaultCoordinate,
+  isRecentLocation,
+  releasePartnerSlotAtomic,
+  sendWithdrawalToPartner,
+  unassignJobAtomic,
+} from "../services/partnerDispatch.service";
 import {
   normalizeOrderStatus,
   normalizePhoneLast10,
@@ -300,7 +310,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
             ? [Number(deliveryAddress.longitude), Number(deliveryAddress.latitude)]
             : shop.location?.coordinates?.length === 2
             ? shop.location.coordinates
-            : [86.7381, 25.2425],
+            : [],
         phone: deliveryAddress.phone,
       },
       status: "PLACED",
@@ -525,9 +535,35 @@ export const getOrderById = async (req: AuthenticatedRequest, res: Response) => 
       return res.status(403).json({ success: false, message: "Forbidden: unauthorized to view this order" });
     }
 
+    const orderObj: any = order.toObject ? order.toObject() : { ...order };
+    // Filter driverCoords to only valid recent GPS telemetry
+    const hasRecentOrderGps =
+      orderObj.driverCoords?.latitude &&
+      orderObj.driverCoords?.longitude &&
+      isRecentLocation(orderObj.driverCoords.updatedAt) &&
+      !isFakeOrDefaultCoordinate(orderObj.driverCoords.latitude, orderObj.driverCoords.longitude);
+
+    if (!hasRecentOrderGps) {
+      const pid = orderObj.deliveryInfo?.partnerId || orderObj.assignedPartner?.partnerId;
+      if (pid) {
+        const pDoc = await Partner.findOne({ partnerId: pid }).lean<any>().catch(() => null);
+        const validLoc = getValidPartnerLocation(pDoc, true);
+        orderObj.driverCoords = validLoc
+          ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }
+          : undefined;
+      } else {
+        orderObj.driverCoords = undefined;
+      }
+    }
+
+    // Rider must NEVER see customer's delivery OTP
+    if (!isAdmin && !isOwner && isAssignedRider && orderObj.deliveryInfo) {
+      delete orderObj.deliveryInfo.deliveryOtp;
+    }
+
     return res.status(200).json({
       success: true,
-      order,
+      order: orderObj,
     });
   } catch (error: any) {
     console.error("getOrderById error:", error);
@@ -710,7 +746,10 @@ export const riderOrderResponse = async (req: AuthenticatedRequest, res: Respons
       if (!check.ok) {
         return res.status(check.httpStatus).json({ success: false, message: check.message });
       }
+      const oldRiderId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || "";
+      const oldRiderName = order.deliveryInfo?.partnerName || actor.name;
       order.status = "ADMIN_APPROVED";
+      order.offerStatus = "REJECTED";
       order.assignedPartner = undefined;
       order.deliveryInfo = {
         ...order.deliveryInfo,
@@ -726,7 +765,19 @@ export const riderOrderResponse = async (req: AuthenticatedRequest, res: Respons
         by: actor,
         note: reason ? `Rider declined: ${reason}` : "Rider declined delivery — returned to Admin dispatch.",
       });
+      order.assignmentHistory = order.assignmentHistory || [];
+      order.assignmentHistory.push({
+        partnerId: oldRiderId,
+        partnerName: oldRiderName,
+        action: "REJECTED",
+        reason: reason || "Rider declined",
+        by: actor,
+        at: new Date(),
+      });
       await order.save();
+      if (oldRiderId) {
+        await releasePartnerSlotAtomic(oldRiderId);
+      }
 
       await dispatchNotification({
         io,
@@ -750,18 +801,53 @@ export const riderOrderResponse = async (req: AuthenticatedRequest, res: Respons
       return res.status(200).json({ success: true, message: "Returned to Admin queue for rider reassignment.", order });
     }
 
+    if (order.offerExpiresAt && new Date(order.offerExpiresAt).getTime() < Date.now()) {
+      const expPid = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || "";
+      const expName = order.deliveryInfo?.partnerName || actor.name;
+      order.status = "ADMIN_APPROVED";
+      order.offerStatus = "TIMEOUT";
+      order.assignedPartner = undefined;
+      order.deliveryInfo.partnerId = "";
+      order.deliveryInfo.partnerName = "";
+      order.deliveryInfo.partnerPhone = "";
+      order.deliveryInfo.partnerVehicle = "";
+      order.statusHistory = order.statusHistory || [];
+      order.statusHistory.push({
+        status: "ADMIN_APPROVED",
+        timestamp: new Date(),
+        by: { role: "SYSTEM", id: "offer-timer", name: "Dispatch Timer" },
+        note: `Rider offer to ${expName} expired before acceptance.`,
+      });
+      await order.save();
+      if (expPid) await releasePartnerSlotAtomic(expPid);
+      return res.status(409).json({
+        success: false,
+        message: "Delivery offer expired before acceptance and returned to Admin dispatch queue.",
+      });
+    }
+
     const check = validateOrderTransition(order.status, "RIDER_ACCEPTED");
     if (!check.ok) {
       return res.status(check.httpStatus).json({ success: false, message: check.message });
     }
 
     order.status = "RIDER_ACCEPTED";
+    order.offerStatus = "ACCEPTED";
     order.statusHistory = order.statusHistory || [];
     order.statusHistory.push({
       status: "RIDER_ACCEPTED",
       timestamp: new Date(),
       by: actor,
       note: `${actor.name} accepted delivery assignment.`,
+    });
+    order.assignmentHistory = order.assignmentHistory || [];
+    order.assignmentHistory.push({
+      partnerId: order.deliveryInfo?.partnerId || actor.id,
+      partnerName: actor.name,
+      action: "ACCEPTED",
+      reason: "Rider accepted offer",
+      by: actor,
+      at: new Date(),
     });
     await order.save();
 
@@ -869,8 +955,25 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
         order.cashCollected = true;
         order.paymentStatus = "COMPLETED";
       }
-      // Credit rider trip count + delivery fee ONLY once on transition into DELIVERED
+      // Credit rider trip count + delivery fee + release active slot ONLY once on transition into DELIVERED
       if (prevCanonical !== "DELIVERED" && order.deliveryInfo?.partnerId) {
+        await releasePartnerSlotAtomic(order.deliveryInfo.partnerId, {
+          completed: true,
+          earningsToCredit: 35,
+        });
+        order.assignmentHistory = order.assignmentHistory || [];
+        order.assignmentHistory.push({
+          partnerId: order.deliveryInfo.partnerId,
+          partnerName: order.deliveryInfo.partnerName || "",
+          action: "DELIVERED",
+          reason: note || "Order delivered",
+          by: {
+            role: req.user?.role || "SYSTEM",
+            id: String(req.user?.assignedPartnerId || req.user?.id || ""),
+            name: req.user?.name || order.deliveryInfo.partnerName || "System",
+          },
+          at: new Date(),
+        });
         await DeliveryPartner.findOneAndUpdate(
           { partnerId: order.deliveryInfo.partnerId },
           { $inc: { totalDeliveries: 1, walletBalance: 35 } }
@@ -880,6 +983,16 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
           { $set: { status: "DELIVERED", deliveredAt: new Date(), payoutStatus: "PAID" } }
         ).catch(() => {});
       }
+    } else if (nextStatus === "CANCELLED" && prevCanonical !== "CANCELLED" && order.deliveryInfo?.partnerId) {
+      await releasePartnerSlotAtomic(order.deliveryInfo.partnerId);
+      await sendWithdrawalToPartner({
+        io: req.app.get("io"),
+        partnerId: order.deliveryInfo.partnerId,
+        partnerPhone: order.deliveryInfo.partnerPhone,
+        jobKind: "ORDER",
+        referenceId: order.orderNumber,
+        reason: cancelledReason || reason || "Order cancelled",
+      });
     } else if (nextStatus === "PICKED_UP" || nextStatus === "OUT_FOR_DELIVERY") {
       if (!order.deliveryInfo.pickedUpAt) {
         order.deliveryInfo.pickedUpAt = new Date();
@@ -1005,9 +1118,26 @@ export const verifyDeliveryOtp = async (req: AuthenticatedRequest, res: Response
       },
       note: "Delivery OTP verified and order delivered.",
     });
+    order.assignmentHistory = order.assignmentHistory || [];
+    order.assignmentHistory.push({
+      partnerId: order.deliveryInfo?.partnerId || String(req.user?.assignedPartnerId || ""),
+      partnerName: order.deliveryInfo?.partnerName || req.user?.name || "Delivery Partner",
+      action: "DELIVERED",
+      reason: "Delivery OTP verified",
+      by: {
+        role: req.user?.role || "INISHA_DELIVERY",
+        id: String(req.user?.assignedPartnerId || req.user?.id || order.deliveryInfo?.partnerId || ""),
+        name: req.user?.name || order.deliveryInfo?.partnerName || "Delivery Partner",
+      },
+      at: new Date(),
+    });
     await order.save();
 
     if (order.deliveryInfo?.partnerId) {
+      await releasePartnerSlotAtomic(order.deliveryInfo.partnerId, {
+        completed: true,
+        earningsToCredit: 35,
+      });
       await DeliveryPartner.findOneAndUpdate(
         { partnerId: order.deliveryInfo.partnerId },
         { $inc: { totalDeliveries: 1, walletBalance: 35 } }
@@ -1134,205 +1264,63 @@ export const approveOrder = async (req: AuthenticatedRequest, res: Response) => 
 export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const {
-      partnerId,
-      partnerName,
-      partnerPhone,
-      partnerVehicle,
-      partnerPhoto,
-      partnerRating,
-      promisedDeliveryTime,
-    } = req.body;
+    const { partnerId, partnerPhone, reassign, reason, allowOverride, promisedDeliveryTime } = req.body;
 
     if (!partnerId) {
       return res.status(400).json({ success: false, message: "partnerId is required." });
     }
 
-    const order = await Order.findOne({
-      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
-    });
-
-    if (!order) {
-      return res.status(404).json({ success: false, message: "Order not found" });
-    }
-
-    const currentCanonical = normalizeOrderStatus(order.status);
-    if (["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"].includes(currentCanonical)) {
-      return res.status(409).json({
-        success: false,
-        message: `Cannot assign rider when order is already '${currentCanonical}'.`,
-      });
-    }
-
-    const dp = await DeliveryPartner.findOne({
-      $or: [{ partnerId }, { _id: String(partnerId).match(/^[0-9a-fA-F]{24}$/) ? partnerId : undefined }],
-    });
-    if (!dp) {
-      return res.status(404).json({ success: false, message: "Delivery rider not found in database." });
-    }
-    if (!dp.isVerified || dp.isBlocked) {
-      return res.status(400).json({ success: false, message: "Selected rider is not verified or is blocked." });
-    }
-    if (!dp.isAvailable) {
-      return res.status(400).json({ success: false, message: "Selected rider is currently offline." });
-    }
-
-    // Prevent double assignment: reject if rider already has another live delivery
-    const busyOrder = await Order.findOne({
-      orderId: { $ne: order.orderId },
-      status: { $in: ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"] },
-      $or: [{ "deliveryInfo.partnerId": dp.partnerId }, { "assignedPartner.id": dp.partnerId }],
-    })
-      .select("orderNumber status")
-      .lean<any>();
-    if (busyOrder) {
-      return res.status(409).json({
-        success: false,
-        message: `Rider ${dp.name} is already assigned to active order #${busyOrder.orderNumber} (${busyOrder.status}).`,
-      });
-    }
-
-    const resolvedName = dp.name || partnerName;
-    const resolvedPhone = dp.phone || partnerPhone;
-    const resolvedVehicle = `${dp.vehicleType || "Bike"} (${dp.vehicleNumber || "Verified"})`;
-
-    const generatedDeliveryOtp =
-      order.deliveryInfo?.deliveryOtp && order.deliveryInfo.deliveryOtp.length === 4
-        ? order.deliveryInfo.deliveryOtp
-        : generateOtp4();
-    const generatedPickupOtp =
-      order.deliveryInfo?.pickupOtp && order.deliveryInfo.pickupOtp.length === 4
-        ? order.deliveryInfo.pickupOtp
-        : generateOtp4();
-
-    order.deliveryInfo = {
-      ...order.deliveryInfo,
-      partnerId: dp.partnerId,
-      partnerName: resolvedName,
-      partnerPhone: resolvedPhone,
-      partnerVehicle: partnerVehicle || resolvedVehicle,
-      pickupOtp: generatedPickupOtp,
-      deliveryOtp: generatedDeliveryOtp,
-      assignedAt: new Date(),
-    };
-
-    order.assignedPartner = {
-      id: dp.partnerId,
-      partnerId: dp.partnerId,
-      name: resolvedName,
-      phone: resolvedPhone,
-      vehicleType: dp.vehicleType,
-      vehicleNumber: dp.vehicleNumber,
-      photo: dp.profilePhoto || partnerPhoto || "",
-      photoUrl: dp.profilePhoto || partnerPhoto || "",
-      rating: Number(dp.rating || partnerRating || 5.0),
-    };
-
-    order.status = "RIDER_ASSIGNED";
-    if (promisedDeliveryTime && String(promisedDeliveryTime).trim()) {
-      order.promisedDeliveryTime = String(promisedDeliveryTime).trim();
-      order.estimatedDeliveryTime = String(promisedDeliveryTime).trim();
-    } else {
-      order.estimatedDeliveryTime = "25-30 mins";
-    }
-    order.statusHistory = order.statusHistory || [];
-    order.statusHistory.push({
-      status: "RIDER_ASSIGNED",
-      timestamp: new Date(),
-      by: { role: "ADMIN", id: String(req.user?.id || "admin"), name: req.user?.name || "Super Admin" },
-      note: `Delivery rider ${resolvedName} (${dp.phone}) assigned.`,
-    });
-    await order.save();
-
-    const io = req.app.get("io");
-    const payload = {
-      orderId: order.orderId,
-      orderNumber: order.orderNumber,
-      status: "RIDER_ASSIGNED",
-      assignedPartner: order.assignedPartner,
-      deliveryOtp: generatedDeliveryOtp,
-      estimatedDeliveryTime: order.estimatedDeliveryTime,
-    };
-    emitOrderToRooms(io, order, payload);
-    if (io) {
-      io.to(`partner:${dp.partnerId}`).emit("partner:job-assigned", {
-        kind: "ORDER",
-        orderId: order.orderId,
-        orderNumber: order.orderNumber,
-        shopName: order.shopName,
-        customerName: order.customerName,
-        customerPhone: order.customerPhone,
-        address: order.deliveryAddress?.street,
-        paymentMethod: order.paymentMethod,
-        amount: order.pricing?.total,
-        riderEarning: 35,
-      });
-    }
-    await dispatchNotification({
-      io,
-      kind: "ORDER",
-      recipientRole: "PARTNER",
-      recipientId: dp.partnerId,
-      recipientPhone: resolvedPhone,
-      type: "ORDER_ASSIGNED",
-      title: "New Delivery Order Assigned!",
-      message: `Order #${order.orderNumber} from ${order.shopName} assigned to you.`,
-      referenceId: order.orderNumber,
-      entityId: order.orderId,
-      link: `/(provider)/(tabs)`,
-      customerName: order.customerName,
-      customerPhone: order.customerPhone,
-      amount: order.pricing?.total || 0,
-      socketEvent: "partner:job-assigned",
-      socketPayload: payload,
-    });
-    await dispatchNotification({
-      io,
-      kind: "ORDER",
-      recipientRole: "CUSTOMER",
-      recipientId: String(order.userId || order.customerId),
-      recipientPhone: order.customerPhone,
-      type: "ORDER_ASSIGNED",
-      title: "Delivery Rider Assigned",
-      message: `${resolvedName} is assigned to deliver order #${order.orderNumber}.`,
-      referenceId: order.orderNumber,
-      entityId: order.orderId,
-      link: `/(customer)/track-order/${order.orderId}`,
-      customerName: order.customerName,
-      customerPhone: order.customerPhone,
-      amount: order.pricing?.total || 0,
-      socketEvent: "order:status-changed",
-      socketPayload: payload,
-    });
-
-    const shopDoc = await Shop.findOne({ shopId: order.shopId }).select("location").lean<any>();
-    const shopCoords =
-      shopDoc?.location?.coordinates?.length === 2 ? shopDoc.location.coordinates : [85.1376, 25.5941];
-
-    await Delivery.findOneAndUpdate(
-      { orderId: order.orderId },
-      {
-        deliveryId: `del_${order.orderId}`,
-        orderId: order.orderId,
-        shopId: order.shopId,
-        partnerId: dp.partnerId,
-        partnerName: resolvedName,
-        partnerPhone: resolvedPhone,
-        deliveryModel: order.deliveryInfo.deliveryModel,
-        status: "ASSIGNED",
-        pickupCoords: shopCoords,
-        dropCoords: order.deliveryAddress.coordinates?.length === 2 ? order.deliveryAddress.coordinates : shopCoords,
-        pickupOtp: generatedPickupOtp,
-        deliveryOtp: generatedDeliveryOtp,
-        deliveryFeeEarned: 35,
+    const result = await assignOrderRiderAtomic({
+      orderIdParam: id,
+      partnerIdInput: String(partnerId),
+      partnerPhone: partnerPhone ? String(partnerPhone) : undefined,
+      reassign: Boolean(reassign),
+      reason: reason ? String(reason) : undefined,
+      allowOverride: Boolean(allowOverride),
+      promisedDeliveryTime: promisedDeliveryTime ? String(promisedDeliveryTime) : undefined,
+      actor: {
+        role: "ADMIN",
+        id: String(req.user?.id || "admin"),
+        name: req.user?.name || "Super Admin",
       },
-      { upsert: true, new: true }
-    );
+      io: req.app.get("io"),
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
+
+    const { order, partner } = result;
+    const shopDoc = await Shop.findOne({ shopId: order.shopId }).select("location").lean<any>().catch(() => null);
+    const shopCoords = shopDoc?.location?.coordinates?.length === 2 ? shopDoc.location.coordinates : undefined;
+    const dropCoords = order.deliveryAddress?.coordinates?.length === 2 ? order.deliveryAddress.coordinates : shopCoords;
+
+    if (shopCoords && dropCoords) {
+      await Delivery.findOneAndUpdate(
+        { orderId: order.orderId },
+        {
+          deliveryId: `del_${order.orderId}`,
+          orderId: order.orderId,
+          shopId: order.shopId,
+          partnerId: partner.partnerId,
+          partnerName: partner.name,
+          partnerPhone: partner.formattedPhone || `+91${partner.phone}`,
+          deliveryModel: order.deliveryInfo?.deliveryModel || "INISHA_DELIVERY",
+          status: "ASSIGNED",
+          pickupCoords: shopCoords,
+          dropCoords,
+          pickupOtp: order.deliveryInfo?.pickupOtp || "",
+          deliveryOtp: order.deliveryInfo?.deliveryOtp || "",
+          deliveryFeeEarned: 35,
+        },
+        { upsert: true, new: true }
+      ).catch(() => {});
+    }
 
     return res.status(200).json({
       success: true,
       message: "Delivery rider assigned successfully.",
-      deliveryOtp: generatedDeliveryOtp,
+      offerExpiresAt: order.offerExpiresAt,
       order,
     });
   } catch (error: any) {
@@ -1342,6 +1330,37 @@ export const assignDeliveryPartner = async (req: AuthenticatedRequest, res: Resp
       message: "Failed to assign delivery partner",
       error: error?.message,
     });
+  }
+};
+
+/**
+ * POST /api/orders/:id/unassign-partner
+ */
+export const unassignDeliveryPartner = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const reason = String(req.body?.reason || "Unassigned by Admin dispatch").trim();
+    const result = await unassignJobAtomic({
+      kind: "ORDER",
+      idParam: id,
+      reason,
+      actor: {
+        role: "ADMIN",
+        id: String(req.user?.id || "admin"),
+        name: req.user?.name || "Super Admin",
+      },
+      io: req.app.get("io"),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Rider unassigned and order returned to dispatch queue.",
+      order: result.doc,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to unassign rider" });
   }
 };
 
@@ -1385,7 +1404,10 @@ export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
+    const oldPartnerId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || "";
+    const oldPartnerPhone = order.deliveryInfo?.partnerPhone || order.assignedPartner?.phone || "";
     order.status = "CANCELLED";
+    order.offerStatus = "NONE";
     order.cancelledReason = reason;
     order.statusHistory = order.statusHistory || [];
     order.statusHistory.push({
@@ -1398,7 +1420,33 @@ export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
       },
       note: reason,
     });
+    if (oldPartnerId) {
+      order.assignmentHistory = order.assignmentHistory || [];
+      order.assignmentHistory.push({
+        partnerId: oldPartnerId,
+        partnerName: order.deliveryInfo?.partnerName || "",
+        action: "CANCELLED",
+        reason,
+        by: {
+          role: req.user?.role || "CUSTOMER",
+          id: rawUserId,
+          name: isAdmin ? "Admin" : order.customerName || "Customer",
+        },
+        at: new Date(),
+      });
+    }
     await order.save();
+    if (oldPartnerId) {
+      await releasePartnerSlotAtomic(oldPartnerId);
+      await sendWithdrawalToPartner({
+        io: req.app.get("io"),
+        partnerId: oldPartnerId,
+        partnerPhone: oldPartnerPhone,
+        jobKind: "ORDER",
+        referenceId: order.orderNumber,
+        reason: `Order cancelled: ${reason}`,
+      });
+    }
 
     const io = req.app.get("io");
     const cancelPayload = {
@@ -1486,22 +1534,44 @@ export const updateOrderTelemetry = async (req: AuthenticatedRequest, res: Respo
         message: "Forbidden: only the assigned delivery partner can stream location for this order.",
       });
     }
+    const activeStates = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"];
+    if (!activeStates.includes(String(order.status || "").toUpperCase())) {
+      return res.status(409).json({
+        success: false,
+        message: `GPS tracking is allowed only while delivery is active (current: ${order.status}).`,
+      });
+    }
 
     const now = Date.now();
     const lastDbUpdate = order.driverCoords?.updatedAt ? new Date(order.driverCoords.updatedAt).getTime() : 0;
     const coords = { latitude, longitude, heading, updatedAt: new Date(now) };
 
+    const partnerId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || order.assignedPartner?.id;
+    if (partnerId) {
+      await Partner.updateOne(
+        { partnerId },
+        {
+          $set: {
+            currentLocation: {
+              type: "Point",
+              coordinates: [longitude, latitude],
+              updatedAt: new Date(now),
+            },
+          },
+        }
+      ).catch(() => {});
+    }
+
     if (now - lastDbUpdate >= 4000) {
       order.driverCoords = coords;
       await order.save();
 
-      const partnerId = order.deliveryInfo?.partnerId || order.assignedPartner?.partnerId || order.assignedPartner?.id;
       if (partnerId) {
         await DeliveryPartner.updateOne(
           { partnerId },
           {
             $set: {
-              currentLocation: { type: "Point", coordinates: [longitude, latitude] },
+              currentLocation: { type: "Point", coordinates: [longitude, latitude], updatedAt: new Date(now) },
             },
           }
         ).catch(() => {});

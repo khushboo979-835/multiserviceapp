@@ -24,26 +24,43 @@ export default function ProviderOrdersScreen() {
   const [otpError, setOtpError] = useState("");
   const [loading, setLoading] = useState(false);
   const [activeDelivery, setActiveDelivery] = useState<any | null>(null);
+  const [allActiveDeliveries, setAllActiveDeliveries] = useState<any[]>([]);
+  const [allActiveBookings, setAllActiveBookings] = useState<any[]>([]);
   const [unifiedHistory, setUnifiedHistory] = useState<any[]>([]);
 
   const syncPartnerOrders = useCallback(async () => {
     try {
-      const res = await apiClient.get("/partner/me");
-      if (res.data?.success) {
-        setActiveDelivery(res.data.activeDelivery || null);
-        if (Array.isArray(res.data.history)) {
-          setUnifiedHistory(res.data.history);
-        }
-        if (res.data.activeBooking && !activeBooking) {
-          const b = res.data.activeBooking;
-          setActiveBooking({
-            ...b,
-            id: b.bookingId || b._id,
-          });
-        }
+      const [meRes, jobsRes] = await Promise.all([
+        apiClient.get("/partner/me").catch(() => null),
+        apiClient.get("/partner/jobs?status=all").catch(() => null),
+      ]);
+      const data = jobsRes?.data?.success ? jobsRes.data : meRes?.data?.success ? meRes.data : null;
+      if (!data) return;
+
+      const jobs = Array.isArray(data.activeJobs) ? data.activeJobs : [];
+      const offers = Array.isArray(data.offeredJobs) ? data.offeredJobs : [];
+      const combinedOrders = [...jobs, ...offers].filter((j) => j.kind === "ORDER");
+      const combinedBookings = [...jobs, ...offers].filter((j) => j.kind === "BOOKING");
+
+      setAllActiveDeliveries(combinedOrders);
+      setAllActiveBookings(combinedBookings);
+      setActiveDelivery(combinedOrders[0] || meRes?.data?.activeDelivery || null);
+
+      if (combinedBookings[0]) {
+        const b = combinedBookings[0];
+        setActiveBooking({ ...b, id: b.bookingId || b._id });
+      } else if (meRes?.data?.activeBooking) {
+        const b = meRes.data.activeBooking;
+        setActiveBooking({ ...b, id: b.bookingId || b._id });
+      } else {
+        setActiveBooking(null);
+      }
+
+      if (Array.isArray(meRes?.data?.history)) {
+        setUnifiedHistory(meRes.data.history);
       }
     } catch {}
-  }, [activeBooking, setActiveBooking]);
+  }, [setActiveBooking]);
 
   useEffect(() => {
     syncPartnerOrders();
@@ -194,6 +211,7 @@ export default function ProviderOrdersScreen() {
 
         setBookingHistory([updatedBooking, ...bookingHistory]);
         setActiveBooking(null);
+        await syncPartnerOrders();
         Alert.alert(
           "Job Completed!",
           cashCollected
@@ -381,15 +399,42 @@ export default function ProviderOrdersScreen() {
           <Truck size={18} color="#2563eb" />
           <View style={{ marginLeft: 10, flex: 1 }}>
             <Text style={styles.addressLabel}>PICKUP SHOP</Text>
-            <Text style={styles.addressValue}>{activeDelivery.shopName}</Text>
+            <Text style={styles.addressValue}>{activeDelivery.pickupShop?.name || activeDelivery.shopName}</Text>
+            {activeDelivery.pickupShop?.address ? (
+              <Text style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>{activeDelivery.pickupShop.address}</Text>
+            ) : null}
           </View>
+          {activeDelivery.pickupShop?.phone ? (
+            <TouchableOpacity
+              onPress={() => Linking.openURL(`tel:${activeDelivery.pickupShop.phone}`)}
+              style={{ paddingHorizontal: 8, paddingVertical: 6, backgroundColor: "#eff6ff", borderRadius: 8 }}
+            >
+              <Phone size={14} color="#2563eb" />
+            </TouchableOpacity>
+          ) : null}
         </View>
+
+        {Array.isArray(activeDelivery.items) && activeDelivery.items.length > 0 && (
+          <View style={{ backgroundColor: "#f8fafc", borderRadius: 12, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: "#e2e8f0" }}>
+            <Text style={[styles.addressLabel, { marginBottom: 4 }]}>ORDER ITEMS ({activeDelivery.items.length})</Text>
+            {activeDelivery.items.map((it: any, idx: number) => (
+              <Text key={idx} style={{ fontSize: 12, fontWeight: "700", color: "#334155", marginBottom: 2 }}>
+                • {it.quantity || 1}x {it.name} {it.variant ? `(${it.variant})` : ""}
+              </Text>
+            ))}
+          </View>
+        )}
 
         <View style={styles.addressBox}>
           <MapPin size={18} color="#ef4444" />
           <View style={{ marginLeft: 10, flex: 1 }}>
             <Text style={styles.addressLabel}>DROP LOCATION • {activeDelivery.customerName}</Text>
-            <Text style={styles.addressValue}>{dropStreet}, {dropCity}</Text>
+            <Text style={styles.addressValue}>
+              {activeDelivery.dropLocation?.address || `${dropStreet}${dropCity ? `, ${dropCity}` : ""}`}
+            </Text>
+            {activeDelivery.orderNotes ? (
+              <Text style={{ fontSize: 11, color: "#b45309", marginTop: 2 }}>Note: {activeDelivery.orderNotes}</Text>
+            ) : null}
           </View>
         </View>
 
@@ -403,14 +448,31 @@ export default function ProviderOrdersScreen() {
               <Text style={{ fontWeight: "800", fontSize: 12, color: "#0f172a" }}>Call Customer</Text>
             </TouchableOpacity>
           ) : null}
+          {activeDelivery.pickupShop?.latitude && activeDelivery.pickupShop?.longitude ? (
+            <TouchableOpacity
+              onPress={() =>
+                Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${activeDelivery.pickupShop.latitude},${activeDelivery.pickupShop.longitude}`)
+              }
+              style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#f0fdf4", paddingVertical: 10, borderRadius: 12 }}
+            >
+              <Navigation size={15} color="#16a34a" />
+              <Text style={{ fontWeight: "800", fontSize: 12, color: "#16a34a" }}>Pickup Map</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
-            onPress={() =>
-              Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${dropStreet} ${dropCity}`)}`)
-            }
+            onPress={() => {
+              const dLat = activeDelivery.dropLocation?.latitude;
+              const dLng = activeDelivery.dropLocation?.longitude;
+              const url =
+                dLat && dLng
+                  ? `https://www.google.com/maps/dir/?api=1&destination=${dLat},${dLng}`
+                  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${dropStreet} ${dropCity}`)}`;
+              Linking.openURL(url);
+            }}
             style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#eff6ff", paddingVertical: 10, borderRadius: 12 }}
           >
             <Navigation size={15} color="#2563eb" />
-            <Text style={{ fontWeight: "800", fontSize: 12, color: "#2563eb" }}>Navigate</Text>
+            <Text style={{ fontWeight: "800", fontSize: 12, color: "#2563eb" }}>Drop Map</Text>
           </TouchableOpacity>
         </View>
 
@@ -502,8 +564,8 @@ export default function ProviderOrdersScreen() {
         {/* Header */}
         <View style={styles.cardHeader}>
           <View>
-            <Text style={styles.orderType}>Doorstep Service Order</Text>
-            <Text style={styles.orderId}>Booking ID: #{id.slice(-6)}</Text>
+            <Text style={styles.orderType}>{(activeBooking as any).readableTitle || (activeBooking as any).serviceTitle || "Doorstep Service Order"}</Text>
+            <Text style={styles.orderId}>Booking ID: {(activeBooking as any).bookingId || `#${id.slice(-6)}`}</Text>
           </View>
           <View style={styles.statusBadge}>
             <Text style={styles.statusText}>{status.replace(/_/g, " ")}</Text>
@@ -518,30 +580,67 @@ export default function ProviderOrdersScreen() {
             </View>
             <View>
               <Text style={styles.custName}>{customerName || "Customer"}</Text>
-              {customerPhone ? <Text style={styles.custPhone}>{customerPhone}</Text> : null}
+              {customerPhone ? (
+                <TouchableOpacity onPress={() => Linking.openURL(`tel:${customerPhone}`)}>
+                  <Text style={[styles.custPhone, { color: "#2563eb", textDecorationLine: "underline" }]}>
+                    📞 {customerPhone} (Tap to call)
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
-          <TouchableOpacity onPress={() => setChatVisible(true)} style={styles.chatBtn}>
-            <MessageSquare size={16} color="#ffffff" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => {
+                const lat = Number(selectedAddress?.latitude);
+                const lng = Number(selectedAddress?.longitude);
+                const url =
+                  lat && lng
+                    ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+                    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(selectedAddress?.formattedAddress || "")}`;
+                Linking.openURL(url);
+              }}
+              style={[styles.chatBtn, { backgroundColor: "#2563eb" }]}
+            >
+              <Navigation size={16} color="#ffffff" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setChatVisible(true)} style={styles.chatBtn}>
+              <MessageSquare size={16} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Address */}
+        {/* Address & Live Distance */}
         <View style={styles.addressBox}>
           <MapPin size={18} color="#ef4444" />
           <View style={{ marginLeft: 10, flex: 1 }}>
             <Text style={styles.addressLabel}>CUSTOMER LOCATION</Text>
             <Text style={styles.addressValue}>{selectedAddress.formattedAddress}</Text>
+            {selectedAddress.landmark ? (
+              <Text style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>Landmark: {selectedAddress.landmark}</Text>
+            ) : null}
+            {(activeBooking as any).liveDistanceKm != null ? (
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#16a34a", marginTop: 2 }}>
+                📍 {(activeBooking as any).liveDistanceKm} km away from your GPS
+              </Text>
+            ) : null}
           </View>
         </View>
 
-        {/* Timing and Payout */}
+        {/* Timing, Payment Mode and Payout */}
         <View style={styles.payoutStrip}>
           <View style={styles.timeTag}>
             <Clock size={16} color="#ef4444" />
-            <Text style={styles.timeTagText}>{scheduledTime}</Text>
+            <Text style={styles.timeTagText}>
+              {(activeBooking as any).scheduledDate || "Today"} • {scheduledTime}
+            </Text>
           </View>
-          <Text style={styles.payoutValue}>Your Payout: ₹{pricing.providerEarnings}</Text>
+          <Text style={styles.payoutValue}>
+            Your Payout: ₹{pricing.providerEarnings} •{" "}
+            {activeBooking?.paymentMethod === "UPI" && activeBooking?.paymentStatus === "SUCCESS"
+              ? "UPI Paid"
+              : `Collect ₹${pricing.finalAmount}`}
+          </Text>
         </View>
 
         {/* Action Button Workflow */}
@@ -664,6 +763,55 @@ export default function ProviderOrdersScreen() {
       {/* Tab Content */}
       {activeTab === "ACTIVE" ? (
         <ScrollView showsVerticalScrollIndicator={false}>
+          {(allActiveDeliveries.length > 1 || allActiveBookings.length > 1) && (
+            <View style={{ marginBottom: 12 }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#475569", marginBottom: 6 }}>
+                ACTIVE QUEUE ({allActiveDeliveries.length + allActiveBookings.length} JOBS)
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {allActiveDeliveries.map((del, idx) => {
+                  const sel = (activeDelivery?.orderNumber || activeDelivery?._id) === (del.orderNumber || del._id);
+                  return (
+                    <TouchableOpacity
+                      key={del.orderNumber || idx}
+                      onPress={() => setActiveDelivery(del)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 12,
+                        marginRight: 8,
+                        backgroundColor: sel ? "#0f172a" : "#f1f5f9",
+                      }}
+                    >
+                      <Text style={{ color: sel ? "#fff" : "#334155", fontWeight: "800", fontSize: 11 }}>
+                        {idx === 0 ? "▶ " : ""}{del.orderNumber} ({del.status})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+                {allActiveBookings.map((bk, idx) => {
+                  const sel = activeBooking?.id === (bk.bookingId || bk._id);
+                  return (
+                    <TouchableOpacity
+                      key={bk.bookingId || idx}
+                      onPress={() => setActiveBooking({ ...bk, id: bk.bookingId || bk._id })}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 12,
+                        marginRight: 8,
+                        backgroundColor: sel ? "#ef4444" : "#f1f5f9",
+                      }}
+                    >
+                      <Text style={{ color: sel ? "#fff" : "#334155", fontWeight: "800", fontSize: 11 }}>
+                        {idx === 0 ? "▶ " : ""}{bk.bookingId} ({bk.status})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
           {renderActiveDelivery()}
           {activeBooking ? renderActiveBooking() : !activeDelivery ? renderActiveBooking() : null}
         </ScrollView>

@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Modal,
+  TextInput,
   ActivityIndicator,
   StyleSheet,
   Vibration,
@@ -50,20 +51,27 @@ export default function ProviderDashboardScreen() {
 
   const [incomingBooking, setIncomingBooking] = useState<Partial<Booking> | null>(null);
   const [incomingDelivery, setIncomingDelivery] = useState<any | null>(null);
+  const [offeredJobsList, setOfferedJobsList] = useState<any[]>([]);
+  const [activeJobsList, setActiveJobsList] = useState<any[]>([]);
+  const [rejectReasonInput, setRejectReasonInput] = useState("");
   const [liveStats, setLiveStats] = useState<{
     walletBalance: number;
     todayEarnings: number;
     totalTrips: number;
     rating: number;
+    activeJobCount: number;
+    maxActiveJobs: number;
     isRider: boolean;
   }>({
     walletBalance: providerProfile?.walletBalance ?? 0,
     todayEarnings: 0,
     totalTrips: 0,
     rating: providerProfile?.averageRating ?? 5.0,
+    activeJobCount: 0,
+    maxActiveJobs: 1,
     isRider: user?.role === "INISHA_DELIVERY" || user?.role === "SHOP_DELIVERY",
   });
-  const [countdown, setCountdown] = useState(30);
+  const [countdown, setCountdown] = useState(90);
   const [showIncoming, setShowIncoming] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -75,15 +83,22 @@ export default function ProviderDashboardScreen() {
 
   const syncPartnerOverview = async () => {
     try {
-      const res = await apiClient.get("/partner/me");
-      if (!res.data?.success) return;
-      const p = res.data.partner || {};
+      const [meRes, jobsRes] = await Promise.all([
+        apiClient.get("/partner/me").catch(() => null),
+        apiClient.get("/partner/jobs?status=all").catch(() => null),
+      ]);
+      const data = meRes?.data?.success ? meRes.data : jobsRes?.data?.success ? jobsRes.data : null;
+      if (!data) return;
+
+      const p = data.partner || {};
       setLiveStats({
         walletBalance: Number(p.walletBalance ?? 0),
         todayEarnings: Number(p.todayEarnings ?? 0),
         totalTrips: Number(p.totalTrips ?? 0),
         rating: Number(p.rating ?? 5.0),
-        isRider: Boolean(res.data.isRider),
+        activeJobCount: Number(p.activeJobCount ?? 0),
+        maxActiveJobs: Number(p.maxActiveJobs ?? (data.isRider ? 3 : 1)),
+        isRider: Boolean(data.isRider ?? p.type === "DELIVERY_RIDER"),
       });
       setAvailability(Boolean(p.isOnline));
       updateProviderProfile({
@@ -92,70 +107,105 @@ export default function ProviderDashboardScreen() {
         isAvailable: Boolean(p.isOnline),
       });
 
-      const srvBooking = res.data.activeBooking;
-      if (srvBooking) {
-        if (String(srvBooking.status).toUpperCase() === "ASSIGNED") {
-          setIncomingBooking({ ...srvBooking, id: srvBooking.bookingId || srvBooking._id });
+      const srvOffers = Array.isArray(jobsRes?.data?.offeredJobs)
+        ? jobsRes.data.offeredJobs
+        : Array.isArray(data.offeredJobs)
+        ? data.offeredJobs
+        : [];
+      const srvActive = Array.isArray(jobsRes?.data?.activeJobs)
+        ? jobsRes.data.activeJobs
+        : Array.isArray(data.activeJobs)
+        ? data.activeJobs
+        : [];
+      setOfferedJobsList(srvOffers);
+      setActiveJobsList(srvActive);
+
+      const firstOffer = srvOffers[0];
+      if (firstOffer) {
+        const rem = firstOffer.remainingOfferSeconds ?? 90;
+        setCountdown(Math.max(1, rem));
+        if (firstOffer.kind === "ORDER") {
+          setIncomingDelivery(firstOffer);
+          setIncomingBooking(null);
+        } else {
+          setIncomingBooking({ ...firstOffer, id: firstOffer.bookingId || firstOffer._id });
           setIncomingDelivery(null);
-          setCountdown(30);
-          setShowIncoming(true);
-        } else if (!activeBooking) {
+        }
+        setShowIncoming(true);
+      } else {
+        const srvBooking = data.activeBooking;
+        if (srvBooking && !["ASSIGNED", "COMPLETED", "CANCELLED"].includes(String(srvBooking.status).toUpperCase())) {
           setActiveBooking({ ...srvBooking, id: srvBooking.bookingId || srvBooking._id });
         }
-      }
-
-      const srvDelivery = res.data.activeDelivery;
-      if (srvDelivery && String(srvDelivery.status).toUpperCase() === "RIDER_ASSIGNED") {
-        setIncomingDelivery(srvDelivery);
-        setIncomingBooking(null);
-        setCountdown(30);
-        setShowIncoming(true);
       }
     } catch {}
   };
 
   useEffect(() => {
     syncPartnerOverview();
+    const timer = setInterval(syncPartnerOverview, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   const handleToggleOnline = async (nextOnline: boolean) => {
     setAvailability(nextOnline);
     try {
       await apiClient.put("/partner/availability", { isOnline: nextOnline });
-    } catch {
+    } catch (err: any) {
+      if (err?.response?.status === 409 && err?.response?.data?.code === "ACTIVE_JOBS_EXIST") {
+        setAvailability(!nextOnline);
+        Alert.alert(
+          "Active Jobs Running",
+          err.response.data.message || "Complete active jobs before going offline.",
+          [
+            { text: "Stay Online", style: "cancel" },
+            {
+              text: "Go Offline Anyway",
+              style: "destructive",
+              onPress: async () => {
+                try {
+                  await apiClient.put("/partner/availability", {
+                    isOnline: false,
+                    confirmActiveOffline: true,
+                  });
+                  setAvailability(false);
+                } catch {}
+              },
+            },
+          ]
+        );
+        return;
+      }
       setAvailability(!nextOnline);
       Alert.alert("Sync Error", "Could not update Online/Offline duty status.");
     }
   };
 
   const checkPendingDispatches = async () => {
+    await syncPartnerOverview();
     try {
-      const res = await apiClient.get("/partner/me");
-      if (res.data?.success) {
-        const srvDelivery = res.data.activeDelivery;
-        const srvBooking = res.data.activeBooking;
-        if (srvDelivery && String(srvDelivery.status).toUpperCase() === "RIDER_ASSIGNED") {
-          setIncomingDelivery(srvDelivery);
+      const res = await apiClient.get("/partner/jobs?status=offered");
+      const offers = res.data?.offeredJobs || [];
+      if (offers.length > 0) {
+        const first = offers[0];
+        setCountdown(Math.max(1, first.remainingOfferSeconds ?? 90));
+        if (first.kind === "ORDER") {
+          setIncomingDelivery(first);
           setIncomingBooking(null);
-          setCountdown(30);
-          setShowIncoming(true);
-          return;
-        }
-        if (srvBooking && String(srvBooking.status).toUpperCase() === "ASSIGNED") {
-          setIncomingBooking({ ...srvBooking, id: srvBooking.bookingId || srvBooking._id });
+        } else {
+          setIncomingBooking({ ...first, id: first.bookingId || first._id });
           setIncomingDelivery(null);
-          setCountdown(30);
-          setShowIncoming(true);
-          return;
         }
+        setShowIncoming(true);
+        return;
       }
-      Alert.alert("Dispatches Up To Date", "No new job or delivery dispatches pending acceptance right now.");
+      Alert.alert("Dispatches Up To Date", "No new job or delivery offers pending acceptance right now.");
     } catch {
       Alert.alert("Sync Notice", "Could not fetch dispatches right now.");
     }
   };
 
-  // 1. Authenticated Socket.io Listeners for Partner & Rider Dispatch (MongoDB + Socket only)
+  // 1. Authenticated Socket.io Listeners for Partner & Rider Dispatch (exclusive partner:<id> room)
   useEffect(() => {
     let socketClient: any = null;
 
@@ -170,37 +220,51 @@ export default function ProviderDashboardScreen() {
       });
 
       const handleDispatchEvent = (jobData: any) => {
-        if (!isAvailable || activeBooking || !jobData) return;
+        if (!jobData) return;
         try {
           Vibration.vibrate([0, 400, 200, 400, 200, 600]);
         } catch {}
 
-        sendNewJobDispatchNotification(
-          jobData?.bookingId || jobData?.id || "DISPATCH",
-          jobData?.serviceTitle || jobData?.serviceName || "New Doorstep Service",
-          Number(jobData?.pricing?.providerEarnings ?? jobData?.amount ?? 0)
-        ).catch(() => {});
-
-        setIncomingBooking({
-          ...jobData,
-          id: jobData.bookingId || jobData._id || jobData.id,
-        });
-        setCountdown(30);
+        if (jobData.kind === "ORDER" || jobData.orderNumber || jobData.orderId) {
+          sendNewJobDispatchNotification(
+            jobData.orderNumber || jobData.orderId || "ORDER",
+            `Delivery: ${jobData.shopName || "Order"}`,
+            Number(jobData.riderEarning ?? 35)
+          ).catch(() => {});
+          setIncomingDelivery(jobData);
+          setIncomingBooking(null);
+        } else {
+          sendNewJobDispatchNotification(
+            jobData?.bookingId || jobData?.id || "DISPATCH",
+            jobData?.serviceTitle || jobData?.serviceName || "New Doorstep Service",
+            Number(jobData?.pricing?.providerEarnings ?? jobData?.earnings ?? 0)
+          ).catch(() => {});
+          setIncomingBooking({
+            ...jobData,
+            id: jobData.bookingId || jobData._id || jobData.id,
+          });
+          setIncomingDelivery(null);
+        }
+        setCountdown(Number(jobData.timeoutSeconds || 90));
         setShowIncoming(true);
+        syncPartnerOverview();
       };
 
+      socketClient.on("partner:job-assigned", handleDispatchEvent);
       socketClient.on("job:dispatch", handleDispatchEvent);
       socketClient.on("partner:booking:assigned", handleDispatchEvent);
       socketClient.on("booking:assigned", handleDispatchEvent);
-      socketClient.on("order:assigned", (orderData: any) => {
-        if (!isAvailable || !orderData) return;
-        try {
-          Vibration.vibrate([0, 400, 200, 400]);
-        } catch {}
-        setIncomingDelivery(orderData);
+      socketClient.on("order:assigned", (orderData: any) => handleDispatchEvent({ ...orderData, kind: "ORDER" }));
+
+      socketClient.on("partner:job-withdrawn", (wData: any) => {
+        setShowIncoming(false);
         setIncomingBooking(null);
-        setCountdown(30);
-        setShowIncoming(true);
+        setIncomingDelivery(null);
+        syncPartnerOverview();
+        Alert.alert(
+          "Job Withdrawn",
+          wData?.reason ? `Job #${wData.referenceId || ""} was withdrawn: ${wData.reason}` : "Job offer was withdrawn."
+        );
       });
     } catch {}
 
@@ -209,7 +273,7 @@ export default function ProviderDashboardScreen() {
         socketClient?.disconnect();
       } catch {}
     };
-  }, [isAvailable, providerProfile, user, token, activeBooking]);
+  }, [isAvailable, providerProfile, user, token]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -289,18 +353,21 @@ export default function ProviderDashboardScreen() {
   };
 
   const handleReject = async () => {
+    const rejectReason = rejectReasonInput.trim() || "Declined by partner";
     if (incomingDelivery) {
       const orderId = incomingDelivery.orderNumber || incomingDelivery.orderId || incomingDelivery._id;
       if (orderId) {
         await apiClient
           .put(`/orders/${encodeURIComponent(String(orderId))}/rider-response`, {
             action: "REJECT",
-            reason: "Declined by rider",
+            reason: rejectReason,
           })
           .catch(() => {});
       }
       setShowIncoming(false);
       setIncomingDelivery(null);
+      setRejectReasonInput("");
+      await syncPartnerOverview();
       return;
     }
 
@@ -309,12 +376,14 @@ export default function ProviderDashboardScreen() {
       await apiClient
         .post(`/bookings/${encodeURIComponent(String(targetId))}/partner-response`, {
           action: "REJECT",
-          reason: "Declined by partner",
+          reason: rejectReason,
         })
         .catch(() => {});
     }
     setShowIncoming(false);
     setIncomingBooking(null);
+    setRejectReasonInput("");
+    await syncPartnerOverview();
   };
 
   return (
@@ -404,6 +473,74 @@ export default function ProviderDashboardScreen() {
             </View>
           </View>
         </View>
+
+        {/* New Offers & Active Jobs Queue Summary */}
+        {offeredJobsList.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text style={styles.sectionHeaderTitle}>New Offers ({offeredJobsList.length})</Text>
+            {offeredJobsList.map((offer: any, idx: number) => (
+              <TouchableOpacity
+                key={offer.id || idx}
+                onPress={() => {
+                  setCountdown(Math.max(1, offer.remainingOfferSeconds ?? 90));
+                  if (offer.kind === "ORDER") {
+                    setIncomingDelivery(offer);
+                    setIncomingBooking(null);
+                  } else {
+                    setIncomingBooking({ ...offer, id: offer.bookingId || offer._id });
+                    setIncomingDelivery(null);
+                  }
+                  setShowIncoming(true);
+                }}
+                style={{
+                  backgroundColor: "#fffbeb",
+                  borderWidth: 1.5,
+                  borderColor: "#fcd34d",
+                  borderRadius: 16,
+                  padding: 14,
+                  marginBottom: 8,
+                }}
+              >
+                <Text style={{ fontWeight: "900", color: "#92400e", fontSize: 13 }}>
+                  {offer.kind === "ORDER" ? `Delivery #${offer.orderNumber} (${offer.shopName})` : `${offer.readableTitle || offer.serviceTitle} (#${offer.bookingId})`}
+                </Text>
+                <Text style={{ fontSize: 11, color: "#78350f", marginTop: 3 }}>
+                  Tap to review pickup/drop & Accept ({offer.remainingOfferSeconds ?? 90}s left)
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {activeJobsList.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text style={styles.sectionHeaderTitle}>
+              Active Jobs ({activeJobsList.length}/{liveStats.maxActiveJobs})
+            </Text>
+            {activeJobsList.map((job: any, idx: number) => (
+              <TouchableOpacity
+                key={job.id || idx}
+                onPress={() => router.push("/(provider)/(tabs)/orders")}
+                style={{
+                  backgroundColor: idx === 0 ? "#f0fdf4" : "#f8fafc",
+                  borderWidth: 1.5,
+                  borderColor: idx === 0 ? "#86efac" : "#e2e8f0",
+                  borderRadius: 16,
+                  padding: 14,
+                  marginBottom: 8,
+                }}
+              >
+                <Text style={{ fontWeight: "900", color: "#0f172a", fontSize: 13 }}>
+                  {idx === 0 ? "▶ CURRENT: " : `#${idx + 1} QUEUED: `}
+                  {job.kind === "ORDER" ? `Order #${job.orderNumber} (${job.shopName})` : `${job.readableTitle || job.serviceTitle} (#${job.bookingId})`}
+                </Text>
+                <Text style={{ fontSize: 11, color: "#475569", marginTop: 3 }}>
+                  {job.customerName} • Status: {String(job.status || "").replace(/_/g, " ")}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
 
         {/* Quick Operational Management Grid */}
         <Text style={styles.sectionHeaderTitle}>Operational Tools & Services</Text>
@@ -555,6 +692,24 @@ export default function ProviderDashboardScreen() {
                 ₹{incomingDelivery ? 35 : incomingBooking?.pricing?.providerEarnings ?? 0}
               </Text>
             </View>
+
+            {/* Optional Reject Reason */}
+            <TextInput
+              value={rejectReasonInput}
+              onChangeText={setRejectReasonInput}
+              placeholder="Optional reason if declining (e.g. Too far / Vehicle issue)"
+              placeholderTextColor="#94a3b8"
+              style={{
+                borderWidth: 1,
+                borderColor: "#cbd5e1",
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                fontSize: 12,
+                color: "#0f172a",
+                marginBottom: 12,
+              }}
+            />
 
             {/* Accept / Decline Action Buttons */}
             <View style={styles.modalActions}>

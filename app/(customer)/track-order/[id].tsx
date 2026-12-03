@@ -58,8 +58,8 @@ export default function TrackOrderScreen() {
   const [loadingOrder, setLoadingOrder] = useState(true);
   const [driverLoc, setDriverLoc] = useState<GeoLocation | null>(null);
   const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number }>({
-    latitude: 25.6127,
-    longitude: 85.1376,
+    latitude: 0,
+    longitude: 0,
   });
 
   useEffect(() => {
@@ -80,13 +80,20 @@ export default function TrackOrderScreen() {
             if (Array.isArray(coords) && coords.length === 2 && Number(coords[1]) && Number(coords[0])) {
               setCustomerCoords({ latitude: Number(coords[1]), longitude: Number(coords[0]) });
             }
-            if (o.driverCoords?.latitude && o.driverCoords?.longitude) {
+            if (
+              o.driverCoords?.latitude &&
+              o.driverCoords?.longitude &&
+              o.driverCoords?.updatedAt &&
+              Date.now() - new Date(o.driverCoords.updatedAt).getTime() <= 15 * 60 * 1000
+            ) {
               setDriverLoc({
                 latitude: Number(o.driverCoords.latitude),
                 longitude: Number(o.driverCoords.longitude),
                 heading: Number(o.driverCoords.heading || 45),
-                timestamp: o.driverCoords.updatedAt ? new Date(o.driverCoords.updatedAt).getTime() : Date.now(),
+                timestamp: new Date(o.driverCoords.updatedAt).getTime(),
               });
+            } else {
+              setDriverLoc(null);
             }
             const partnerSrc = o.assignedPartner?.name
               ? o.assignedPartner
@@ -94,8 +101,8 @@ export default function TrackOrderScreen() {
               ? {
                   name: o.deliveryInfo.partnerName,
                   phone: o.deliveryInfo.partnerPhone || "",
-                  vehicleNumber: o.deliveryInfo.partnerVehicle || "Verified Delivery Vehicle",
-                  rating: 4.9,
+                  vehicleNumber: o.deliveryInfo.partnerVehicle || "",
+                  rating: o.assignedPartner?.rating,
                 }
               : null;
 
@@ -104,12 +111,9 @@ export default function TrackOrderScreen() {
                   id: partnerSrc.id || partnerSrc.partnerId,
                   name: partnerSrc.name,
                   phone: partnerSrc.phone || "",
-                  vehicleNumber: partnerSrc.vehicleNumber || "Verified Delivery Vehicle",
-                  photoUrl:
-                    partnerSrc.photo ||
-                    partnerSrc.photoUrl ||
-                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
-                  rating: Number(partnerSrc.rating) || 4.9,
+                  vehicleNumber: partnerSrc.vehicleNumber || "",
+                  photoUrl: partnerSrc.photo || partnerSrc.photoUrl || "",
+                  rating: Number(partnerSrc.rating) || 0,
                 }
               : null;
 
@@ -543,7 +547,7 @@ export default function TrackOrderScreen() {
               ? "Approved — Assigning Delivery Partner"
               : "Driver is on the way"
           }
-          vehicleNumber={order.deliveryPartner?.vehicleNumber || "Dispatch Vehicle"}
+          vehicleNumber={order.deliveryPartner?.vehicleNumber || ""}
         />
       </View>
 

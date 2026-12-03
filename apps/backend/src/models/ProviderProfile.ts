@@ -86,8 +86,9 @@ const ProviderProfileSchema = new Schema<IProviderProfile>(
       default: true,
     },
     currentCoords: {
-      latitude: { type: Number, default: 28.4905 },
-      longitude: { type: Number, default: 77.0815 },
+      latitude: { type: Number },
+      longitude: { type: Number },
+      updatedAt: { type: Date },
     },
     documents: {
       type: [String],

@@ -4,9 +4,19 @@ import mongoose from "mongoose";
 import { Booking } from "../models/Booking";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
+import { Partner } from "../models/Partner";
 import { User } from "../models/User";
 import { dispatchNotification } from "../services/notification.service";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import {
+  assignBookingAtomic,
+  getValidPartnerLocation,
+  isFakeOrDefaultCoordinate,
+  isRecentLocation,
+  releasePartnerSlotAtomic,
+  sendWithdrawalToPartner,
+  unassignJobAtomic,
+} from "../services/partnerDispatch.service";
 import {
   buildExactPhoneVariants,
   formatHumanServiceLabel,
@@ -593,18 +603,46 @@ export const getBookingById = async (req: AuthenticatedRequest, res: Response) =
       booking.serviceName = readableTitle;
     }
 
-    // Merge latest memory telemetry if available
+    // Merge latest memory telemetry if available AND verify recency/validity
     const latestTele = telemetryStore.get(id) || telemetryStore.get(booking.bookingId || "");
-    if (latestTele) {
+    if (
+      latestTele &&
+      isRecentLocation(latestTele.updatedAt) &&
+      !isFakeOrDefaultCoordinate(latestTele.latitude, latestTele.longitude)
+    ) {
       booking.providerCoords = {
         latitude: latestTele.latitude,
         longitude: latestTele.longitude,
         heading: latestTele.heading,
         updatedAt: new Date(latestTele.updatedAt),
       };
+    } else if (
+      booking.providerCoords?.latitude &&
+      isRecentLocation(booking.providerCoords.updatedAt) &&
+      !isFakeOrDefaultCoordinate(booking.providerCoords.latitude, booking.providerCoords.longitude)
+    ) {
+      // Keep valid recent DB GPS
+    } else if (booking.providerId) {
+      const pDoc = await Partner.findOne({ partnerId: booking.providerId }).lean<any>().catch(() => null);
+      const validLoc = getValidPartnerLocation(pDoc, true);
+      booking.providerCoords = validLoc
+        ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }
+        : undefined;
+    } else {
+      booking.providerCoords = undefined;
     }
 
-    return res.status(200).json({ success: true, booking });
+    const bookingObj: any = booking.toObject ? booking.toObject() : { ...booking };
+    const isPartnerCaller =
+      ["PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"].includes(String(req.user?.role || "").toUpperCase()) &&
+      isAssignedPartnerForBooking(req, booking);
+    // Partner must NEVER receive customer's doorstep OTP
+    if (isPartnerCaller && req.user?.role !== "ADMIN") {
+      delete bookingObj.otp;
+      delete bookingObj.startServiceOtp;
+    }
+
+    return res.status(200).json({ success: true, booking: bookingObj });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -636,6 +674,13 @@ export const updateTelemetry = async (req: AuthenticatedRequest, res: Response) 
     if (!isAssignedPartnerForBooking(req, booking)) {
       return res.status(403).json({ success: false, message: "Forbidden: only the assigned partner can update telemetry" });
     }
+    const activeStates = ["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
+    if (!activeStates.includes(String(booking.status || "").toUpperCase())) {
+      return res.status(409).json({
+        success: false,
+        message: `GPS tracking is allowed only while job is active (current: ${booking.status}).`,
+      });
+    }
 
     const telemetryData = {
       latitude: Number(latitude),
@@ -655,6 +700,22 @@ export const updateTelemetry = async (req: AuthenticatedRequest, res: Response) 
         updatedAt: new Date(telemetryData.updatedAt),
       },
     }).catch(() => {});
+
+    const canonicalPid = booking.assignedPartner?.partnerId || booking.providerId;
+    if (canonicalPid) {
+      await Partner.updateOne(
+        { partnerId: canonicalPid },
+        {
+          $set: {
+            currentLocation: {
+              type: "Point",
+              coordinates: [telemetryData.longitude, telemetryData.latitude],
+              updatedAt: new Date(telemetryData.updatedAt),
+            },
+          },
+        }
+      ).catch(() => {});
+    }
 
     const io = req.app.get("io");
     if (io) {
@@ -727,6 +788,24 @@ export const verifyStartOtp = async (req: AuthenticatedRequest, res: Response) =
       });
     }
 
+    // Enforce maxActiveJobs=1 concurrency rule: cannot move a 2nd job to IN_PROGRESS simultaneously
+    const pid = booking.assignedPartner?.partnerId || booking.providerId;
+    if (pid) {
+      const otherInProgress = await Booking.findOne({
+        _id: { $ne: booking._id },
+        providerId: pid,
+        status: "IN_PROGRESS",
+      })
+        .select("bookingId")
+        .lean<any>();
+      if (otherInProgress) {
+        return res.status(409).json({
+          success: false,
+          message: `Complete your active IN_PROGRESS job (#${otherInProgress.bookingId}) before starting another service job.`,
+        });
+      }
+    }
+
     booking.status = "IN_PROGRESS";
     booking.timeline.push({
       status: "IN_PROGRESS",
@@ -784,253 +863,73 @@ export const verifyStartOtp = async (req: AuthenticatedRequest, res: Response) =
 export const assignPartnerToBooking = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { partnerId, partnerPhone, reassign } = req.body;
+    const { partnerId, partnerPhone, reassign, reason, allowOverride, promisedServiceTime } = req.body;
 
     if (!partnerId) {
       return res.status(400).json({ success: false, message: "partnerId is required." });
     }
 
-    const query = id.match(/^[0-9a-fA-F]{24}$/)
-      ? { $or: [{ _id: id }, { bookingId: id }] }
-      : { bookingId: id };
-
-    const booking = await Booking.findOne(query);
-    if (!booking) {
-      return res.status(404).json({ success: false, message: "Booking not found." });
-    }
-
-    if ((booking.providerId || booking.assignedPartner?.id) && !reassign) {
-      return res.status(409).json({
-        success: false,
-        message: `Booking is already assigned to ${booking.providerName || booking.providerId}.`,
-      });
-    }
-
-    const transition = validateBookingTransition(booking.status, "ASSIGNED", {
-      isAdmin: req.user?.role === "ADMIN",
-      force: Boolean(reassign && normalizeBookingStatus(booking.status) !== "APPROVED"),
-      reason: reassign ? "Admin reassigned partner" : undefined,
-    });
-    if (!transition.ok) {
-      return res.status(transition.httpStatus).json({ success: false, message: transition.message });
-    }
-
-    const phoneVariants = buildExactPhoneVariants(partnerPhone || "");
-    const partnerLookupOr: any[] = [
-      { partnerId },
-      ...(phoneVariants.length > 0 ? [{ phone: { $in: phoneVariants } }] : []),
-      ...(mongoose.Types.ObjectId.isValid(partnerId) ? [{ _id: partnerId }] : []),
-    ];
-
-    let providerProfile: any = await ProviderProfile.findOne({ $or: partnerLookupOr }).catch(() => null);
-    let deliveryPartner: any = await DeliveryPartner.findOne({ $or: partnerLookupOr }).catch(() => null);
-
-    // Cross-match by phone or partnerId so BOTH records stay linked
-    const foundPhone = providerProfile?.phone || deliveryPartner?.phone || partnerPhone || "";
-    const crossPhoneVariants = buildExactPhoneVariants(foundPhone);
-    if (providerProfile && !deliveryPartner && crossPhoneVariants.length > 0) {
-      deliveryPartner = await DeliveryPartner.findOne({
-        $or: [{ partnerId: providerProfile.partnerId }, { phone: { $in: crossPhoneVariants } }],
-      }).catch(() => null);
-    } else if (deliveryPartner && !providerProfile && crossPhoneVariants.length > 0) {
-      providerProfile = await ProviderProfile.findOne({
-        $or: [{ partnerId: deliveryPartner.partnerId }, { phone: { $in: crossPhoneVariants } }],
-      }).catch(() => null);
-    }
-
-    const partner = providerProfile || deliveryPartner;
-    if (!partner) {
-      return res.status(404).json({ success: false, message: "Partner not found in verified directory." });
-    }
-
-    const isVerified =
-      (providerProfile ? providerProfile.isApproved !== false : true) &&
-      (deliveryPartner ? deliveryPartner.isVerified === true : true);
-    if (!isVerified) {
-      return res.status(400).json({
-        success: false,
-        message: `Partner ${partner.name} is not verified/approved yet.`,
-      });
-    }
-
-    const isOnline = providerProfile ? providerProfile.isOnline === true : Boolean(deliveryPartner?.isAvailable);
-    if (!isOnline) {
-      return res.status(400).json({
-        success: false,
-        message: `Partner ${partner.name} is currently offline / not on duty.`,
-      });
-    }
-
-    // Category skill check when ProviderProfile defines skills
-    if (providerProfile && Array.isArray(providerProfile.skills) && providerProfile.skills.length > 0) {
-      const targetText = `${booking.categoryName || ""} ${booking.serviceTitle || ""} ${booking.serviceName || ""} ${booking.categoryId || ""}`.toLowerCase();
-      const targetTokens = targetText
-        .replace(/^(cat|sub)_/g, "")
-        .split(/[\s,_\-&/]+/)
-        .filter((t) => t.length >= 3);
-      const skillsLower = providerProfile.skills.map((s: string) => String(s).toLowerCase());
-      const hasWildcard = skillsLower.some((s: string) => s === "all" || s.includes("general") || s.includes("utility"));
-      const hasSkillMatch =
-        hasWildcard ||
-        skillsLower.some((skill: string) => targetTokens.some((tok) => skill.includes(tok) || targetText.includes(skill)));
-      if (!hasSkillMatch && targetTokens.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: `Partner ${partner.name} skills (${providerProfile.skills.join(", ")}) do not match booking category (${booking.categoryName || booking.serviceTitle}).`,
-        });
-      }
-    }
-
-    const canonicalPartnerId = providerProfile?.partnerId || deliveryPartner?.partnerId || partner._id.toString();
-
-    const busyBooking = await Booking.findOne({
-      bookingId: { $ne: booking.bookingId },
-      status: { $in: ["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
-      $or: [
-        { providerId: canonicalPartnerId },
-        { "assignedPartner.partnerId": canonicalPartnerId },
-      ],
-    })
-      .select("bookingId status")
-      .lean<any>();
-    if (busyBooking) {
-      return res.status(409).json({
-        success: false,
-        message: `Partner ${partner.name} is already assigned to active booking #${busyBooking.bookingId} (${busyBooking.status}).`,
-      });
-    }
-    const providerProfileIdStr = providerProfile ? providerProfile._id.toString() : null;
-    const deliveryPartnerIdStr = deliveryPartner ? deliveryPartner._id.toString() : null;
-    const resolvedPartnerName = partner.name;
-    const resolvedPartnerPhone = partner.phone;
-    const resolvedVehicle = partner.vehicleNumber || partner.vehicleType || "Service Partner";
-    const resolvedPhoto = partner.profilePhoto || partner.photoUrl || "";
-    const resolvedRating = Number(partner.rating || 5.0);
-
-    const generatedOtp =
-      (booking.startServiceOtp && booking.startServiceOtp.length === 4 ? booking.startServiceOtp : "") ||
-      (booking.otp && booking.otp.length === 4 ? booking.otp : "") ||
-      crypto.randomInt(1000, 10000).toString();
-
-    booking.providerId = canonicalPartnerId;
-    booking.providerProfileId = providerProfileIdStr || undefined;
-    booking.deliveryPartnerId = deliveryPartnerIdStr || undefined;
-    booking.providerName = resolvedPartnerName;
-    booking.providerPhone = resolvedPartnerPhone;
-    booking.providerVehicle = resolvedVehicle;
-    booking.providerRating = resolvedRating;
-    booking.otp = generatedOtp;
-    booking.startServiceOtp = generatedOtp;
-    booking.status = "ASSIGNED";
-    booking.assignedPartner = {
-      id: canonicalPartnerId,
-      partnerId: canonicalPartnerId,
-      providerProfileId: providerProfileIdStr || undefined,
-      deliveryPartnerId: deliveryPartnerIdStr || undefined,
-      name: resolvedPartnerName,
-      phone: resolvedPartnerPhone,
-      vehicleType: partner.vehicleType || "PARTNER",
-      vehicleNumber: resolvedVehicle,
-      photo: resolvedPhoto,
-      photoUrl: resolvedPhoto,
-      rating: resolvedRating,
-    };
-    booking.timeline.push({
-      status: "ASSIGNED",
-      timestamp: new Date(),
-      by: {
+    const result = await assignBookingAtomic({
+      bookingIdParam: id,
+      partnerIdInput: String(partnerId),
+      partnerPhone: partnerPhone ? String(partnerPhone) : undefined,
+      reassign: Boolean(reassign),
+      reason: reason ? String(reason) : undefined,
+      allowOverride: Boolean(allowOverride),
+      promisedServiceTime: promisedServiceTime ? String(promisedServiceTime) : undefined,
+      actor: {
         role: "ADMIN",
         id: String(req.user?.id || "admin"),
-        name: "Admin Dispatch",
+        name: req.user?.name || "Admin Dispatch",
       },
-      note: `Partner ${resolvedPartnerName} assigned by Admin dispatch.`,
+      io: req.app.get("io"),
     });
 
-    await booking.save();
-
-    if (providerProfile) {
-      await ProviderProfile.findByIdAndUpdate(providerProfile._id, {
-        activeBookingId: booking.bookingId || booking._id.toString(),
-      }).catch(() => {});
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
     }
-
-    // Broadcast realtime dispatch alerts exclusively to rooms + persisted notifications + push
-    const io = req.app.get("io");
-    const refId = booking.bookingId || booking._id.toString();
-    const statusPayload = {
-      bookingId: refId,
-      status: "ASSIGNED",
-      providerId: canonicalPartnerId,
-      providerName: resolvedPartnerName,
-      providerPhone: resolvedPartnerPhone,
-      providerVehicle: resolvedVehicle,
-      assignedPartner: booking.assignedPartner,
-      otp: generatedOtp,
-      startServiceOtp: generatedOtp,
-      timeline: booking.timeline,
-    };
-    emitBookingToRooms(io, booking, statusPayload);
-    if (io) {
-      io.to(`partner:${canonicalPartnerId}`).emit("partner:job-assigned", {
-        bookingId: refId,
-        serviceName: booking.serviceName || booking.serviceTitle,
-        amount: booking.pricing?.finalAmount,
-        earnings: booking.pricing?.providerEarnings,
-        customerName: booking.customerName,
-        customerPhone: booking.customerPhone,
-        address: booking.selectedAddress?.formattedAddress,
-      });
-      io.to("admins").emit("admin:booking:assigned", {
-        bookingId: refId,
-        partnerId: canonicalPartnerId,
-        partnerName: resolvedPartnerName,
-      });
-    }
-    await dispatchNotification({
-      io,
-      kind: "BOOKING",
-      recipientRole: "PARTNER",
-      recipientId: canonicalPartnerId,
-      recipientPhone: resolvedPartnerPhone,
-      type: "BOOKING_ASSIGNED",
-      title: "New Job Assigned!",
-      message: `You have been assigned booking #${refId} (${booking.serviceTitle || booking.serviceName}) at ${booking.selectedAddress?.formattedAddress}.`,
-      referenceId: refId,
-      entityId: booking._id.toString(),
-      link: `/(provider)/(tabs)`,
-      customerName: booking.customerName,
-      customerPhone: booking.customerPhone,
-      amount: booking.pricing?.finalAmount || 0,
-      socketEvent: "partner:job-assigned",
-      socketPayload: statusPayload,
-    });
-    await dispatchNotification({
-      io,
-      kind: "BOOKING",
-      recipientRole: "CUSTOMER",
-      recipientId: String(booking.userId || booking.customerId),
-      recipientPhone: booking.customerPhone,
-      type: "BOOKING_ASSIGNED",
-      title: "Partner Assigned",
-      message: `${resolvedPartnerName} has been assigned to your booking #${refId}. Start OTP: ${generatedOtp}.`,
-      referenceId: refId,
-      entityId: booking._id.toString(),
-      link: `/(customer)/track-booking/${refId}`,
-      customerName: booking.customerName,
-      customerPhone: booking.customerPhone,
-      amount: booking.pricing?.finalAmount || 0,
-      socketEvent: "booking:status-changed",
-      socketPayload: statusPayload,
-    });
 
     return res.status(200).json({
       success: true,
-      message: `Partner ${resolvedPartnerName} successfully assigned to booking`,
-      otp: generatedOtp,
-      booking,
+      message: `Partner ${result.partner.name} successfully assigned to booking`,
+      otp: result.booking.startServiceOtp,
+      offerExpiresAt: result.booking.offerExpiresAt,
+      booking: result.booking,
     });
   } catch (error: any) {
     console.error("assignPartnerToBooking error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * 4b-2. Unassign Partner from Booking (Admin Action with reason)
+ * POST /api/bookings/:id/unassign-partner
+ */
+export const unassignPartnerFromBooking = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const reason = String(req.body?.reason || "Unassigned by Admin dispatch").trim();
+    const result = await unassignJobAtomic({
+      kind: "BOOKING",
+      idParam: id,
+      reason,
+      actor: {
+        role: "ADMIN",
+        id: String(req.user?.id || "admin"),
+        name: req.user?.name || "Admin Dispatch",
+      },
+      io: req.app.get("io"),
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Partner unassigned and booking returned to dispatch queue.",
+      booking: result.doc,
+    });
+  } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -1075,7 +974,10 @@ export const cancelBooking = async (req: AuthenticatedRequest, res: Response) =>
       });
     }
 
+    const previouslyAssignedPartnerId = booking.assignedPartner?.partnerId || booking.providerId || "";
+    const previouslyAssignedPartnerPhone = booking.assignedPartner?.phone || booking.providerPhone || "";
     booking.status = "CANCELLED";
+    booking.offerStatus = "NONE";
     booking.timeline.push({
       status: "CANCELLED",
       timestamp: new Date(),
@@ -1086,7 +988,34 @@ export const cancelBooking = async (req: AuthenticatedRequest, res: Response) =>
       },
       note: reason,
     });
+    if (previouslyAssignedPartnerId) {
+      booking.assignmentHistory = booking.assignmentHistory || [];
+      booking.assignmentHistory.push({
+        partnerId: previouslyAssignedPartnerId,
+        partnerName: booking.providerName || "",
+        action: "CANCELLED",
+        reason,
+        by: {
+          role: req.user?.role || "CUSTOMER",
+          id: rawUserId,
+          name: isAdmin ? "Admin" : booking.customerName || "Customer",
+        },
+        at: new Date(),
+      });
+    }
     await booking.save();
+
+    if (previouslyAssignedPartnerId) {
+      await releasePartnerSlotAtomic(previouslyAssignedPartnerId);
+      await sendWithdrawalToPartner({
+        io: req.app.get("io"),
+        partnerId: previouslyAssignedPartnerId,
+        partnerPhone: previouslyAssignedPartnerPhone,
+        jobKind: "BOOKING",
+        referenceId: booking.bookingId || booking._id.toString(),
+        reason: `Booking cancelled: ${reason}`,
+      });
+    }
 
     const io = req.app.get("io");
     const refId = booking.bookingId || booking._id.toString();
@@ -1289,21 +1218,66 @@ export const partnerResponse = async (req: AuthenticatedRequest, res: Response) 
     }
 
     if (action === "ACCEPT") {
+      if (booking.offerExpiresAt && new Date(booking.offerExpiresAt).getTime() < Date.now()) {
+        const expPid = booking.assignedPartner?.partnerId || booking.providerId || "";
+        const expName = booking.providerName || expPid;
+        booking.status = "APPROVED";
+        booking.offerStatus = "TIMEOUT";
+        booking.providerId = undefined;
+        booking.assignedPartner = undefined;
+        booking.providerName = "";
+        booking.providerPhone = "";
+        booking.timeline.push({
+          status: "APPROVED",
+          timestamp: new Date(),
+          by: { role: "SYSTEM", id: "offer-timer", name: "Dispatch Timer" },
+          note: `Offer to ${expName} expired before acceptance.`,
+        });
+        booking.assignmentHistory = booking.assignmentHistory || [];
+        booking.assignmentHistory.push({
+          partnerId: expPid,
+          partnerName: expName,
+          action: "TIMEOUT",
+          reason: "Offer timer expired",
+          by: { role: "SYSTEM", id: "offer-timer", name: "Dispatch Timer" },
+          at: new Date(),
+        });
+        await booking.save();
+        if (expPid) await releasePartnerSlotAtomic(expPid);
+        return res.status(409).json({
+          success: false,
+          message: "Offer expired before acceptance and has been returned to the admin queue.",
+        });
+      }
+
       booking.status = "ACCEPTED";
+      booking.offerStatus = "ACCEPTED";
+      const actorObj = {
+        role: req.user?.role || "PROVIDER",
+        id: String(req.user?.assignedPartnerId || req.user?.id || booking.providerId || ""),
+        name: booking.providerName || "Assigned Partner",
+      };
       booking.timeline.push({
         status: "ACCEPTED",
         timestamp: new Date(),
-        by: {
-          role: req.user?.role || "PROVIDER",
-          id: String(req.user?.id || booking.providerId || ""),
-          name: booking.providerName || "Assigned Partner",
-        },
+        by: actorObj,
         note: `Partner ${booking.providerName || "Assigned Partner"} accepted the job. Preparing to dispatch.`,
       });
+      booking.assignmentHistory = booking.assignmentHistory || [];
+      booking.assignmentHistory.push({
+        partnerId: booking.assignedPartner?.partnerId || booking.providerId || "",
+        partnerName: booking.providerName || "",
+        action: "ACCEPTED",
+        reason: "Partner accepted dispatch offer",
+        by: actorObj,
+        at: new Date(),
+      });
     } else {
+      const oldPartnerId = booking.assignedPartner?.partnerId || booking.providerId || "";
       const oldPartnerName = booking.providerName || "Assigned Partner";
       const prevProfileId = booking.providerProfileId;
       booking.status = "APPROVED";
+      booking.offerStatus = "REJECTED";
       booking.providerId = undefined;
       booking.providerProfileId = undefined;
       booking.deliveryPartnerId = undefined;
@@ -1311,16 +1285,29 @@ export const partnerResponse = async (req: AuthenticatedRequest, res: Response) 
       booking.providerName = "";
       booking.providerPhone = "";
       booking.providerVehicle = "";
+      const actorObj = {
+        role: req.user?.role || "PROVIDER",
+        id: String(req.user?.assignedPartnerId || req.user?.id || oldPartnerId),
+        name: oldPartnerName,
+      };
       booking.timeline.push({
         status: "APPROVED",
         timestamp: new Date(),
-        by: {
-          role: req.user?.role || "PROVIDER",
-          id: String(req.user?.id || ""),
-          name: oldPartnerName,
-        },
+        by: actorObj,
         note: `Partner ${oldPartnerName} rejected the job (${reason || "Unavailable"}). Returned to admin dispatch queue.`,
       });
+      booking.assignmentHistory = booking.assignmentHistory || [];
+      booking.assignmentHistory.push({
+        partnerId: oldPartnerId,
+        partnerName: oldPartnerName,
+        action: "REJECTED",
+        reason: reason || "Unavailable",
+        by: actorObj,
+        at: new Date(),
+      });
+      if (oldPartnerId) {
+        await releasePartnerSlotAtomic(oldPartnerId);
+      }
       if (prevProfileId) {
         await ProviderProfile.findByIdAndUpdate(prevProfileId, { activeBookingId: null }).catch(() => {});
       }
@@ -1469,9 +1456,25 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
 
     await booking.save();
 
-    // If newly completed, increment both partner profiles once
+    // If newly completed or cancelled, release unified Partner activeJobCount slot & update earnings/history
     if (nextStatus === "COMPLETED" && previousStatus !== "COMPLETED" && booking.providerId) {
       const earningsToAdd = Number(booking.pricing?.providerEarnings || 0);
+      await releasePartnerSlotAtomic(booking.providerId, {
+        completed: true,
+        earningsToCredit: earningsToAdd,
+      });
+      await Booking.findByIdAndUpdate(booking._id, {
+        $push: {
+          assignmentHistory: {
+            partnerId: booking.providerId,
+            partnerName: booking.providerName || "",
+            action: "COMPLETED",
+            reason: noteText,
+            by: actor,
+            at: new Date(),
+          },
+        },
+      }).catch(() => {});
       const partnerPhoneVariants = buildExactPhoneVariants(booking.providerPhone || "");
 
       const dpFilter: any = {
@@ -1510,6 +1513,16 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
           walletBalance: earningsToAdd,
         },
       }).catch((err) => console.warn("ProviderProfile stats update warning:", err));
+    } else if (nextStatus === "CANCELLED" && previousStatus !== "CANCELLED" && booking.providerId) {
+      await releasePartnerSlotAtomic(booking.providerId);
+      await sendWithdrawalToPartner({
+        io: req.app.get("io"),
+        partnerId: booking.providerId,
+        partnerPhone: booking.providerPhone,
+        jobKind: "BOOKING",
+        referenceId: booking.bookingId || booking._id.toString(),
+        reason: noteText,
+      });
     }
 
     const io = req.app.get("io");

@@ -116,7 +116,7 @@ export default function WithdrawModal({ visible, onClose, onSuccess, currentBala
                 value={upiId}
                 onChangeText={setUpiId}
                 autoCapitalize="none"
-                placeholder="e.g. name@okaxis or 9812345678@upi"
+                placeholder="e.g. name@okaxis or yourupi@bank"
                 placeholderTextColor="#94a3b8"
               />
             </View>

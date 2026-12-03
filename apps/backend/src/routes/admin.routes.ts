@@ -11,8 +11,11 @@ import { MobileRepair, DEFAULT_MOBILE_REPAIRS, ensureDefaultMobileRepairs } from
 import { Notification } from "../models/Notification";
 import Shop from "../models/Shop";
 import Order from "../models/Order";
-import { approveOrder, assignDeliveryPartner } from "../controllers/order.controller";
-import { approveBooking, assignPartnerToBooking, getAllBookings } from "../controllers/booking.controller";
+import { approveOrder, assignDeliveryPartner, unassignDeliveryPartner } from "../controllers/order.controller";
+import { approveBooking, assignPartnerToBooking, unassignPartnerFromBooking, getAllBookings } from "../controllers/booking.controller";
+import { Partner } from "../models/Partner";
+import adminPartnerRoutes from "./adminPartner.routes";
+import { getValidPartnerLocation } from "../services/partnerDispatch.service";
 import { constantTimeStringEqual, createAdminToken, requireAdmin } from "../middleware/adminAuth";
 import {
   buildExactPhoneVariants,
@@ -486,6 +489,7 @@ router.put("/orders/:id/approve", approveOrder);
  * POST /api/admin/orders/:id/assign-partner
  */
 router.post("/orders/:id/assign-partner", assignDeliveryPartner);
+router.post("/orders/:id/unassign-partner", unassignDeliveryPartner);
 
 /**
  * 2i. All Bookings for Admin (Readable service titles & timelines)
@@ -504,6 +508,10 @@ router.put("/bookings/:id/approve", approveBooking);
  * POST /api/admin/bookings/:id/assign-partner
  */
 router.post("/bookings/:id/assign-partner", assignPartnerToBooking);
+router.post("/bookings/:id/unassign-partner", unassignPartnerFromBooking);
+
+// Mount unified Partner, Typed Fleet, and Live Dispatch Board routes
+router.use(adminPartnerRoutes);
 
 /**
  * 3. Live Operations & Dispatch Feed
@@ -536,159 +544,7 @@ router.get("/bookings/live", async (req: Request, res: Response) => {
   }
 });
 
-const handleProviderOnboarding = async (req: Request, res: Response) => {
-  try {
-    const { name, phone, email, skills, password } = req.body;
-    const cleanPhone = String(phone || "").replace(/\D/g, "").slice(-10);
-
-    if (!name || !cleanPhone || cleanPhone.length !== 10) {
-      return res.status(400).json({
-        success: false,
-        message: "Valid Partner Name and 10-digit Phone are required",
-      });
-    }
-
-    const formattedPhone = `+91 ${cleanPhone}`;
-    const rawPass = String(password || "").trim() || generateTemporaryPassword(8);
-    const passwordHash = hashPasswordSalted(rawPass);
-    const skillsArray = Array.isArray(skills) && skills.length > 0 ? skills : ["Mobile Repair", "Home Utility"];
-
-    // 1. Upsert ProviderProfile in MongoDB using normalized last-10 digits
-    const provPhoneVariants = buildExactPhoneVariants(cleanPhone);
-    let provider = await ProviderProfile.findOne({
-      $or: [
-        ...(provPhoneVariants.length > 0 ? [{ phone: { $in: provPhoneVariants } }] : []),
-        { userId: `usr_prov_${cleanPhone}` },
-      ],
-    });
-
-    if (provider) {
-      provider.name = name;
-      if (email) provider.email = email;
-      provider.skills = skillsArray;
-      provider.passwordHash = passwordHash;
-      provider.mustChangePassword = true;
-      provider.isApproved = true;
-      provider.isBlocked = false;
-      await provider.save();
-    } else {
-      const partnerId = "INP-" + Math.floor(1000 + Math.random() * 9000);
-      provider = await ProviderProfile.create({
-        userId: `usr_prov_${cleanPhone}`,
-        partnerId,
-        name,
-        phone: formattedPhone,
-        email: email || `${cleanPhone}@partner.inishacityservice.com`,
-        passwordHash,
-        mustChangePassword: true,
-        skills: skillsArray,
-        rating: 5.0,
-        reviewCount: 0,
-        isOnline: false,
-        isApproved: true,
-        isBlocked: false,
-        walletBalance: 0,
-      });
-    }
-
-    // 2. Also ensure User record in MongoDB with assignedPartnerId
-    try {
-      let user = await User.findOne({ phoneNumber: { $in: provPhoneVariants } });
-      if (user) {
-        user.name = name;
-        user.role = "PROVIDER";
-        user.assignedPartnerId = provider.partnerId;
-        user.loginId = provider.partnerId;
-        user.passwordHash = passwordHash;
-        user.mustChangePassword = true;
-        user.isBlocked = false;
-        if (email) user.email = email;
-        await user.save();
-      } else {
-        await User.create({
-          phoneNumber: formattedPhone,
-          role: "PROVIDER",
-          loginId: provider.partnerId,
-          passwordHash,
-          mustChangePassword: true,
-          assignedPartnerId: provider.partnerId,
-          name: name,
-          email: email || `${cleanPhone}@partner.inishacityservice.com`,
-          walletBalance: 0,
-          isVerified: true,
-          isBlocked: false,
-        });
-      }
-    } catch (uErr) {
-      console.warn("User sync notice for provider:", uErr);
-    }
-
-    return res.status(201).json({
-      success: true,
-      message: "Service Partner successfully saved to MongoDB database",
-      partner: {
-        partnerId: provider.partnerId,
-        name: provider.name,
-        phone: provider.phone,
-        temporaryPassword: rawPass,
-        mustChangePassword: true,
-        skills: provider.skills,
-      },
-    });
-  } catch (error: any) {
-    console.error("Provider onboarding error:", error);
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-/**
- * 3. Onboard New Service Partner (Supports /providers/create and /providers)
- * POST /api/admin/providers/create & POST /api/admin/providers
- */
-router.post("/providers/create", handleProviderOnboarding);
-router.post("/providers", handleProviderOnboarding);
-
-/**
- * 4. List All Providers
- * GET /api/admin/providers
- */
-router.get("/providers", async (req: Request, res: Response) => {
-  try {
-    const providers = await ProviderProfile.find().sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      providers,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * 5. Toggle Provider Status
- * PUT /api/admin/providers/:id/status
- */
-router.put("/providers/:id/status", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { isApproved } = req.body;
-
-    const updated = await ProviderProfile.findByIdAndUpdate(
-      id,
-      { isApproved },
-      { new: true }
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: "Provider status updated",
-      provider: updated,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
+// Legacy provider create/list/status routes replaced cleanly by adminPartnerRoutes (mounted above).
 
 // Removed duplicate /bookings route (handled cleanly above by getAllBookings)
 
@@ -701,10 +557,10 @@ router.get("/settings", async (req: Request, res: Response) => {
     let settings = await AdminSettings.findOne();
     if (!settings) {
       settings = await AdminSettings.create({
-        companyUpiId: "7352082614-3@ybl",
+        companyUpiId: "",
         merchantName: "Inisha City Service",
         commissionRate: 15,
-        supportContact: "+91 98765 43210",
+        supportContact: "",
         supportEmail: "support@inishacityservice.com",
       });
     }
@@ -1535,373 +1391,7 @@ router.get("/orders", async (req: Request, res: Response) => {
  * ========================================================
  */
 
-/**
- * GET /api/admin/delivery-partners
- * Fetch all delivery partners
- */
-router.get("/delivery-partners", async (req: Request, res: Response) => {
-  try {
-    const [partners, busyOrders] = await Promise.all([
-      DeliveryPartner.find().sort({ createdAt: -1 }),
-      Order.find({
-        status: { $in: ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"] },
-      })
-        .select("orderNumber deliveryInfo.partnerId assignedPartner.id")
-        .lean<any[]>(),
-    ]);
-
-    const busyByPartner = new Map<string, string>();
-    busyOrders.forEach((o) => {
-      const pid = o.deliveryInfo?.partnerId || o.assignedPartner?.id;
-      if (pid) busyByPartner.set(String(pid), o.orderNumber);
-    });
-
-    const enriched = partners.map((p) => ({
-      ...p.toObject(),
-      currentLocation: p.currentLocation,
-      activeOrderNumber: busyByPartner.get(p.partnerId) || null,
-      isBusy: busyByPartner.has(p.partnerId),
-    }));
-
-    return res.status(200).json({
-      success: true,
-      count: enriched.length,
-      partners: enriched,
-      deliveryPartners: enriched,
-      users: enriched.map((p: any) => ({
-        _id: p._id,
-        userId: p._id,
-        assignedPartnerId: p.partnerId,
-        name: p.name,
-        phoneNumber: p.phone,
-        email: p.email,
-        role: p.role,
-        deliveryVehicleType: p.vehicleType,
-        deliveryVehicleNumber: p.vehicleNumber,
-        isOnline: p.isAvailable,
-        isAvailable: p.isAvailable,
-        isVerified: p.isVerified,
-        isBlocked: p.isBlocked,
-        isBusy: p.isBusy,
-        activeOrderNumber: p.activeOrderNumber,
-        currentLocation: p.currentLocation,
-        walletBalance: p.walletBalance,
-        totalTrips: p.totalDeliveries,
-        rating: p.rating,
-        profilePhoto: p.profilePhoto,
-        licenseNumber: p.licenseNumber,
-        aadhaarNumber: p.aadhaarNumber,
-        createdAt: p.createdAt,
-      })),
-    });
-  } catch (error: any) {
-    console.error("GET /api/admin/delivery-partners error:", error);
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * POST /api/admin/delivery-partners/seed
- * Manually seed default riders only when explicitly requested by Admin
- */
-router.post("/delivery-partners/seed", async (req: Request, res: Response) => {
-  if (process.env.NODE_ENV === "production") {
-    return res.status(403).json({
-      success: false,
-      message: "Seeding test delivery partners is forbidden in production.",
-    });
-  }
-  try {
-    const existing = await DeliveryPartner.find();
-    if (existing.length > 0) {
-      return res.status(200).json({
-        success: true,
-        message: "Delivery partners already exist.",
-        count: existing.length,
-        deliveryPartners: existing,
-      });
-    }
-
-    const defaultPartners = await DeliveryPartner.create([
-      {
-        partnerId: "INP-7001",
-        name: "Ramesh Kumar",
-        phone: "+919812345678",
-        email: "ramesh@rider.inishacityservice.com",
-        password: "InishaRider@2026",
-        vehicleType: "Bike",
-        vehicleNumber: "BR-01-AB-4819",
-        isAvailable: true,
-        isVerified: true,
-        role: "INISHA_DELIVERY",
-        walletBalance: 1450,
-        totalDeliveries: 84,
-        rating: 4.9,
-      },
-      {
-        partnerId: "SHP-3021",
-        name: "Amit Sharma",
-        phone: "+919876512345",
-        email: "amit@rider.inishacityservice.com",
-        password: "InishaRider@2026",
-        vehicleType: "Scooter",
-        vehicleNumber: "BR-01-EF-9214",
-        isAvailable: true,
-        isVerified: true,
-        role: "SHOP_DELIVERY",
-        walletBalance: 820,
-        totalDeliveries: 42,
-        rating: 4.8,
-      },
-      {
-        partnerId: "INP-7002",
-        name: "Vikash Singh",
-        phone: "+919123456789",
-        email: "vikash@rider.inishacityservice.com",
-        password: "InishaRider@2026",
-        vehicleType: "Bike",
-        vehicleNumber: "BR-01-CD-1192",
-        isAvailable: false,
-        isVerified: true,
-        role: "INISHA_DELIVERY",
-        walletBalance: 2100,
-        totalDeliveries: 112,
-        rating: 5.0,
-      },
-    ]);
-
-    return res.status(201).json({
-      success: true,
-      message: "Default delivery partners seeded successfully.",
-      count: defaultPartners.length,
-      deliveryPartners: defaultPartners,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * POST /api/admin/delivery-partners
- * Add a new delivery partner / fleet driver
- */
-router.post("/delivery-partners", async (req: Request, res: Response) => {
-  try {
-    const {
-      name,
-      phone,
-      phoneNumber,
-      email,
-      password,
-      vehicleType,
-      deliveryVehicleType,
-      vehicleNumber,
-      deliveryVehicleNumber,
-      licenseNumber,
-      aadhaarNumber,
-      profilePhoto,
-      isAvailable = true,
-      isVerified = true,
-      role = "delivery",
-    } = req.body;
-
-    const rawPhone = String(phone || phoneNumber || "").trim();
-    const cleanPhone = rawPhone.replace(/\D/g, "").slice(-10);
-
-    if (!name || !cleanPhone) {
-      return res.status(400).json({
-        success: false,
-        message: "Partner name and a valid 10-digit phone number are required.",
-      });
-    }
-
-    const formattedPhone = `+91${cleanPhone}`;
-    const rawPass = String(password || "").trim() || generateTemporaryPassword(8);
-    const partnerId = `INP-DEL-${cleanPhone.slice(-4) || Date.now().toString().slice(-4)}`;
-    let chosenVehicle = String(vehicleType || deliveryVehicleType || "Bike").trim();
-    const upv = chosenVehicle.toUpperCase();
-    if (upv === "BIKE" || upv === "MOTORCYCLE") chosenVehicle = "Bike";
-    else if (upv === "SCOOTER") chosenVehicle = "Scooter";
-    else if (upv === "VAN") chosenVehicle = "Van";
-    else if (upv === "BICYCLE") chosenVehicle = "Bicycle";
-    else if (upv === "AUTO") chosenVehicle = "Auto";
-    const rawReg = String(vehicleNumber || deliveryVehicleNumber || "").trim().toUpperCase();
-    if (!rawReg || rawReg.includes("XX-0000") || rawReg === "BR-01-XX-0000") {
-      return res.status(400).json({
-        success: false,
-        message: "Valid vehicle registration number is required (e.g. BR-01-AB-1234). Placeholder XX-0000 is not allowed.",
-      });
-    }
-    const chosenVehicleNumber = rawReg;
-
-    // Check if partner with this vehicle number already exists
-    const existingVehicle = await DeliveryPartner.findOne({ vehicleNumber: chosenVehicleNumber });
-    if (existingVehicle) {
-      return res.status(400).json({
-        success: false,
-        message: `Vehicle registration ${chosenVehicleNumber} is already registered to partner "${existingVehicle.name}".`,
-      });
-    }
-
-    // Check if partner with this normalized 10-digit phone already exists (prevent duplicate riders)
-    const dpPhoneVariants = buildExactPhoneVariants(cleanPhone);
-    const existingPartner = await DeliveryPartner.findOne({
-      $or: [
-        ...(dpPhoneVariants.length > 0 ? [{ phone: { $in: dpPhoneVariants } }] : []),
-        { phone: new RegExp(`(?:^|\\D)${cleanPhone}$`) },
-      ],
-    });
-    if (existingPartner) {
-      return res.status(409).json({
-        success: false,
-        message: `Delivery partner with phone ${existingPartner.phone} already exists.`,
-      });
-    }
-
-    const partner = await DeliveryPartner.create({
-      partnerId,
-      name,
-      phone: formattedPhone,
-      email: email || `${cleanPhone}@rider.inishacityservice.com`,
-      password: rawPass,
-      mustChangePassword: true,
-      isBlocked: false,
-      vehicleType: chosenVehicle,
-      vehicleNumber: chosenVehicleNumber,
-      licenseNumber: licenseNumber || "",
-      aadhaarNumber: aadhaarNumber || "",
-      profilePhoto: profilePhoto || "",
-      isAvailable: isAvailable !== false,
-      isVerified: isVerified !== false,
-      role: role || "INISHA_DELIVERY",
-      walletBalance: 0,
-    });
-
-    // Also sync to User collection for seamless Driver App login
-    try {
-      const existingUser = await User.findOne({ phoneNumber: { $in: dpPhoneVariants } });
-      const saltedHash = hashPasswordSalted(rawPass);
-      if (existingUser) {
-        existingUser.role = "INISHA_DELIVERY";
-        existingUser.assignedPartnerId = partnerId;
-        existingUser.loginId = partnerId;
-        existingUser.passwordHash = saltedHash;
-        existingUser.mustChangePassword = true;
-        existingUser.isBlocked = false;
-        existingUser.deliveryVehicleType = chosenVehicle.toUpperCase() as any;
-        existingUser.deliveryVehicleNumber = chosenVehicleNumber;
-        existingUser.isVerified = true;
-        await existingUser.save();
-      } else {
-        await User.create({
-          phoneNumber: formattedPhone,
-          name,
-          email: email || `${cleanPhone}@rider.inishacityservice.com`,
-          role: "INISHA_DELIVERY",
-          loginId: partnerId,
-          passwordHash: saltedHash,
-          mustChangePassword: true,
-          isBlocked: false,
-          assignedPartnerId: partnerId,
-          deliveryVehicleType: chosenVehicle.toUpperCase() as any,
-          deliveryVehicleNumber: chosenVehicleNumber,
-          isVerified: true,
-          walletBalance: 0,
-        });
-      }
-    } catch (uErr) {
-      console.warn("User sync warning for delivery partner:", uErr);
-    }
-
-    return res.status(201).json({
-      success: true,
-      message: `Delivery partner "${name}" created successfully!`,
-      deliveryPartner: {
-        ...partner.toObject(),
-        temporaryPassword: rawPass,
-      },
-      credentials: {
-        loginId: partnerId,
-        phone: formattedPhone,
-        temporaryPassword: rawPass,
-        mustChangePassword: true,
-      },
-    });
-  } catch (error: any) {
-    console.error("POST /api/admin/delivery-partners error:", error);
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * PATCH /api/admin/delivery-partners/:id/status
- * Toggle online / available status
- */
-router.patch("/delivery-partners/:id/status", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { isAvailable, isVerified } = req.body;
-
-    const query = id.match(/^[0-9a-fA-F]{24}$/)
-      ? { $or: [{ _id: id }, { partnerId: id }] }
-      : { partnerId: id };
-
-    const updateFields: any = {};
-    if (typeof isAvailable === "boolean") updateFields.isAvailable = isAvailable;
-    if (typeof isVerified === "boolean") updateFields.isVerified = isVerified;
-
-    const partner = await DeliveryPartner.findOneAndUpdate(query, { $set: updateFields }, { new: true });
-    if (!partner) {
-      return res.status(404).json({ success: false, message: "Delivery partner not found." });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: "Delivery partner status updated successfully.",
-      deliveryPartner: partner,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * DELETE /api/admin/delivery-partners/:id
- * Delete a delivery partner
- */
-router.delete("/delivery-partners/:id", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const cleanId = String(id || "").trim();
-    const orConditions: any[] = [
-      { partnerId: cleanId },
-      { phone: cleanId },
-      { email: cleanId.toLowerCase() },
-    ];
-    if (cleanId.match(/^[0-9a-fA-F]{24}$/)) {
-      orConditions.push({ _id: new mongoose.Types.ObjectId(cleanId) });
-      orConditions.push({ _id: cleanId });
-    }
-
-    const partner = await DeliveryPartner.findOneAndDelete({ $or: orConditions });
-    if (!partner) {
-      return res.status(404).json({ success: false, message: "Delivery partner not found." });
-    }
-
-    try {
-      await User.findOneAndDelete({
-        $or: [{ assignedPartnerId: partner.partnerId }, { phoneNumber: partner.phone }],
-      });
-    } catch {}
-
-    return res.status(200).json({
-      success: true,
-      message: `Delivery partner "${partner.name}" deleted successfully.`,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
+// Legacy /delivery-partners GET/POST/seed/PATCH/DELETE handlers replaced cleanly by adminPartnerRoutes above (no hardcoded seed data).
 
 /**
  * ========================================================
@@ -2127,158 +1617,7 @@ router.get("/catalog-services", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * PUT /api/admin/providers/:id/reset-password
- * Reset partner password -> returns new temporary password with mustChangePassword=true
- */
-router.put("/providers/:id/reset-password", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword(8);
-    const saltedHash = hashPasswordSalted(rawPass);
-
-    const provider = await ProviderProfile.findOne({
-      $or: [
-        { partnerId: id },
-        { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined },
-      ],
-    });
-    if (!provider) {
-      return res.status(404).json({ success: false, message: "Partner not found." });
-    }
-
-    provider.passwordHash = saltedHash;
-    provider.mustChangePassword = true;
-    await provider.save();
-
-    const phoneVariants = buildExactPhoneVariants(provider.phone || "");
-    await User.updateMany(
-      {
-        $or: [
-          { assignedPartnerId: provider.partnerId },
-          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
-        ],
-      },
-      { $set: { passwordHash: saltedHash, mustChangePassword: true } }
-    ).catch(() => {});
-
-    return res.status(200).json({
-      success: true,
-      message: "Temporary password reset cleanly.",
-      loginId: provider.partnerId,
-      temporaryPassword: rawPass,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * PUT /api/admin/providers/:id/block
- */
-router.put("/providers/:id/block", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const isBlocked = Boolean(req.body?.isBlocked);
-    const provider = await ProviderProfile.findOneAndUpdate(
-      { $or: [{ partnerId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }] },
-      { $set: { isBlocked, ...(isBlocked ? { isOnline: false } : {}) } },
-      { new: true }
-    );
-    if (!provider) {
-      return res.status(404).json({ success: false, message: "Partner not found." });
-    }
-    const phoneVariants = buildExactPhoneVariants(provider.phone || "");
-    await User.updateMany(
-      {
-        $or: [
-          { assignedPartnerId: provider.partnerId },
-          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
-        ],
-      },
-      { $set: { isBlocked } }
-    ).catch(() => {});
-    return res.status(200).json({ success: true, isBlocked, provider });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * PUT /api/admin/delivery-partners/:id/reset-password
- */
-router.put("/delivery-partners/:id/reset-password", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword(8);
-    const saltedHash = hashPasswordSalted(rawPass);
-
-    const dp = await DeliveryPartner.findOne({
-      $or: [
-        { partnerId: id },
-        { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined },
-      ],
-    });
-    if (!dp) {
-      return res.status(404).json({ success: false, message: "Delivery rider not found." });
-    }
-
-    dp.password = saltedHash;
-    dp.mustChangePassword = true;
-    await dp.save();
-
-    const phoneVariants = buildExactPhoneVariants(dp.phone || "");
-    await User.updateMany(
-      {
-        $or: [
-          { assignedPartnerId: dp.partnerId },
-          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
-        ],
-      },
-      { $set: { passwordHash: saltedHash, mustChangePassword: true } }
-    ).catch(() => {});
-
-    return res.status(200).json({
-      success: true,
-      message: "Rider temporary password reset cleanly.",
-      loginId: dp.partnerId,
-      temporaryPassword: rawPass,
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * PUT /api/admin/delivery-partners/:id/block
- */
-router.put("/delivery-partners/:id/block", async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const isBlocked = Boolean(req.body?.isBlocked);
-    const dp = await DeliveryPartner.findOneAndUpdate(
-      { $or: [{ partnerId: id }, { _id: /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined }] },
-      { $set: { isBlocked, ...(isBlocked ? { isAvailable: false } : {}) } },
-      { new: true }
-    );
-    if (!dp) {
-      return res.status(404).json({ success: false, message: "Delivery rider not found." });
-    }
-    const phoneVariants = buildExactPhoneVariants(dp.phone || "");
-    await User.updateMany(
-      {
-        $or: [
-          { assignedPartnerId: dp.partnerId },
-          ...(phoneVariants.length ? [{ phoneNumber: { $in: phoneVariants } }] : []),
-        ],
-      },
-      { $set: { isBlocked } }
-    ).catch(() => {});
-    return res.status(200).json({ success: true, isBlocked, deliveryPartner: dp });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
+// Legacy /providers/:id/reset-password, /block, and /delivery-partners/:id/* handled by adminPartnerRoutes above.
 
 /**
  * PUT /api/admin/shops/:id/reset-password
@@ -2387,10 +1726,11 @@ router.put("/payouts/:id", async (req: Request, res: Response) => {
     }
     // Refund deducted wallet balance if Admin rejects payout request
     if (status === "REJECTED") {
+      await Partner.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } }).catch(() => {});
       if (payout.recipientRole === "RIDER") {
-        await DeliveryPartner.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } });
+        await DeliveryPartner.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } }).catch(() => {});
       } else if (payout.recipientRole === "PROVIDER") {
-        await ProviderProfile.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } });
+        await ProviderProfile.findOneAndUpdate({ partnerId: payout.recipientId }, { $inc: { walletBalance: payout.amount } }).catch(() => {});
       }
     }
     return res.status(200).json({ success: true, payout });
@@ -2401,11 +1741,11 @@ router.put("/payouts/:id", async (req: Request, res: Response) => {
 
 /**
  * GET /api/admin/live-tracking
- * Live snapshot of all active orders, bookings, and online drivers/partners for the Admin Map
+ * Live snapshot of all active orders, bookings, and online drivers/partners with REAL recent GPS for the Admin Map
  */
 router.get("/live-tracking", async (_req: Request, res: Response) => {
   try {
-    const [activeOrders, activeBookings, onlineRiders, onlineProviders] = await Promise.all([
+    const [activeOrders, activeBookings, onlinePartners] = await Promise.all([
       Order.find({
         status: {
           $in: [
@@ -2430,13 +1770,23 @@ router.get("/live-tracking", async (_req: Request, res: Response) => {
         .sort({ updatedAt: -1 })
         .limit(100)
         .lean<any[]>(),
-      DeliveryPartner.find({ isVerified: true, isBlocked: { $ne: true }, isAvailable: true })
-        .select("-password -passwordHash")
-        .lean<any[]>(),
-      ProviderProfile.find({ isApproved: true, isBlocked: { $ne: true }, isOnline: true })
+      Partner.find({ isDeleted: { $ne: true }, isVerified: true, isBlocked: { $ne: true }, isOnline: true })
         .select("-passwordHash")
         .lean<any[]>(),
     ]);
+
+    const sanitizePartnerGps = (p: any) => {
+      const loc = getValidPartnerLocation(p, true);
+      return {
+        ...p,
+        currentLocation: loc
+          ? { type: "Point", coordinates: [loc.longitude, loc.latitude], updatedAt: loc.updatedAt }
+          : null,
+      };
+    };
+
+    const onlineRiders = onlinePartners.filter((p) => p.type === "DELIVERY_RIDER").map(sanitizePartnerGps);
+    const onlineProviders = onlinePartners.filter((p) => p.type === "TECHNICIAN").map(sanitizePartnerGps);
 
     return res.status(200).json({
       success: true,

@@ -185,11 +185,10 @@ const UserSchema = new Schema<IUser>(
       type: {
         type: String,
         enum: ["Point"],
-        default: "Point",
       },
       coordinates: {
         type: [Number],
-        default: [85.1376, 25.5941], // Default Patna coordinates
+        default: undefined,
       },
     },
   },
@@ -197,6 +196,6 @@ const UserSchema = new Schema<IUser>(
 );
 
 UserSchema.index({ role: 1, createdAt: -1 });
-UserSchema.index({ currentLocation: "2dsphere" });
+UserSchema.index({ currentLocation: "2dsphere" }, { sparse: true });
 
 export const User = model<IUser>("User", UserSchema);

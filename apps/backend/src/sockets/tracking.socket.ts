@@ -3,8 +3,10 @@ import { User } from "../models/User";
 import { Booking } from "../models/Booking";
 import Order from "../models/Order";
 import { DeliveryPartner } from "../models/DeliveryPartner";
+import { Partner } from "../models/Partner";
 import { verifyJwtToken } from "../middleware/auth.middleware";
 import { normalizePhoneLast10 } from "../utils/bookingLifecycle";
+import { isFakeOrDefaultCoordinate } from "../services/partnerDispatch.service";
 
 const extractSocketToken = (socket: Socket): string => {
   const authToken = socket.handshake.auth?.token;
@@ -163,29 +165,21 @@ export const initTrackingSocket = (io: Server) => {
       const { bookingId, orderId, location } = data;
       const lat = Number(location.latitude);
       const lng = Number(location.longitude);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || isFakeOrDefaultCoordinate(lat, lng)) return;
 
       try {
-        if (user.id.match(/^[0-9a-fA-F]{24}$/)) {
-          await User.findByIdAndUpdate(user.id, {
-            currentLocation: { type: "Point", coordinates: [lng, lat] },
-          }).catch(() => {});
-        }
-        if (user.assignedPartnerId) {
-          await DeliveryPartner.updateOne(
-            { partnerId: user.assignedPartnerId },
-            { $set: { currentLocation: { type: "Point", coordinates: [lng, lat] } } }
-          ).catch(() => {});
-        }
-
+        const now = new Date();
         if (bookingId) {
           const booking = await Booking.findOne(
             bookingId.match(/^[0-9a-fA-F]{24}$/) ? { $or: [{ _id: bookingId }, { bookingId }] } : { bookingId }
           )
-            .select("bookingId userId customerId providerId providerProfileId deliveryPartnerId assignedPartner")
+            .select("bookingId status userId customerId providerId providerProfileId deliveryPartnerId assignedPartner")
             .lean<any>()
             .catch(() => null);
           if (!booking) return;
+
+          const activeBookingStates = ["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
+          if (!activeBookingStates.includes(String(booking.status || "").toUpperCase())) return;
 
           const isAssigned =
             user.role === "ADMIN" ||
@@ -194,10 +188,17 @@ export const initTrackingSocket = (io: Server) => {
             booking.assignedPartner?.partnerId === user.assignedPartnerId;
           if (!isAssigned) return;
 
+          if (user.assignedPartnerId) {
+            await Partner.updateOne(
+              { partnerId: user.assignedPartnerId },
+              { $set: { currentLocation: { type: "Point", coordinates: [lng, lat], updatedAt: now } } }
+            ).catch(() => {});
+          }
+
           const payload = {
-            providerId: booking.providerId || user.id,
+            providerId: booking.providerId || user.assignedPartnerId || user.id,
             bookingId: booking.bookingId || bookingId,
-            location: { latitude: lat, longitude: lng, heading: Number(location.heading || 0), timestamp: Date.now() },
+            location: { latitude: lat, longitude: lng, heading: Number(location.heading || 0), timestamp: now.getTime() },
           };
           const rooms = new Set<string>([
             "admins",
@@ -216,10 +217,13 @@ export const initTrackingSocket = (io: Server) => {
               ? { $or: [{ _id: orderId }, { orderId }, { orderNumber: orderId }] }
               : { $or: [{ orderId }, { orderNumber: orderId }] }
           )
-            .select("orderId orderNumber userId customerId assignedPartner deliveryInfo")
+            .select("orderId orderNumber status userId customerId assignedPartner deliveryInfo")
             .lean<any>()
             .catch(() => null);
           if (!order) return;
+
+          const activeOrderStates = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"];
+          if (!activeOrderStates.includes(String(order.status || "").toUpperCase())) return;
 
           const isAssigned =
             user.role === "ADMIN" ||
@@ -229,11 +233,24 @@ export const initTrackingSocket = (io: Server) => {
             order.deliveryInfo?.partnerId === user.assignedPartnerId;
           if (!isAssigned) return;
 
+          if (user.assignedPartnerId) {
+            await Promise.all([
+              Partner.updateOne(
+                { partnerId: user.assignedPartnerId },
+                { $set: { currentLocation: { type: "Point", coordinates: [lng, lat], updatedAt: now } } }
+              ).catch(() => {}),
+              DeliveryPartner.updateOne(
+                { partnerId: user.assignedPartnerId },
+                { $set: { currentLocation: { type: "Point", coordinates: [lng, lat], updatedAt: now } } }
+              ).catch(() => {}),
+            ]);
+          }
+
           const payload = {
             orderId: order.orderId,
             orderNumber: order.orderNumber,
             partnerId: order.deliveryInfo?.partnerId || user.assignedPartnerId || user.id,
-            location: { latitude: lat, longitude: lng, heading: Number(location.heading || 0), timestamp: Date.now() },
+            location: { latitude: lat, longitude: lng, heading: Number(location.heading || 0), timestamp: now.getTime() },
           };
           const rooms = new Set<string>([
             "admins",

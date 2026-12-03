@@ -175,11 +175,13 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
       type: {
         type: String,
         enum: ["Point"],
-        default: "Point",
       },
       coordinates: {
         type: [Number],
-        default: [86.7381, 25.2425], // Sultanganj default
+        default: undefined,
+      },
+      updatedAt: {
+        type: Date,
       },
     },
     walletBalance: {
@@ -216,7 +218,7 @@ DeliveryPartnerSchema.methods.comparePassword = async function (candidate: strin
   return verifyDeliveryPassword(candidate, this.password);
 };
 
-DeliveryPartnerSchema.index({ currentLocation: "2dsphere" });
+DeliveryPartnerSchema.index({ currentLocation: "2dsphere" }, { sparse: true });
 
 export const DeliveryPartner = mongoose.model<IDeliveryPartner>(
   "DeliveryPartner",

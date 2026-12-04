@@ -339,10 +339,19 @@ async function runTests() {
       { status: "COMPLETED" },
       { headers: partnerHeaders }
     );
-    // Completion sets status COMPLETED; payment remains PENDING until cashCollected:true if two-step or allowed
-    assert.equal(completeWithoutCash.status, 200);
-    assert.equal(completeWithoutCash.data.booking.status, "COMPLETED");
-    assert.equal(completeWithoutCash.data.booking.paymentStatus, "PENDING", "Without cashCollected:true, COD stays PENDING");
+    assert.equal(completeWithoutCash.status, 400, "COD completion requires explicit cash collection");
+    const completeWithCash = await api.put(
+      `/bookings/${codBooking.bookingId}/status`,
+      { status: "COMPLETED", cashCollected: true },
+      { headers: partnerHeaders }
+    );
+    assert.equal(completeWithCash.status, 200);
+    assert.equal(completeWithCash.data.booking.status, "COMPLETED");
+    assert.equal(completeWithCash.data.booking.paymentStatus, "SUCCESS");
+    assert.ok(
+      completeWithCash.data.booking.timeline.some((event: any) => event.status === "CASH_COLLECTED"),
+      "Cash collection must be recorded in booking history"
+    );
 
     // 10. Second Cash booking: Complete WITH cashCollected:true -> paymentStatus becomes SUCCESS
     const codCreate2 = await api.post(
@@ -439,6 +448,7 @@ async function runTests() {
         category: "RESTAURANT",
         phone: "+919666666666",
         address: { street: "Station Road", city: "Patna", state: "Bihar", pincode: "800001" },
+        location: { type: "Point", coordinates: [85.1376, 25.5941] },
         isActive: true,
         isApproved: true,
       },
@@ -492,6 +502,7 @@ async function runTests() {
         category: "GROCERY",
         phone: "+919777777777",
         address: { street: "Kankarbagh", city: "Patna", state: "Bihar", pincode: "800020" },
+        location: { type: "Point", coordinates: [85.1585, 25.6022] },
         isActive: true,
         isApproved: true,
       },
@@ -565,8 +576,15 @@ async function runTests() {
     const blockedLogin = await api.post("/auth/delivery/login", { partnerId: riderId, password: "RiderStrong#88" });
     assert.equal(blockedLogin.status, 403, "Blocked rider must be rejected 403");
     await api.put(`/admin/delivery-partners/${riderId}/block`, { isBlocked: false }, { headers: adminHeaders });
-    const availOnline = await api.put("/partner/availability", { isOnline: true }, { headers: riderHeaders });
+    const availabilityWithoutGps = await api.put("/partner/availability", { isOnline: true }, { headers: riderHeaders });
+    assert.equal(availabilityWithoutGps.status, 400, "Going online without real GPS must be rejected");
+    const availOnline = await api.put(
+      "/partner/availability",
+      { isOnline: true, latitude: 25.60, longitude: 85.14 },
+      { headers: riderHeaders }
+    );
     assert.equal(availOnline.status, 200);
+    assert.deepEqual(availOnline.data.currentLocation.coordinates, [85.14, 25.60]);
 
     // 14. Flow B: Product / Food Order Lifecycle (IN-) + Mixed Cart Check + Rider Response + OTP + Payout
     // Mixed-shop cart item rejected
@@ -578,7 +596,7 @@ async function runTests() {
           { productId: dishId, quantity: 1, price: 1 },
           { productId: riceId, quantity: 1, price: 1 },
         ],
-        deliveryAddress: { street: "Boring Road", city: "Patna", pincode: "800001", phone: "+919111111111" },
+        deliveryAddress: { street: "Boring Road", city: "Patna", pincode: "800001", phone: "+919111111111", coordinates: [85.14, 25.60] },
         paymentMethod: "COD",
       },
       { headers: custHeaders }
@@ -591,7 +609,7 @@ async function runTests() {
       {
         shopId: foodShopId,
         items: [{ productId: dishId, quantity: 2, price: 1 }],
-        deliveryAddress: { street: "Boring Road", city: "Patna", pincode: "800001", phone: "+919111111111" },
+        deliveryAddress: { street: "Boring Road", city: "Patna", pincode: "800001", phone: "+919111111111", coordinates: [85.14, 25.60] },
         paymentMethod: "COD",
       },
       { headers: custHeaders }
@@ -636,6 +654,7 @@ async function runTests() {
     const deliveryOtp = reAssignRider.data.order?.deliveryInfo?.deliveryOtp;
     assert.ok(deliveryOtp && deliveryOtp.length === 4, "4-digit deliveryOtp generated on rider assignment");
     assert.equal((await api.put(`/orders/${ordId}/rider-response`, { action: "ACCEPT" }, { headers: riderHeaders })).status, 200);
+    assert.equal((await api.put(`/orders/${ordId}/status`, { status: "REACHED_SHOP" }, { headers: riderHeaders })).status, 200);
     assert.equal((await api.put(`/orders/${ordId}/status`, { status: "PICKED_UP" }, { headers: riderHeaders })).status, 200);
     assert.equal((await api.put(`/orders/${ordId}/status`, { status: "OUT_FOR_DELIVERY" }, { headers: riderHeaders })).status, 200);
 
@@ -702,7 +721,7 @@ async function runTests() {
         shopId: foodShopId,
         idempotencyKey: idemKeyOrd,
         items: [{ productId: dishId, quantity: 1 }],
-        deliveryAddress: { street: "Kankarbagh", city: "Patna", pincode: "800020", phone: "+919111111111" },
+        deliveryAddress: { street: "Kankarbagh", city: "Patna", pincode: "800020", coordinates: [85.14, 25.60], phone: "+919111111111" },
         paymentMethod: "COD",
       },
       { headers: custHeaders }
@@ -748,7 +767,7 @@ async function runTests() {
       {
         shopId: foodShopId,
         items: [{ productId: dishId, quantity: 1 }],
-        deliveryAddress: { street: "Ashiana", city: "Patna", pincode: "800014", phone: "+919111111111" },
+        deliveryAddress: { street: "Ashiana", city: "Patna", pincode: "800014", coordinates: [85.14, 25.60], phone: "+919111111111" },
         paymentMethod: "COD",
       },
       { headers: custHeaders }
@@ -830,6 +849,7 @@ async function runTests() {
     assert.ok(trackedOrd2?.driverCoords?.latitude === 25.605, "Admin live tracking radar returns persisted driverCoords");
 
     // Cancel allowed before PICKED_UP -> rejected 409 once PICKED_UP
+    assert.equal((await api.put(`/orders/${ord2Id}/status`, { status: "REACHED_SHOP" }, { headers: riderHeaders })).status, 200);
     assert.equal((await api.put(`/orders/${ord2Id}/status`, { status: "PICKED_UP" }, { headers: riderHeaders })).status, 200);
     const lateCancel = await api.put(`/orders/${ord2Id}/cancel`, { reason: "Too late" }, { headers: custHeaders });
     assert.equal(lateCancel.status, 409, "Customer cannot cancel order once PICKED_UP");

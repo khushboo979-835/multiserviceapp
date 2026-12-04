@@ -21,7 +21,7 @@ import deliveryRouter from "./routes/delivery.routes";
 import notificationRouter from "./routes/notification.routes";
 import partnerRouter from "./routes/partner.routes";
 import { requireAdmin } from "./middleware/adminAuth";
-import { MobileRepair, ensureDefaultMobileRepairs, DEFAULT_MOBILE_REPAIRS } from "./models/MobileRepair";
+import { MobileRepair } from "./models/MobileRepair";
 import { User } from "./models/User";
 
 // Load environment variables & verify critical signing secrets before handling requests
@@ -82,37 +82,18 @@ app.get("/api/users", requireAdmin, async (req, res) => {
 app.get(["/api/mobile-repairs", "/api/mobile-brands"], async (_req, res) => {
   try {
     let list = await MobileRepair.find({ isActive: true }).sort({ sortOrder: 1, createdAt: 1 });
-    if (!list || list.length === 0) {
-      await ensureDefaultMobileRepairs();
-      list = await MobileRepair.find({ isActive: true }).sort({ sortOrder: 1, createdAt: 1 });
-    }
-    const finalList = list && list.length > 0 ? list : DEFAULT_MOBILE_REPAIRS;
     return res.status(200).json({
       success: true,
-      repairs: finalList,
-      brands: finalList,
+      repairs: list,
+      brands: list,
     });
   } catch (error: any) {
-    return res.status(200).json({
-      success: true,
-      repairs: DEFAULT_MOBILE_REPAIRS,
-      brands: DEFAULT_MOBILE_REPAIRS,
-      fallback: true,
-    });
+    console.error("Failed to load mobile repairs catalog:", error);
+    return res.status(500).json({ success: false, message: "Failed to load mobile repairs catalog." });
   }
 });
 
-// Initialize MongoDB Atlas connection
-connectDB().then(async (conn) => {
-  if (conn) {
-    try {
-      const { ensureCatalogSeeded } = await import("./services/catalogSeed.service");
-      await ensureCatalogSeeded();
-    } catch (sErr: any) {
-      console.warn("⚠️ [ServerStartup] Auto-seed warning:", sErr?.message);
-    }
-  }
-});
+connectDB();
 
 import path from "path";
 import fs from "fs";

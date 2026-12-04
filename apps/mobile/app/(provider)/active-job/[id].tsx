@@ -30,48 +30,37 @@ import {
 } from "lucide-react-native";
 import ChatModal from "../../../src/components/chat/ChatModal";
 
+const normalizeServerBooking = (job: any, id: string) => ({
+  ...job,
+  id: job.bookingId || job._id || id,
+  customerName: job.customerName || "",
+  customerPhone: job.customerPhone || "",
+  serviceName: job.serviceTitle || job.serviceName || "",
+  address: job.selectedAddress?.formattedAddress || "",
+  latitude: Number(job.selectedAddress?.latitude),
+  longitude: Number(job.selectedAddress?.longitude),
+  amount: Number(job.pricing?.finalAmount ?? 0),
+});
+
 export default function ProviderActiveJobScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
 
-  const [booking, setBooking] = useState({
-    id: id || "",
-    customerName: "Customer",
-    customerPhone: "",
-    serviceName: "Service Assignment",
-    address: "",
-    latitude: 0,
-    longitude: 0,
-    amount: 0,
-    paymentMethod: "CASH_AFTER_SERVICE",
-    paymentStatus: "PENDING",
-    status: "EN_ROUTE" as "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "COMPLETED",
-  });
+  const [booking, setBooking] = useState<any | null>(null);
 
   useEffect(() => {
     if (!id) return;
-    apiClient
-      .get(`/bookings/${encodeURIComponent(String(id))}`)
+    apiClient.get(`/bookings/${encodeURIComponent(String(id))}`)
       .then((res) => {
-        const b = res.data?.booking;
-        if (b) {
-          setBooking({
-            id: b.bookingId || b._id || String(id),
-            customerName: b.customerName || "Customer",
-            customerPhone: b.customerPhone || "",
-            serviceName: b.serviceTitle || b.serviceName || "Service Assignment",
-            address: b.selectedAddress?.formattedAddress || b.address || "",
-            latitude: Number(b.selectedAddress?.latitude || 0),
-            longitude: Number(b.selectedAddress?.longitude || 0),
-            amount: Number(b.pricing?.finalAmount ?? b.amount ?? 0),
-            paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
-            paymentStatus: b.paymentStatus || "PENDING",
-            status: (b.status || "EN_ROUTE") as any,
-          });
-        }
+        const job = res.data?.booking;
+        if (!job) throw new Error("Booking was not found on the server.");
+        setBooking(normalizeServerBooking(job, String(id)));
       })
-      .catch(() => {});
+      .catch((error: any) => {
+        Alert.alert("Job unavailable", error?.response?.data?.message || error?.message || "Could not load this assigned job.");
+        setBooking(null);
+      });
   }, [id]);
 
   const [otp, setOtp] = useState("");
@@ -86,6 +75,10 @@ export default function ProviderActiveJobScreen() {
   useEffect(() => {
     let isMounted = true;
 
+    if (!booking || !id || !["ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"].includes(String(booking.status).toUpperCase())) {
+      return;
+    }
+
     const startLocationBroadcast = async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
@@ -93,8 +86,6 @@ export default function ProviderActiveJobScreen() {
           console.warn("Foreground location permission not granted");
           return;
         }
-        await Location.requestBackgroundPermissionsAsync().catch(() => {});
-
         locationSubscription.current = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
@@ -110,10 +101,10 @@ export default function ProviderActiveJobScreen() {
               await apiClient.post(`/bookings/${encodeURIComponent(String(id))}/telemetry`, {
                 latitude,
                 longitude,
-                heading: heading || 0,
+                heading: heading ?? 0,
               });
-            } catch {
-              // Silently retry next tick
+              } catch (error) {
+                console.warn("Partner location update failed:", error);
             }
           }
         );
@@ -128,11 +119,15 @@ export default function ProviderActiveJobScreen() {
       isMounted = false;
       locationSubscription.current?.remove();
     };
-  }, [id]);
+  }, [id, booking?.status]);
 
   const handleOpenNavigation = () => {
-    const lat = booking.latitude;
-    const lng = booking.longitude;
+    const lat = Number(booking?.latitude);
+    const lng = Number(booking?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+      Alert.alert("Location unavailable", "The server has no valid customer coordinates for this job.");
+      return;
+    }
     const label = encodeURIComponent(booking.address);
 
     const url = Platform.select({
@@ -160,7 +155,8 @@ export default function ProviderActiveJobScreen() {
         { otp: otp.trim() }
       );
       if (res.data?.success) {
-        setBooking((prev) => ({ ...prev, status: "IN_PROGRESS" }));
+        const refreshed = await apiClient.get(`/bookings/${encodeURIComponent(String(id))}`);
+        if (refreshed.data?.booking) setBooking(normalizeServerBooking(refreshed.data.booking, String(id)));
         Alert.alert("OTP Verified", "Doorstep work has officially started.");
       } else {
         setError(res.data?.message || "Invalid OTP code. Please verify with customer.");
@@ -194,7 +190,9 @@ export default function ProviderActiveJobScreen() {
                 cashCollected: isCash ? true : undefined,
                 note: "Completed by partner on active job screen",
               });
-              setBooking((prev) => ({ ...prev, status: "COMPLETED" }));
+              const refreshed = await apiClient.get(`/bookings/${encodeURIComponent(String(id))}`);
+              if (!refreshed.data?.booking) throw new Error("Server did not return the completed booking.");
+              setBooking(normalizeServerBooking(refreshed.data.booking, String(id)));
               Alert.alert(
                 "Job Completed!",
                 "Booking completed and settled cleanly.",
@@ -211,6 +209,19 @@ export default function ProviderActiveJobScreen() {
       ]
     );
   };
+
+  if (!booking) {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <ArrowLeft size={20} color="#0f172a" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Job unavailable</Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -373,15 +384,12 @@ export default function ProviderActiveJobScreen() {
             <View style={styles.providerPaymentBox}>
               <View style={styles.providerPaymentRow}>
                 <CreditCard size={18} color="#0f172a" />
-                <Text style={styles.providerPaymentTitle}>Doorstep UPI Settlement</Text>
+                <Text style={styles.providerPaymentTitle}>Payment Details</Text>
               </View>
-              <Text style={styles.providerPaymentSub}>
-                Customer pays via QR to company UPI: <Text style={{ fontWeight: "900", color: "#0f172a" }}>7352082614-3@ybl</Text>
-              </Text>
               <View style={styles.utrConfirmedBadge}>
                 <CheckCircle2 size={14} color="#16a34a" />
                 <Text style={styles.utrConfirmedText}>
-                  Paid via UPI • Reference: UTR #402891827364
+                  Payment method: {booking.paymentMethod || "Not specified"} • Status: {booking.paymentStatus || "Not specified"}
                 </Text>
               </View>
             </View>

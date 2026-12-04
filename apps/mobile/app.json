@@ -3,7 +3,7 @@
     "name": "Inisha",
     "slug": "inisha-city-service",
     "owner": "inshaservice",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -25,16 +25,13 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.inishacity.service",
-      "versionCode": 8,
+      "versionCode": 9,
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
-      ],
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyAOOch1BG92R9iYYnuyMEwEq0kj9uy5ysE"
-        }
-      }
+        "ACCESS_FINE_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ]
     },
     "updates": {
       "url": "https://u.expo.dev/37f13d43-b36d-44d2-80d1-21b8bfe0d9ea",
@@ -57,6 +54,14 @@
         }
       ],
       "expo-asset",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Inisha needs your location to set accurate delivery addresses and provide active-job navigation.",
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      "expo-notifications",
       "expo-updates"
     ],
     "scheme": "inishacityservice",

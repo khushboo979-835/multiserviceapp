@@ -23,7 +23,7 @@ export default function TrackBookingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { activeBooking, setActiveBooking, updateActiveBookingStatus, bookingHistory } = useBookingStore();
+  const { activeBooking, setActiveBooking, updateActiveBookingStatus } = useBookingStore();
   const [providerLoc, setProviderLoc] = useState<GeoLocation | null>(null);
   const [loading, setLoading] = useState(true);
   const [chatVisible, setChatVisible] = useState(false);
@@ -34,17 +34,10 @@ export default function TrackBookingScreen() {
   useEffect(() => {
     const fetchBookingFromApi = async () => {
       if (!id) return;
-      // Seed from local store if available
-      const found = bookingHistory.find((b) => b.id === id || (b as any).bookingId === id);
-      if (found && !activeBooking) {
-        setActiveBooking(found);
-      }
-
       try {
         const res = await apiClient.get(`/bookings/${id}`);
         if (res.data?.success && res.data.booking) {
           const b = res.data.booking;
-          const prev = useBookingStore.getState().activeBooking;
           const pName = b.assignedPartner?.name || b.providerName || null;
           const pPhone = b.assignedPartner?.phone || b.providerPhone || "";
           const pVehicle = b.assignedPartner?.vehicleNumber || b.providerVehicle || "";
@@ -59,7 +52,7 @@ export default function TrackBookingScreen() {
             setProviderLoc({
               latitude: Number(b.providerCoords.latitude),
               longitude: Number(b.providerCoords.longitude),
-              heading: Number(b.providerCoords.heading || 45),
+              heading: Number(b.providerCoords.heading || 0),
               timestamp: new Date(b.providerCoords.updatedAt).getTime(),
             });
           } else {
@@ -67,7 +60,6 @@ export default function TrackBookingScreen() {
           }
 
           setActiveBooking({
-            ...(prev || ({} as any)),
             ...b,
             id: b.bookingId || b._id || id,
             bookingId: b.bookingId || b._id || id,
@@ -76,14 +68,17 @@ export default function TrackBookingScreen() {
             providerPhone: pPhone,
             providerVehicle: pVehicle,
             assignedPartner: b.assignedPartner || null,
-            serviceTitle: b.serviceTitle || b.serviceName || "Doorstep Service",
-            serviceName: b.serviceName || b.serviceTitle || "Doorstep Service",
-            status: (b.status as BookingStatus) || "AWAITING_APPROVAL",
+            serviceTitle: b.serviceTitle || b.serviceName || "",
+            serviceName: b.serviceName || b.serviceTitle || "",
+            status: b.status as BookingStatus,
             otp: otpVal,
           } as Booking);
+        } else {
+          setActiveBooking(null);
         }
       } catch (err) {
         console.warn("Booking fetch notice:", err);
+        setActiveBooking(null);
       } finally {
         setLoading(false);
       }
@@ -318,7 +313,7 @@ export default function TrackBookingScreen() {
             latitude: Number(activeBooking.selectedAddress?.latitude || 0),
             longitude: Number(activeBooking.selectedAddress?.longitude || 0),
           }}
-          providerCoords={providerLoc}
+          providerCoords={activeBooking.assignedPartner?.id || activeBooking.providerId ? providerLoc : null}
           statusText={getStatusDescription()}
           vehicleNumber={vehicleNo}
         />

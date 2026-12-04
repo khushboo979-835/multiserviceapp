@@ -65,6 +65,7 @@ export interface IBooking extends Document {
   };
   paymentMethod: "UPI" | "WALLET" | "CASH_AFTER_SERVICE";
   paymentStatus: "PENDING" | "UNDER_REVIEW" | "SUCCESS" | "FAILED" | "REFUNDED";
+  cashCollected?: boolean;
   utrNumber?: string;
   transactionId?: string;
   idempotencyKey?: string;
@@ -178,7 +179,7 @@ const BookingSchema = new Schema<IBooking>(
     },
     providerRating: {
       type: Number,
-      default: 5.0,
+      default: 0,
     },
     categoryId: {
       type: String,
@@ -233,7 +234,7 @@ const BookingSchema = new Schema<IBooking>(
       vehicleNumber: { type: String, default: null },
       photo: { type: String, default: null },
       photoUrl: { type: String, default: null },
-      rating: { type: Number, default: 5.0 },
+      rating: { type: Number, default: 0 },
     },
     otp: { type: String, default: "" },
     startServiceOtp: {
@@ -258,6 +259,7 @@ const BookingSchema = new Schema<IBooking>(
       required: true,
       default: "PENDING",
     },
+    cashCollected: { type: Boolean, default: false },
     utrNumber: String,
     transactionId: String,
     idempotencyKey: { type: String, unique: true, sparse: true, index: true },

@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { Product, CartItem, Coupon, StoreOrder, StoreOrderStatus } from "../types";
-import { MOCK_COUPONS } from "../constants/mockData";
 
 export interface AddItemResult {
   success: boolean;
@@ -237,7 +236,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
             phone: backendOrder.assignedPartner.phone,
             vehicleNumber: backendOrder.assignedPartner.vehicleNumber || "",
             photoUrl: backendOrder.assignedPartner.photoUrl || backendOrder.assignedPartner.photo || "",
-            rating: backendOrder.assignedPartner.rating || 5.0,
+            rating: backendOrder.assignedPartner.rating || 0,
           }
         : null,
       placedAt: backendOrder.createdAt ? new Date(backendOrder.createdAt).toLocaleString() : "Just now",

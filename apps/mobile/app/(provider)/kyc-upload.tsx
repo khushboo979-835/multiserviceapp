@@ -1,49 +1,31 @@
-import React, { useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Alert } from "react-native";
+import React from "react";
+import { View, Text, TouchableOpacity, ScrollView, Alert } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../src/store/useAuthStore";
-import { ArrowLeft, Upload, FileText, CheckCircle, AlertTriangle } from "lucide-react-native";
+import { ArrowLeft, Upload, CheckCircle, AlertTriangle } from "lucide-react-native";
 
 import BrandLogo from "../../src/components/common/BrandLogo";
 
 export default function KycUploadScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { setKycStatus, providerProfile } = useAuthStore();
-  
-  const [aadhaarUrl, setAadhaarUrl] = useState<string | null>(null);
-  const [panUrl, setPanUrl] = useState<string | null>(null);
-  const [licenseUrl, setLicenseUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { providerProfile } = useAuthStore();
 
   const kycStatus = providerProfile?.kycStatus ?? "NOT_SUBMITTED";
 
-  const handleDocumentSelect = (docType: "AADHAAR" | "PAN" | "LICENSE") => {
-    const mockUrl = `https://s3.amazonaws.com/kyc-docs/${docType.toLowerCase()}_mock.jpg`;
-    if (docType === "AADHAAR") setAadhaarUrl(mockUrl);
-    if (docType === "PAN") setPanUrl(mockUrl);
-    if (docType === "LICENSE") setLicenseUrl(mockUrl);
+  const handleDocumentSelect = () => {
+    Alert.alert(
+      "Upload unavailable",
+      "Secure document upload is not configured in this app. No file was attached."
+    );
   };
 
-  const handleSubmitKyc = async () => {
-    if (!aadhaarUrl || !panUrl || !licenseUrl) {
-      Alert.alert("Error", "Please upload all required KYC documents to submit verification request.");
-      return;
-    }
-
-    setLoading(true);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      
-      setKycStatus("PENDING");
-      Alert.alert("Verification Pending", "KYC documents submitted successfully. Verification takes up to 24 hours.");
-      router.back();
-    } catch (error) {
-      console.error("KYC submission error:", error);
-    } finally {
-      setLoading(false);
-    }
+  const handleSubmitKyc = () => {
+    Alert.alert(
+      "Submission unavailable",
+      "No KYC documents were uploaded or submitted. Please contact Admin to complete verification."
+    );
   };
 
   return (
@@ -97,27 +79,20 @@ export default function KycUploadScreen() {
       <View className="space-y-5">
         <View className="mb-2">
           <Text className="text-slate-900 text-2xl font-black mb-0.5">Government ID Proofs</Text>
-          <Text className="text-slate-500 text-xs font-semibold">Upload clear photos of government documents.</Text>
+          <Text className="text-slate-500 text-xs font-semibold">
+            Secure upload is not configured. This screen cannot submit documents.
+          </Text>
         </View>
 
         {/* Aadhaar */}
         <View className="mb-4 bg-white border border-slate-200 p-5 rounded-3xl shadow-sm shadow-slate-200">
           <Text className="text-slate-900 font-extrabold text-sm mb-2.5">Aadhaar Card (Front & Back)</Text>
           <TouchableOpacity 
-            onPress={() => handleDocumentSelect("AADHAAR")}
+            onPress={handleDocumentSelect}
             className="border-2 border-dashed border-slate-300 bg-slate-50 p-5 rounded-2xl items-center justify-center flex-row"
           >
-            {aadhaarUrl ? (
-              <>
-                <FileText size={20} color="#16a34a" />
-                <Text className="text-emerald-700 font-bold text-xs ml-2">aadhaar_verified.jpg attached</Text>
-              </>
-            ) : (
-              <>
-                <Upload size={20} color="#ef4444" />
-                <Text className="text-slate-700 font-bold text-xs ml-2">Upload Front & Back Photo</Text>
-              </>
-            )}
+            <Upload size={20} color="#ef4444" />
+            <Text className="text-slate-700 font-bold text-xs ml-2">Select Front & Back Photo</Text>
           </TouchableOpacity>
         </View>
 
@@ -125,20 +100,11 @@ export default function KycUploadScreen() {
         <View className="mb-4 bg-white border border-slate-200 p-5 rounded-3xl shadow-sm shadow-slate-200">
           <Text className="text-slate-900 font-extrabold text-sm mb-2.5">Permanent Account Number (PAN)</Text>
           <TouchableOpacity 
-            onPress={() => handleDocumentSelect("PAN")}
+            onPress={handleDocumentSelect}
             className="border-2 border-dashed border-slate-300 bg-slate-50 p-5 rounded-2xl items-center justify-center flex-row"
           >
-            {panUrl ? (
-              <>
-                <FileText size={20} color="#16a34a" />
-                <Text className="text-emerald-700 font-bold text-xs ml-2">pan_card.jpg attached</Text>
-              </>
-            ) : (
-              <>
-                <Upload size={20} color="#ef4444" />
-                <Text className="text-slate-700 font-bold text-xs ml-2">Upload PAN Card Photo</Text>
-              </>
-            )}
+            <Upload size={20} color="#ef4444" />
+            <Text className="text-slate-700 font-bold text-xs ml-2">Select PAN Card Photo</Text>
           </TouchableOpacity>
         </View>
 
@@ -146,36 +112,23 @@ export default function KycUploadScreen() {
         <View className="mb-5 bg-white border border-slate-200 p-5 rounded-3xl shadow-sm shadow-slate-200">
           <Text className="text-slate-900 font-extrabold text-sm mb-2.5">Driving License / Trade Certificate</Text>
           <TouchableOpacity 
-            onPress={() => handleDocumentSelect("LICENSE")}
+            onPress={handleDocumentSelect}
             className="border-2 border-dashed border-slate-300 bg-slate-50 p-5 rounded-2xl items-center justify-center flex-row"
           >
-            {licenseUrl ? (
-              <>
-                <FileText size={20} color="#16a34a" />
-                <Text className="text-emerald-700 font-bold text-xs ml-2">license_document.jpg attached</Text>
-              </>
-            ) : (
-              <>
-                <Upload size={20} color="#ef4444" />
-                <Text className="text-slate-700 font-bold text-xs ml-2">Upload License or Certificate</Text>
-              </>
-            )}
+            <Upload size={20} color="#ef4444" />
+            <Text className="text-slate-700 font-bold text-xs ml-2">Select License or Certificate</Text>
           </TouchableOpacity>
         </View>
 
         {/* Submit */}
         <TouchableOpacity
           onPress={handleSubmitKyc}
-          disabled={loading || kycStatus === "APPROVED"}
+          disabled={kycStatus === "APPROVED"}
           className={`w-full bg-brand-500 active:bg-brand-600 py-4.5 rounded-2xl items-center justify-center shadow-lg shadow-brand-500/30 mb-8 ${
-            loading || kycStatus === "APPROVED" ? "opacity-50" : ""
+            kycStatus === "APPROVED" ? "opacity-50" : ""
           }`}
         >
-          {loading ? (
-            <ActivityIndicator size="small" color="#fff" />
-          ) : (
-            <Text className="text-white font-extrabold text-base">Submit Documents for Review</Text>
-          )}
+          <Text className="text-white font-extrabold text-base">Submit Documents for Review</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>

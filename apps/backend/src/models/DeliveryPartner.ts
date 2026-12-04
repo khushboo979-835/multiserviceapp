@@ -1,22 +1,5 @@
 import mongoose, { Schema, Document } from "mongoose";
-import crypto from "crypto";
-
-function hashDeliveryPassword(plain: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.pbkdf2Sync(plain, salt, 1000, 64, "sha512").toString("hex");
-  return `${salt}:${hash}`;
-}
-
-function verifyDeliveryPassword(plain: string, stored: string): boolean {
-  if (!stored) return false;
-  const parts = stored.split(":");
-  if (parts.length !== 2) {
-    return plain === stored;
-  }
-  const [salt, originalHash] = parts;
-  const testHash = crypto.pbkdf2Sync(plain, salt, 1000, 64, "sha512").toString("hex");
-  return testHash === originalHash;
-}
+import { hashPartnerPassword, verifyPartnerPassword } from "./Partner";
 
 export type VehicleType =
   | "Bike"
@@ -194,7 +177,7 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
     },
     rating: {
       type: Number,
-      default: 5.0,
+      default: 0,
     },
   },
   { timestamps: true }
@@ -203,11 +186,14 @@ const DeliveryPartnerSchema = new Schema<IDeliveryPartner>(
 // Hash password before saving using built-in Node crypto (PBKDF2-SHA512), skipping if already hashed
 DeliveryPartnerSchema.pre("save", function (next) {
   if (!this.isModified("password")) return next();
-  if (typeof this.password === "string" && this.password.includes(":") && this.password.length > 60) {
+  if (
+    typeof this.password === "string" &&
+    (this.password.startsWith("pbkdf2$") || /^[a-f0-9]{32}:[a-f0-9]{128}$/i.test(this.password))
+  ) {
     return next();
   }
   try {
-    this.password = hashDeliveryPassword(this.password);
+    this.password = hashPartnerPassword(this.password);
     next();
   } catch (err: any) {
     next(err);
@@ -215,7 +201,7 @@ DeliveryPartnerSchema.pre("save", function (next) {
 });
 
 DeliveryPartnerSchema.methods.comparePassword = async function (candidate: string): Promise<boolean> {
-  return verifyDeliveryPassword(candidate, this.password);
+  return verifyPartnerPassword(candidate, this.password);
 };
 
 DeliveryPartnerSchema.index({ currentLocation: "2dsphere" }, { sparse: true });

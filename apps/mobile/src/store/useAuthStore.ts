@@ -35,6 +35,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initAuth: async () => {
     try {
+      await AsyncStorage.multiRemove(["@user_orders", "@booking_history", "@active_booking"]);
+      const { useCartStore } = require("./useCartStore");
+      useCartStore.getState().setOrders([]);
+      const { useBookingStore } = require("./useBookingStore");
+      useBookingStore.getState().resetBookingStore();
       const [storedToken, storedUser, storedProvider] = await Promise.all([
         AsyncStorage.getItem("@auth_token"),
         AsyncStorage.getItem("@user_profile"),

@@ -143,7 +143,6 @@ const ShopSchema: Schema = new Schema(
       },
       coordinates: {
         type: [Number], // [longitude, latitude]
-        default: [85.1376, 25.5941],
         required: true,
       },
     },

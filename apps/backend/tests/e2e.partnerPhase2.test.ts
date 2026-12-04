@@ -140,7 +140,7 @@ async function runPhase2Tests() {
       name: "Manoj AC Tech",
       phone: "9300000001",
       serviceCategories: ["AC Repair & Service"],
-      password: "TempPass@1",
+      password: "TechStrongPass@1",
       isOnline: true,
       maxActiveJobs: 1,
     }, { headers: { Authorization: `Bearer ${adminToken}` } });
@@ -161,7 +161,7 @@ async function runPhase2Tests() {
       name: "Suresh Plumber",
       phone: "9300000002",
       serviceCategories: ["Plumbing"],
-      password: "TempPass@2",
+      password: "TechStrongPass@2",
       isOnline: true,
       maxActiveJobs: 1,
     }, { headers: { Authorization: `Bearer ${adminToken}` } });
@@ -174,7 +174,7 @@ async function runPhase2Tests() {
       name: "Alok AC Specialist",
       phone: "9300000003",
       serviceCategories: ["AC Repair & Service"],
-      password: "TempPass@3",
+      password: "TechStrongPass@3",
       isOnline: true,
       maxActiveJobs: 1,
     }, { headers: { Authorization: `Bearer ${adminToken}` } });
@@ -190,7 +190,7 @@ async function runPhase2Tests() {
         phone: `940000000${i}`,
         vehicleType: "Bike",
         vehicleNumber: `BR-10-AB-100${i}`,
-        password: `RiderPass@${i}`,
+        password: `RiderStrongPass@${i}`,
         isOnline: true,
         maxActiveJobs: 2,
       }, { headers: { Authorization: `Bearer ${adminToken}` } });
@@ -199,25 +199,25 @@ async function runPhase2Tests() {
     }
 
     // Verify Delivery Rider login & Technician login tokens
-    const tech1Login = await api.post("/auth/provider/login", { partnerId: tech1Id, password: "TempPass@1" });
+    const tech1Login = await api.post("/auth/provider/login", { partnerId: tech1Id, password: "TechStrongPass@1" });
     assert.equal(tech1Login.status, 200);
     assert.equal(tech1Login.data.mustChangePassword, true);
     const tech1Token = tech1Login.data.token;
 
-    const tech2Login = await api.post("/auth/provider/login", { partnerId: tech2Id, password: "TempPass@2" });
+    const tech2Login = await api.post("/auth/provider/login", { partnerId: tech2Id, password: "TechStrongPass@2" });
     assert.equal(tech2Login.status, 200);
     const tech2Token = tech2Login.data.token;
 
-    const tech3Login = await api.post("/auth/provider/login", { partnerId: tech3Id, password: "TempPass@3" });
+    const tech3Login = await api.post("/auth/provider/login", { partnerId: tech3Id, password: "TechStrongPass@3" });
     assert.equal(tech3Login.status, 200);
     const tech3Token = tech3Login.data.token;
 
-    const rider1Login = await api.post("/auth/delivery/login", { partnerId: riderIds[0], password: "RiderPass@1" });
+    const rider1Login = await api.post("/auth/delivery/login", { partnerId: riderIds[0], password: "RiderStrongPass@1" });
     assert.equal(rider1Login.status, 200);
     const rider1Token = rider1Login.data.token;
 
     // Wrong portal role must reject cleanly
-    const crossLogin = await api.post("/auth/delivery/login", { partnerId: tech1Id, password: "TempPass@1" });
+    const crossLogin = await api.post("/auth/delivery/login", { partnerId: tech1Id, password: "TechStrongPass@1" });
     assert.equal(crossLogin.status, 403, "Technician must be blocked on Rider portal");
 
     // ------------------------------------------------------------------
@@ -316,6 +316,15 @@ async function runPhase2Tests() {
       { headers: { Authorization: `Bearer ${adminToken}` } }
     );
     assert.equal(catMismatch.status, 400, "Plumber technician must be rejected for AC Repair booking");
+
+    const customerPartnerAccess = await api.get("/partner/me", {
+      headers: { Authorization: `Bearer ${customerToken}` },
+    });
+    const adminPartnerAccess = await api.get("/partner/me", {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(customerPartnerAccess.status, 403, "Customer tokens cannot access partner endpoints");
+    assert.equal(adminPartnerAccess.status, 403, "Admin tokens cannot access partner endpoints");
 
     const ordTestRes = await api.post("/orders/checkout", {
       shopId: shop.shopId,

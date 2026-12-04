@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   Platform,
+  Alert,
 } from "react-native";
 import { FormField, BookingFormConfig, FormFieldOption } from "../../types";
 import { Check, Calendar, MapPin, Upload, Compass, CreditCard, Banknote } from "lucide-react-native";
@@ -368,7 +369,10 @@ export default function DynamicFormBuilder({
             </Text>
             <TouchableOpacity
               onPress={() => {
-                handleInputChange(field.id, "https://s3.amazonaws.com/mock-bucket/issue_photo.jpg");
+                Alert.alert(
+                  "Upload unavailable",
+                  "Secure image upload is not configured in this app. No file was attached."
+                );
               }}
               disabled={isLoading}
               style={[
@@ -384,7 +388,7 @@ export default function DynamicFormBuilder({
               ) : (
                 <View style={styles.uploadInner}>
                   <Upload size={22} color="#ef4444" />
-                  <Text style={styles.uploadPromptText}>Upload Device Photo (Optional)</Text>
+                  <Text style={styles.uploadPromptText}>Photo upload unavailable in this app version</Text>
                 </View>
               )}
             </TouchableOpacity>

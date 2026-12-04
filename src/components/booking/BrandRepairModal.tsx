@@ -20,6 +20,7 @@ import {
   Clock,
   Award,
   MapPin,
+  Crosshair,
   Check,
   CheckSquare,
   Square,
@@ -32,6 +33,7 @@ import { MOBILE_REPAIR_CATALOG } from "../../constants/servicesCatalogData";
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
+import { LocationService } from "../../services/location.service";
 
 interface BrandRepairModalProps {
   visible: boolean;
@@ -55,6 +57,7 @@ export default function BrandRepairModal({
   const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
   const [customProblem, setCustomProblem] = useState<string>("");
   const [customerAddress, setCustomerAddress] = useState<string>("");
+  const [customerCoordinates, setCustomerCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<"CASH_AFTER_SERVICE" | "UPI">("CASH_AFTER_SERVICE");
   const [scheduledTime, setScheduledTime] = useState<string>("Within 60 Minutes");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -112,9 +115,20 @@ export default function BrandRepairModal({
         setSelectedIssues([]);
       }
       setCustomProblem("");
-      setCustomerAddress(user?.address || "Patna, Bihar (Auto-Detect)");
+      setCustomerAddress(user?.address || "");
+      setCustomerCoordinates(null);
     }
   }, [visible, initialBrand, brands, user]);
+
+  const handleDetectLocation = async () => {
+    try {
+      const location = await LocationService.getCurrentLocation();
+      setCustomerAddress(location.formattedAddress);
+      setCustomerCoordinates({ latitude: location.latitude, longitude: location.longitude });
+    } catch (error: any) {
+      Alert.alert("Location Required", error?.message || "Allow GPS to set the service address.");
+    }
+  };
 
   const rawActiveBrand =
     brands.find((b) => (b.name || (b as any).brandName) === selectedBrandName) ||
@@ -210,6 +224,15 @@ export default function BrandRepairModal({
       Alert.alert("Address Required", "Please enter your doorstep address so our technician can reach you.");
       return;
     }
+    if (
+      !customerCoordinates ||
+      !Number.isFinite(customerCoordinates.latitude) ||
+      !Number.isFinite(customerCoordinates.longitude) ||
+      (customerCoordinates.latitude === 0 && customerCoordinates.longitude === 0)
+    ) {
+      Alert.alert("Location Required", "Use GPS to set the exact service location before booking.");
+      return;
+    }
 
     setIsSubmitting(true);
 
@@ -222,11 +245,11 @@ export default function BrandRepairModal({
       totalAmount,
       paymentMethod,
       userId: user.id || (user as any)._id,
-      customerName: user.name || `Customer ${user.phoneNumber?.slice(-4) || ""}`,
+      customerName: user.name || "",
       customerPhone: user.phoneNumber,
       address: customerAddress.trim(),
-      latitude: 25.5941,
-      longitude: 85.1376,
+      latitude: customerCoordinates.latitude,
+      longitude: customerCoordinates.longitude,
       scheduledDate: new Date().toISOString().split("T")[0],
       scheduledTime,
     };
@@ -234,30 +257,11 @@ export default function BrandRepairModal({
     try {
       const response = await apiClient.post("/bookings/repair", payload, { timeout: 12000 });
       const createdBooking = response.data?.booking;
-      const bookingId = String(createdBooking?.bookingId || createdBooking?._id || `rep_${Date.now()}`);
-      useBookingStore.getState().setActiveBooking({
-        id: bookingId,
-        bookingId,
-        customerId: String(user.id || (user as any)._id || ""),
-        customerName: payload.customerName,
-        customerPhone: payload.customerPhone,
-        categoryId: "cat_mobile",
-        subcategoryId: "sub_mobile_repair",
-        serviceName: `Mobile Repair (${brandName} ${selectedModel})`,
-        serviceTitle: `Mobile Repair (${brandName} ${selectedModel})`,
-        status: "AWAITING_APPROVAL",
-        paymentMethod,
-        paymentStatus: paymentMethod === "UPI" ? "UNDER_REVIEW" : "PENDING",
-        otp: "",
-        providerId: null,
-        providerName: null,
-        assignedPartner: null,
-        pricing: { basePrice: totalAmount, addonsTotal: 0, finalAmount: totalAmount },
-        address: { formattedAddress: payload.address, latitude: payload.latitude, longitude: payload.longitude },
-        scheduledDate: payload.scheduledDate,
-        scheduledTime: payload.scheduledTime,
-        createdAt: Date.now(),
-      } as any);
+      const bookingId = String(createdBooking?.bookingId || createdBooking?._id || "");
+      if (!response.data?.success || !bookingId || !createdBooking) {
+        throw new Error(response.data?.message || "Server did not confirm the repair booking.");
+      }
+      useBookingStore.getState().setActiveBooking({ ...createdBooking, id: bookingId } as any);
 
       setIsSubmitting(false);
       onClose();
@@ -421,12 +425,19 @@ export default function BrandRepairModal({
           {/* Doorstep Address Bar */}
           <View style={styles.sectionContainer}>
             <Text style={styles.sectionHeading}>5. Doorstep Service Location</Text>
+            <TouchableOpacity onPress={handleDetectLocation} style={styles.addressBox}>
+              <Crosshair size={18} color="#dc2626" />
+              <Text style={styles.inputHelperText}>Use current GPS coordinates</Text>
+            </TouchableOpacity>
             <View style={styles.addressBox}>
               <MapPin size={18} color="#dc2626" />
               <TextInput
                 style={styles.addressInput}
                 value={customerAddress}
-                onChangeText={setCustomerAddress}
+                onChangeText={(value) => {
+                  setCustomerAddress(value);
+                  setCustomerCoordinates(null);
+                }}
                 placeholder="Enter doorstep delivery address (House No, Street, Landmark)"
                 placeholderTextColor="#94a3b8"
               />

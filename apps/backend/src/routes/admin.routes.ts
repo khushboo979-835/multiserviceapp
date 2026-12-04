@@ -1494,8 +1494,8 @@ router.post("/services", async (req: Request, res: Response) => {
       mediaUrls: resolvedMediaUrls,
       description: description || "",
       isActive: isActive !== false,
-      rating: 4.9,
-      reviewCount: 25,
+      rating: 0,
+      reviewCount: 0,
     });
 
     return res.status(201).json({

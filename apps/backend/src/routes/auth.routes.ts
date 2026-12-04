@@ -5,7 +5,10 @@ import { Otp } from "../models/Otp";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { Partner, hashPartnerPassword, normalizePartnerPhone, verifyPartnerPassword } from "../models/Partner";
-import { resolveOrHydratePartner } from "../services/partnerDispatch.service";
+import {
+  isFakeOrDefaultCoordinate,
+  resolveOrHydratePartner,
+} from "../services/partnerDispatch.service";
 import Shop from "../models/Shop";
 import { SmsService } from "../services/sms.service";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth.middleware";
@@ -403,12 +406,46 @@ const handleUnifiedPartnerLogin = async (
       });
     }
 
+    if (partner.loginLockedUntil && partner.loginLockedUntil.getTime() > Date.now()) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many failed sign-in attempts. Try again after 15 minutes.",
+      });
+    }
+
     const passValid = await partner.comparePassword(cleanPass);
     if (!passValid) {
+      const updatedPartner = await Partner.findByIdAndUpdate(
+        partner._id,
+        { $inc: { failedLoginAttempts: 1 } },
+        { new: true, projection: { failedLoginAttempts: 1 } }
+      );
+      if (Number(updatedPartner?.failedLoginAttempts || 0) >= 5) {
+        await Partner.updateOne(
+          { _id: partner._id },
+          { $set: { loginLockedUntil: new Date(Date.now() + 15 * 60 * 1000) } }
+        );
+        return res.status(429).json({
+          success: false,
+          message: "Too many failed sign-in attempts. Try again after 15 minutes.",
+        });
+      }
       return res.status(401).json({
         success: false,
         message: "Invalid ID or Password. Please contact Inisha Admin.",
       });
+    }
+
+    if (!partner.passwordHash.startsWith("pbkdf2$")) {
+      partner.passwordHash = hashPartnerPassword(cleanPass);
+      partner.failedLoginAttempts = 0;
+      partner.loginLockedUntil = undefined;
+      await partner.save();
+    } else {
+      await Partner.updateOne(
+        { _id: partner._id },
+        { $set: { failedLoginAttempts: 0 }, $unset: { loginLockedUntil: 1 } }
+      );
     }
 
     if (expectedType && partner.type !== expectedType) {
@@ -854,6 +891,20 @@ const handleUpdateProfile = async (req: AuthenticatedRequest, res: Response) => 
     if (dob !== undefined) user.dob = String(dob).trim();
     if (age !== undefined && !Number.isNaN(Number(age))) user.age = Number(age);
     if (Array.isArray(savedAddresses)) {
+      const hasInvalidAddress = savedAddresses.some((savedAddress: any) => {
+        const latitude = Number(savedAddress?.latitude);
+        const longitude = Number(savedAddress?.longitude);
+        return (
+          !String(savedAddress?.formattedAddress || "").trim() ||
+          isFakeOrDefaultCoordinate(latitude, longitude)
+        );
+      });
+      if (hasInvalidAddress) {
+        return res.status(400).json({
+          success: false,
+          message: "Every saved address must include a valid formatted address and GPS coordinates.",
+        });
+      }
       user.savedAddresses = savedAddresses;
     }
     if (currentLocation && Array.isArray(currentLocation.coordinates)) {

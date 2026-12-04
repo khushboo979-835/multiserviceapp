@@ -1,6 +1,7 @@
 import { Service } from "../models/Service";
 import { CategoryModel } from "../models/Category";
 import { MobileRepair } from "../models/MobileRepair";
+import { assertLocalTestDatabase } from "../utils/localDatabaseGuard";
 
 export interface CatalogItemDefinition {
   serviceName: string;
@@ -548,6 +549,7 @@ export async function ensureCatalogSeeded(): Promise<{
   upsertedServices: number;
   totalServices: number;
 }> {
+  assertLocalTestDatabase(process.env.TEST_MONGODB_URI || process.env.MONGODB_URI);
   console.log("🌱 [SeedCatalog] Checking and syncing 57 master services into MongoDB...");
 
   let upsertedCount = 0;

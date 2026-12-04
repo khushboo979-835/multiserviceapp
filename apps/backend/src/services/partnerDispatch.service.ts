@@ -22,13 +22,7 @@ export const DEFAULT_OFFER_TIMEOUT_SECONDS = Math.max(
 export const LOCATION_FRESHNESS_MS = 15 * 60 * 1000; // 15 minutes
 
 const ACTIVE_BOOKING_STATUSES = ["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
-const ACTIVE_ORDER_STATUSES = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"];
-
-const KNOWN_DEFAULT_COORDS: Array<[number, number]> = [
-  [25.2425, 86.7381], // legacy Sultanganj default
-  [28.4905, 77.0815], // legacy Gurugram default
-  [25.5941, 85.1376], // legacy Patna default
-];
+const ACTIVE_ORDER_STATUSES = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "REACHED_SHOP", "PICKED_UP", "OUT_FOR_DELIVERY"];
 
 export const isFakeOrDefaultCoordinate = (lat?: number | null, lng?: number | null): boolean => {
   if (lat == null || lng == null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
@@ -36,10 +30,8 @@ export const isFakeOrDefaultCoordinate = (lat?: number | null, lng?: number | nu
   }
   const nLat = Number(lat);
   const nLng = Number(lng);
-  if (Math.abs(nLat) < 0.001 && Math.abs(nLng) < 0.001) return true;
-  return KNOWN_DEFAULT_COORDS.some(
-    ([dLat, dLng]) => Math.abs(nLat - dLat) < 0.00015 && Math.abs(nLng - dLng) < 0.00015
-  );
+  return Math.abs(nLat) < 0.001 && Math.abs(nLng) < 0.001 ||
+    nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180;
 };
 
 export const isRecentLocation = (updatedAt?: Date | string | number | null, maxAgeMs = LOCATION_FRESHNESS_MS): boolean => {
@@ -58,7 +50,7 @@ export const getValidPartnerLocation = (
   const lng = Number(coords[0]);
   const lat = Number(coords[1]);
   if (isFakeOrDefaultCoordinate(lat, lng)) return null;
-  const updatedAt = partner?.currentLocation?.updatedAt || partner?.updatedAt;
+  const updatedAt = partner?.currentLocation?.updatedAt;
   if (!updatedAt) return null;
   if (requireRecent && !isRecentLocation(updatedAt)) return null;
   return { latitude: lat, longitude: lng, updatedAt: new Date(updatedAt) };
@@ -212,7 +204,7 @@ export const resolveOrHydratePartner = async (
         ...(realLoc ? { currentLocation: realLoc } : {}),
         activeJobCount: 0,
         maxActiveJobs: 3,
-        rating: Number(legacyDp.rating || 5.0),
+        rating: Number(legacyDp.rating || 0),
         completedJobs: Number(legacyDp.totalDeliveries || 0),
         walletBalance: Number(legacyDp.walletBalance || 0),
         legacyDeliveryPartnerId: String(legacyDp._id),
@@ -257,7 +249,7 @@ export const resolveOrHydratePartner = async (
         ...(realLoc ? { currentLocation: realLoc } : {}),
         activeJobCount: 0,
         maxActiveJobs: 1,
-        rating: Number(legacyProv.rating || 5.0),
+        rating: Number(legacyProv.rating || 0),
         reviewCount: Number(legacyProv.reviewCount || 0),
         completedJobs: Number(legacyProv.completedJobs || 0),
         walletBalance: Number(legacyProv.walletBalance || 0),
@@ -550,7 +542,7 @@ export const assignBookingAtomic = async (params: {
     vehicleNumber: acquiredPartner.vehicleNumber || "",
     photo: acquiredPartner.profilePhoto || "",
     photoUrl: acquiredPartner.profilePhoto || "",
-    rating: Number(acquiredPartner.rating || 5.0),
+    rating: Number(acquiredPartner.rating || 0),
   };
 
   const assignmentEntries: any[] = [];
@@ -582,7 +574,7 @@ export const assignBookingAtomic = async (params: {
         providerName: acquiredPartner.name,
         providerPhone: acquiredPartner.formattedPhone || `+91${acquiredPartner.phone}`,
         providerVehicle: acquiredPartner.vehicleNumber || acquiredPartner.vehicleType || "",
-        providerRating: Number(acquiredPartner.rating || 5.0),
+        providerRating: Number(acquiredPartner.rating || 0),
         otp: generatedOtp,
         startServiceOtp: generatedOtp,
         status: "ASSIGNED",
@@ -859,7 +851,7 @@ export const assignOrderRiderAtomic = async (params: {
     vehicleNumber: vehicleDisplay,
     photo: acquiredRider.profilePhoto || "",
     photoUrl: acquiredRider.profilePhoto || "",
-    rating: Number(acquiredRider.rating || 5.0),
+    rating: Number(acquiredRider.rating || 0),
   };
 
   const assignmentEntries: any[] = [];

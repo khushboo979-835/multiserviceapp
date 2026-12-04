@@ -3,37 +3,33 @@
  * STRICTLY FORBIDDEN IN PRODUCTION (NODE_ENV === "production").
  */
 import dotenv from "dotenv";
-import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { User } from "../models/User";
 import { DeliveryPartner } from "../models/DeliveryPartner";
+import { hashPartnerPassword } from "../models/Partner";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { CategoryModel } from "../models/Category";
+import { generateTemporaryPassword, hashPasswordSalted } from "../utils/password";
+import { assertLocalTestDatabase } from "../utils/localDatabaseGuard";
 
 dotenv.config();
 
 async function seedLocalDev() {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run dev seed script when NODE_ENV=production.");
+  if (process.env.NODE_ENV !== "development") {
+    throw new Error("Refusing to run dev seed script unless NODE_ENV=development.");
   }
 
   const uri = process.env.TEST_MONGODB_URI || process.env.MONGODB_URI;
   if (!uri) {
     throw new Error("TEST_MONGODB_URI or MONGODB_URI is required to run dev seeder.");
   }
-
-  // Strictly block connecting to live databases ("multiserviceapp" or "test")
-  const dbNameMatch = uri.match(/\/([^/?]+)(?:\?|$)/);
-  const targetDb = (dbNameMatch?.[1] || "").toLowerCase();
-  if (targetDb === "multiserviceapp" || targetDb === "test") {
-    throw new Error(`Refusing to run dev seed script on live database "${targetDb}". Use local MongoDB or "multiserviceapp_test".`);
-  }
+  const targetDb = assertLocalTestDatabase(uri);
 
   await mongoose.connect(uri);
   console.log("[seedLocalDev] Connected to local dev MongoDB");
 
-  const salt = crypto.randomBytes(16).toString("hex");
-  const devHash = `${salt}:${crypto.pbkdf2Sync("devpass123", salt, 1000, 64, "sha512").toString("hex")}`;
+  const devPassword = generateTemporaryPassword(24);
+  const devHash = hashPasswordSalted(devPassword);
 
   await User.findOneAndUpdate(
     { phoneNumber: "+919000000001" },
@@ -68,7 +64,7 @@ async function seedLocalDev() {
       name: "Dev Partner",
       phone: "+919000000002",
       email: "devpartner@local.test",
-      password: "devpass123",
+      password: hashPartnerPassword(devPassword),
       vehicleType: "Bike",
       vehicleNumber: "DEV-01-0001",
       isVerified: true,

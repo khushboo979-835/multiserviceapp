@@ -13,21 +13,12 @@ interface LiveTrackingMapProps {
   vehicleNumber?: string;
 }
 
-const KNOWN_DEFAULT_COORDS: Array<[number, number]> = [
-  [25.2425, 86.7381],
-  [28.4905, 77.0815],
-  [25.5941, 85.1376],
-];
-
 const isValidRecentGps = (loc: GeoLocation | null): loc is GeoLocation => {
   if (!loc) return false;
   const lat = Number(loc.latitude);
   const lng = Number(loc.longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
   if (Math.abs(lat) < 0.001 && Math.abs(lng) < 0.001) return false;
-  if (KNOWN_DEFAULT_COORDS.some(([dLat, dLng]) => Math.abs(lat - dLat) < 0.00015 && Math.abs(lng - dLng) < 0.00015)) {
-    return false;
-  }
   const ts = Number(loc.timestamp || 0);
   if (!ts || Date.now() - ts > 15 * 60 * 1000) return false;
   return true;

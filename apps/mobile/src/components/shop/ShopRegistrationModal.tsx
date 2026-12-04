@@ -65,12 +65,12 @@ export default function ShopRegistrationModal({
   const [email, setEmail] = useState(user?.email || "");
   const [street, setStreet] = useState("");
   const [landmark, setLandmark] = useState("");
-  const [city, setCity] = useState("Patna");
-  const [pincode, setPincode] = useState("800001");
+  const [city, setCity] = useState("");
+  const [pincode, setPincode] = useState("");
   const [description, setDescription] = useState("");
   const [deliveryModel, setDeliveryModel] = useState<"HYBRID" | "INISHA_DELIVERY" | "SHOP_DELIVERY">("HYBRID");
   const [prepTime, setPrepTime] = useState("20");
-  const [coordinates, setCoordinates] = useState<[number, number]>([85.1376, 25.5941]); // [lng, lat]
+  const [coordinates, setCoordinates] = useState<[number, number] | null>(null);
 
   // Business KYC & Licensing Fields
   const [fssaiLicenseNumber, setFssaiLicenseNumber] = useState("");
@@ -113,6 +113,10 @@ export default function ShopRegistrationModal({
     }
     if (!street.trim()) {
       Alert.alert("Required", "Please provide the shop street address.");
+      return;
+    }
+    if (!coordinates) {
+      Alert.alert("Location Required", "Use device GPS to set the exact shop pickup location.");
       return;
     }
 

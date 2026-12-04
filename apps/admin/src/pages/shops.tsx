@@ -50,7 +50,7 @@ interface ShopItem {
   };
   location: {
     type: string;
-    coordinates: [number, number]; // [lng, lat]
+    coordinates?: [number, number]; // [lng, lat]
   };
   openingHours: {
     openTime: string;
@@ -110,6 +110,8 @@ export default function ShopsManagementPage() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successToast, setSuccessToast] = useState("");
   const [credModal, setCredModal] = useState<{ title: string; loginId: string; temporaryPassword: string } | null>(null);
+  const [shopLongitude, setShopLongitude] = useState("");
+  const [shopLatitude, setShopLatitude] = useState("");
 
   // Form State
   const [formData, setFormData] = useState<Partial<ShopItem>>({
@@ -125,13 +127,12 @@ export default function ShopsManagementPage() {
     address: {
       street: "",
       landmark: "",
-      city: "Patna",
-      state: "Bihar",
-      pincode: "800001",
+      city: "",
+      state: "",
+      pincode: "",
     },
     location: {
       type: "Point",
-      coordinates: [85.1376, 25.5941],
     },
     openingHours: {
       openTime: "09:00 AM",
@@ -171,26 +172,27 @@ export default function ShopsManagementPage() {
 
   const handleOpenAddModal = () => {
     setEditingShop(null);
+    setShopLongitude("");
+    setShopLatitude("");
     setFormData({
       name: "",
       legalName: "",
       vertical: "FOOD",
       category: "RESTAURANT",
       description: "",
-      logoUrl: "https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=400&q=80",
-      coverImageUrl: "https://images.unsplash.com/photo-1509440159596-0249088772ff?w=1000&q=80",
-      phone: "+91 95078 60048",
+      logoUrl: "",
+      coverImageUrl: "",
+      phone: "",
       email: "",
       address: {
-        street: "Boring Road",
+        street: "",
         landmark: "",
-        city: "Patna",
-        state: "Bihar",
-        pincode: "800001",
+        city: "",
+        state: "",
+        pincode: "",
       },
       location: {
         type: "Point",
-        coordinates: [85.1376, 25.5941],
       },
       openingHours: {
         openTime: "09:00 AM",
@@ -224,6 +226,8 @@ export default function ShopsManagementPage() {
 
   const handleOpenEditModal = (shop: ShopItem) => {
     setEditingShop(shop);
+    setShopLongitude(String(shop.location.coordinates?.[0] ?? ""));
+    setShopLatitude(String(shop.location.coordinates?.[1] ?? ""));
     setFormData({
       ...shop,
       vertical: inferVertical(shop),
@@ -242,12 +246,30 @@ export default function ShopsManagementPage() {
     setErrorMessage("");
 
     try {
+      const longitude = shopLongitude.trim() ? Number(shopLongitude) : NaN;
+      const latitude = shopLatitude.trim() ? Number(shopLatitude) : NaN;
+      if (
+        !Number.isFinite(longitude) ||
+        !Number.isFinite(latitude) ||
+        Math.abs(longitude) > 180 ||
+        Math.abs(latitude) > 90 ||
+        (longitude === 0 && latitude === 0)
+      ) {
+        setErrorMessage("Enter the shop's real longitude and latitude before saving.");
+        return;
+      }
+      const coordinates: [number, number] = [longitude, latitude];
+      const shopData = {
+        ...formData,
+        location: { type: "Point", coordinates },
+      };
+
       if (editingShop) {
         const targetId = editingShop.shopId || (editingShop as any)._id;
-        await apiClient.put(`/shops/${targetId}`, formData);
+        await apiClient.put(`/shops/${targetId}`, shopData);
         setSuccessToast(`Shop "${formData.name}" updated successfully!`);
       } else {
-        const res = await apiClient.post("/shops", formData);
+        const res = await apiClient.post("/shops", shopData);
         setSuccessToast(`Shop "${formData.name}" onboarded successfully!`);
         if (res.data?.credentials) {
           setCredModal({
@@ -1071,7 +1093,7 @@ export default function ShopsManagementPage() {
                     </label>
                     <input
                       type="text"
-                      value={formData.address?.city || "Patna"}
+                      value={formData.address?.city || ""}
                       onChange={(e) =>
                         setFormData({
                           ...formData,
@@ -1088,13 +1110,46 @@ export default function ShopsManagementPage() {
                     </label>
                     <input
                       type="text"
-                      value={formData.address?.pincode || "800001"}
+                      value={formData.address?.pincode || ""}
                       onChange={(e) =>
                         setFormData({
                           ...formData,
                           address: { ...formData.address!, pincode: e.target.value },
                         })
                       }
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      Shop Longitude *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={-180}
+                      max={180}
+                      step="any"
+                      value={shopLongitude}
+                      onChange={(e) => setShopLongitude(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      Shop Latitude *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={-90}
+                      max={90}
+                      step="any"
+                      value={shopLatitude}
+                      onChange={(e) => setShopLatitude(e.target.value)}
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
                     />
                   </div>

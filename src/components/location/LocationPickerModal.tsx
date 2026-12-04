@@ -34,6 +34,7 @@ import { LocationService, UserAddressDetails } from "../../services/location.ser
 import { useAddressStore } from "../../store/useAddressStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { SavedAddress } from "../../types";
+import MapView, { Marker } from "react-native-maps";
 
 interface LocationPickerModalProps {
   visible: boolean;
@@ -76,7 +77,7 @@ export default function LocationPickerModal({
   const [houseNo, setHouseNo] = useState("");
   const [street, setStreet] = useState("");
   const [landmark, setLandmark] = useState("");
-  const [city, setCity] = useState(user?.city || "Bhagalpur");
+  const [city, setCity] = useState(user?.city || "");
   const [pincode, setPincode] = useState("");
   const [receiverPhone, setReceiverPhone] = useState(user?.phoneNumber || "");
   const [formLat, setFormLat] = useState<number | undefined>(undefined);
@@ -102,7 +103,7 @@ export default function LocationPickerModal({
     setHouseNo("");
     setStreet("");
     setLandmark("");
-    setCity(currentLocation?.city || user?.city || "Bhagalpur");
+    setCity(currentLocation?.city || user?.city || "");
     setPincode(currentLocation?.postalCode || "");
     setReceiverPhone(user?.phoneNumber || "");
     setFormLat(currentLocation?.latitude);
@@ -122,7 +123,7 @@ export default function LocationPickerModal({
     setHouseNo(addr.houseNo || "");
     setStreet(addr.street || addr.formattedAddress || "");
     setLandmark(addr.landmark || "");
-    setCity(addr.city || "Bhagalpur");
+    setCity(addr.city || "");
     setPincode(addr.pincode || "");
     setReceiverPhone(addr.receiverPhone || user?.phoneNumber || "");
     setFormLat(addr.latitude);
@@ -144,9 +145,7 @@ export default function LocationPickerModal({
       setFormLng(loc.longitude);
       onClose();
     } catch {
-      const fallback = LocationService.getFallbackLocation();
-      onSelectLocation(fallback);
-      onClose();
+      Alert.alert("Location Required", "Allow device location or select a saved address with coordinates.");
     } finally {
       setDetectingGps(false);
     }
@@ -182,6 +181,20 @@ export default function LocationPickerModal({
       Alert.alert("City Required", "Please enter your city.");
       return;
     }
+    if (
+      typeof formLat !== "number" ||
+      typeof formLng !== "number" ||
+      !Number.isFinite(formLat) ||
+      !Number.isFinite(formLng) ||
+      Math.abs(formLat) > 90 ||
+      Math.abs(formLng) > 180 ||
+      (formLat === 0 && formLng === 0)
+    ) {
+      Alert.alert("Pin Required", "Use device GPS to place a valid map pin before saving this address.");
+      return;
+    }
+    const latitude = formLat;
+    const longitude = formLng;
 
     const cleanParts = [
       houseNo.trim(),
@@ -204,8 +217,8 @@ export default function LocationPickerModal({
           pincode: pincode.trim(),
           receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
           formattedAddress,
-          latitude: formLat || currentLocation?.latitude || 0,
-          longitude: formLng || currentLocation?.longitude || 0,
+          latitude,
+          longitude,
           isDefault: makeDefault,
         });
         const updatedAddr: SavedAddress = {
@@ -218,8 +231,8 @@ export default function LocationPickerModal({
           pincode: pincode.trim(),
           receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
           formattedAddress,
-          latitude: formLat || currentLocation?.latitude || 0,
-          longitude: formLng || currentLocation?.longitude || 0,
+          latitude,
+          longitude,
           isDefault: makeDefault,
         };
         await selectActiveAddress(updatedAddr);
@@ -228,8 +241,8 @@ export default function LocationPickerModal({
           city: city.trim(),
           postalCode: pincode.trim(),
           landmark: landmark.trim(),
-          latitude: updatedAddr.latitude || 0,
-          longitude: updatedAddr.longitude || 0,
+          latitude,
+          longitude,
         });
       } else {
         const created = await addAddress({
@@ -241,8 +254,8 @@ export default function LocationPickerModal({
           pincode: pincode.trim(),
           receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
           formattedAddress,
-          latitude: formLat || currentLocation?.latitude || 0,
-          longitude: formLng || currentLocation?.longitude || 0,
+          latitude,
+          longitude,
           isDefault: makeDefault,
         });
         onSelectLocation({
@@ -250,8 +263,8 @@ export default function LocationPickerModal({
           city: created.city,
           postalCode: created.pincode,
           landmark: created.landmark,
-          latitude: created.latitude || 0,
-          longitude: created.longitude || 0,
+          latitude,
+          longitude,
         });
       }
       setMode("LIST");
@@ -298,31 +311,18 @@ export default function LocationPickerModal({
       setSearchQuery("");
       onClose();
     } catch {
-      onSelectLocation({
-        formattedAddress: searchQuery.trim(),
-        latitude: 25.5941,
-        longitude: 85.1376,
-        city: searchQuery.trim(),
-        landmark: searchQuery.trim(),
-      });
-      setSearchQuery("");
-      onClose();
+      Alert.alert("Address Not Located", "Could not find coordinates. Please use GPS or select a valid address.");
     } finally {
       setSearching(false);
     }
   };
 
-  const handleSelectPopularCity = async (c: { name: string; state: string; lat: number; lng: number }) => {
-    const loc: UserAddressDetails = {
-      formattedAddress: `${c.name}, ${c.state}`,
-      city: c.name,
-      region: c.state,
-      latitude: c.lat,
-      longitude: c.lng,
-      landmark: c.name,
-    };
-    onSelectLocation(loc);
-    onClose();
+  const handleSelectPopularCity = async (c: { name: string; state: string }) => {
+    setCity(c.name);
+    setStreet("");
+    setFormLat(undefined);
+    setFormLng(undefined);
+    setMode("ADD");
   };
 
   const renderTagIcon = (addrTag: string, selected: boolean) => {
@@ -414,6 +414,37 @@ export default function LocationPickerModal({
                   {detectingGps ? "Detecting GPS Coordinates..." : "Use current location to auto-fill"}
                 </Text>
               </TouchableOpacity>
+
+              {Number.isFinite(formLat) && Number.isFinite(formLng) && (formLat !== 0 || formLng !== 0) && (
+                <MapView
+                  style={{ height: 190, borderRadius: 14, marginBottom: 14 }}
+                  initialRegion={{
+                    latitude: Number(formLat),
+                    longitude: Number(formLng),
+                    latitudeDelta: 0.005,
+                    longitudeDelta: 0.005,
+                  }}
+                  onPress={(event) => {
+                    setFormLat(event.nativeEvent.coordinate.latitude);
+                    setFormLng(event.nativeEvent.coordinate.longitude);
+                  }}
+                >
+                  <Marker
+                    coordinate={{ latitude: Number(formLat), longitude: Number(formLng) }}
+                    draggable
+                    onDragEnd={(event) => {
+                      const { latitude, longitude } = event.nativeEvent.coordinate;
+                      setFormLat(latitude);
+                      setFormLng(longitude);
+                      LocationService.geocodeAddress(`${latitude}, ${longitude}`)
+                        .then((location) => {
+                          if (location.formattedAddress) setStreet(location.formattedAddress);
+                        })
+                        .catch(() => undefined);
+                    }}
+                  />
+                </MapView>
+              )}
 
               {/* Tag Selector */}
               <Text style={styles.formLabel}>SAVE ADDRESS AS *</Text>

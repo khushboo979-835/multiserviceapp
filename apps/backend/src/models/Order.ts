@@ -12,6 +12,7 @@ export type OrderStatus =
   | "RIDER_ASSIGNED"
   | "ASSIGNED"
   | "RIDER_ACCEPTED"
+  | "REACHED_SHOP"
   | "PICKED_UP"
   | "OUT_FOR_DELIVERY"
   | "DELIVERED"
@@ -186,6 +187,7 @@ const OrderSchema: Schema = new Schema(
         "RIDER_ASSIGNED",
         "ASSIGNED",
         "RIDER_ACCEPTED",
+        "REACHED_SHOP",
         "PICKED_UP",
         "OUT_FOR_DELIVERY",
         "DELIVERED",
@@ -207,7 +209,7 @@ const OrderSchema: Schema = new Schema(
       vehicleNumber: { type: String, default: null },
       photo: { type: String, default: null },
       photoUrl: { type: String, default: null },
-      rating: { type: Number, default: 5.0 },
+      rating: { type: Number, default: 0 },
     },
     deliveryInfo: {
       deliveryModel: {

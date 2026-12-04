@@ -53,8 +53,16 @@ export const updateRiderLocation = async (req: AuthenticatedRequest, res: Respon
   try {
     const partnerId = req.user?.assignedPartnerId || req.user?.id;
     const { latitude, longitude, deliveryId } = req.body;
+    const lat = Number(latitude);
+    const lng = Number(longitude);
 
-    if (!latitude || !longitude) {
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lng) > 180 ||
+      (lat === 0 && lng === 0)
+    ) {
       return res.status(400).json({ success: false, message: "Valid coordinates are required" });
     }
 
@@ -65,7 +73,7 @@ export const updateRiderLocation = async (req: AuthenticatedRequest, res: Respon
         $set: {
           currentLocation: {
             type: "Point",
-            coordinates: [longitude, latitude],
+            coordinates: [lng, lat],
           },
           isOnline: true,
         },
@@ -80,7 +88,7 @@ export const updateRiderLocation = async (req: AuthenticatedRequest, res: Respon
           $set: {
             currentLocation: {
               type: "Point",
-              coordinates: [longitude, latitude],
+              coordinates: [lng, lat],
             },
           },
         }
@@ -92,8 +100,8 @@ export const updateRiderLocation = async (req: AuthenticatedRequest, res: Respon
         if (io) {
           io.to(`delivery:${deliveryId}`).to("admins").emit(`delivery:${deliveryId}:location`, {
             deliveryId,
-            latitude,
-            longitude,
+            latitude: lat,
+            longitude: lng,
             updatedAt: new Date(),
           });
         }
@@ -103,7 +111,7 @@ export const updateRiderLocation = async (req: AuthenticatedRequest, res: Respon
     return res.status(200).json({
       success: true,
       message: "Location updated successfully",
-      coordinates: [longitude, latitude],
+      coordinates: [lng, lat],
     });
   } catch (error: any) {
     console.error("updateRiderLocation error:", error);

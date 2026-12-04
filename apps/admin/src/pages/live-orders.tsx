@@ -99,7 +99,34 @@ export default function LiveOrdersMapPage() {
       const L = window.L;
       if (!L || !mapContainerRef.current) return;
       if (!mapInstanceRef.current) {
-        mapInstanceRef.current = L.map(mapContainerRef.current).setView([25.5941, 85.1376], 12);
+        const points: Array<[number, number]> = [];
+        activeOrders.forEach((order) => {
+          const drop = order.deliveryAddress?.coordinates;
+          if (Array.isArray(drop) && drop.length === 2) points.push([Number(drop[1]), Number(drop[0])]);
+          const rider = order.driverCoords;
+          if (rider?.latitude && rider?.longitude) points.push([Number(rider.latitude), Number(rider.longitude)]);
+        });
+        activeBookings.forEach((booking) => {
+          const customer = booking.selectedAddress;
+          if (customer?.latitude && customer?.longitude) points.push([Number(customer.latitude), Number(customer.longitude)]);
+          const partner = booking.providerCoords;
+          if (partner?.latitude && partner?.longitude) points.push([Number(partner.latitude), Number(partner.longitude)]);
+        });
+        [onlineRiders, onlineProviders].forEach((partners) =>
+          partners.forEach((partner) => {
+            const coords = partner.currentLocation?.coordinates;
+            if (Array.isArray(coords) && coords.length === 2) points.push([Number(coords[1]), Number(coords[0])]);
+          })
+        );
+        const firstPoint = points.find(([lat, lng]) =>
+          Number.isFinite(lat) &&
+          Number.isFinite(lng) &&
+          Math.abs(lat) <= 90 &&
+          Math.abs(lng) <= 180 &&
+          !(lat === 0 && lng === 0)
+        );
+        if (!firstPoint) return;
+        mapInstanceRef.current = L.map(mapContainerRef.current).setView(firstPoint, 12);
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
           attribution: "&copy; OpenStreetMap contributors",
         }).addTo(mapInstanceRef.current);
@@ -135,7 +162,7 @@ export default function LiveOrdersMapPage() {
     script.async = true;
     script.onload = initLeaflet;
     document.body.appendChild(script);
-  }, []);
+  }, [activeOrders, activeBookings, onlineRiders, onlineProviders]);
 
   const renderMarkers = () => {
     const L = window.L;

@@ -47,6 +47,7 @@ import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
 import { apiClient } from "../../../src/api/apiClient";
+import { useAddressStore } from "../../../src/store/useAddressStore";
 
 const { width } = Dimensions.get("window");
 
@@ -97,19 +98,30 @@ export default function CartScreen() {
     async function loadAddress() {
       try {
         const stored = await AsyncStorage.getItem("@user_delivery_address");
+        await useAddressStore.getState().initAddresses(user);
+        const savedAddress = useAddressStore.getState().getActiveAddress();
+        if (
+          savedAddress &&
+          typeof savedAddress.latitude === "number" &&
+          typeof savedAddress.longitude === "number" &&
+          Number.isFinite(savedAddress.latitude) &&
+          Number.isFinite(savedAddress.longitude) &&
+          (savedAddress.latitude !== 0 || savedAddress.longitude !== 0)
+        ) {
+          setDeliveryAddress(savedAddress.formattedAddress);
+          setAddressInput(savedAddress.formattedAddress);
+          setDeliveryCoords([savedAddress.longitude, savedAddress.latitude]);
+          return;
+        }
         if (stored && stored.trim().length > 0) {
           setDeliveryAddress(stored.trim());
           setAddressInput(stored.trim());
-        } else if (user?.address && user.address.trim().length > 0) {
-          setDeliveryAddress(user.address.trim());
-          setAddressInput(user.address.trim());
-        } else {
-          const loc = await LocationService.getCurrentLocation().catch(() => null);
-          if (loc?.formattedAddress) {
-            setDeliveryAddress(loc.formattedAddress);
-            setAddressInput(loc.formattedAddress);
-            setDeliveryCoords([loc.longitude, loc.latitude]);
-          }
+        }
+        const loc = await LocationService.getCurrentLocation().catch(() => null);
+        if (loc?.formattedAddress) {
+          setDeliveryAddress(loc.formattedAddress);
+          setAddressInput(loc.formattedAddress);
+          setDeliveryCoords([loc.longitude, loc.latitude]);
         }
       } catch {}
     }
@@ -138,7 +150,19 @@ export default function CartScreen() {
       return;
     }
 
+    let coordinates = deliveryCoords;
+    if (!coordinates || !Number.isFinite(coordinates[0]) || !Number.isFinite(coordinates[1])) {
+      try {
+        const geocoded = await LocationService.geocodeAddress(trimmed);
+        coordinates = [geocoded.longitude, geocoded.latitude];
+      } catch {
+        Alert.alert("Location Required", "Set a valid map location or use device GPS before saving this address.");
+        return;
+      }
+    }
+
     setDeliveryAddress(trimmed);
+    setDeliveryCoords(coordinates);
     await AsyncStorage.setItem("@user_delivery_address", trimmed);
 
     // Update user profile in local store
@@ -160,6 +184,8 @@ export default function CartScreen() {
           userId: user?.id,
           phone: user?.phoneNumber,
           address: trimmed,
+          longitude: coordinates[0],
+          latitude: coordinates[1],
         }),
       }).catch(() => {});
     } catch {}
@@ -228,6 +254,16 @@ export default function CartScreen() {
       setIsAddressModalOpen(true);
       return;
     }
+    if (
+      !deliveryCoords ||
+      !Number.isFinite(deliveryCoords[0]) ||
+      !Number.isFinite(deliveryCoords[1]) ||
+      (deliveryCoords[0] === 0 && deliveryCoords[1] === 0)
+    ) {
+      Alert.alert("Location Required", "Use GPS or choose a saved address with valid coordinates before placing an order.");
+      setIsAddressModalOpen(true);
+      return;
+    }
 
     const targetShopId = useCartStore.getState().currentShopId || (items[0]?.product as any)?.shopId;
     if (!targetShopId) {
@@ -274,8 +310,7 @@ export default function CartScreen() {
               })),
               deliveryAddress: {
                 street: deliveryAddress.trim(),
-                city: user.city || "Patna",
-                pincode: "800001",
+                city: user.city || "",
                 ...(deliveryCoords ? { coordinates: deliveryCoords } : {}),
                 phone: user.phoneNumber,
               },

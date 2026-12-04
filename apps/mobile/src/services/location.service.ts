@@ -22,18 +22,65 @@ export class LocationService {
       .trim();
   }
 
+  public static async reverseGeocodeCoordinates(
+    latitude: number,
+    longitude: number
+  ): Promise<UserAddressDetails> {
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180 ||
+      (latitude === 0 && longitude === 0)
+    ) {
+      throw new Error("Choose a valid map location.");
+    }
+
+    const results = await Location.reverseGeocodeAsync({ latitude, longitude });
+    const result = results[0];
+    if (!result) {
+      throw new Error("No street address was found for this map pin. Enter the address manually.");
+    }
+    const isPlusCode = (value?: string | null) =>
+      !value ||
+      /^[A-Z0-9]{2,8}\+[A-Z0-9]{2,6}$/i.test(value.trim()) ||
+      (/\+/.test(value) && /^[A-Z0-9+]+$/i.test(value.trim()));
+    const parts = [
+      isPlusCode(result.name) ? null : result.name,
+      isPlusCode(result.street) ? null : result.street,
+      result.district || result.subregion,
+      result.city,
+      result.region,
+      result.postalCode,
+    ].filter(Boolean);
+    const formattedAddress = this.sanitizeAddress(parts.join(", "));
+    if (!formattedAddress) {
+      throw new Error("No street address was found for this map pin. Enter the address manually.");
+    }
+
+    return {
+      formattedAddress,
+      landmark: (isPlusCode(result.name) ? null : result.name) || result.street || "",
+      city: result.city || result.subregion || "",
+      district: result.district || result.subregion || "",
+      region: result.region || "",
+      postalCode: result.postalCode || "",
+      latitude,
+      longitude,
+    };
+  }
+
   /**
    * Requests device GPS permission and fetches current real-time GPS coordinates
    * with reverse geocoding into a complete formatted Indian address.
    */
   public static async getCurrentLocation(): Promise<UserAddressDetails> {
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") {
-        console.warn("Location permission not granted, using fallback location");
-        return this.getFallbackLocation();
-      }
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== "granted") {
+      throw new Error("Location permission is required to set a delivery address.");
+    }
 
+    try {
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
@@ -41,7 +88,7 @@ export class LocationService {
       const { latitude, longitude } = position.coords;
 
       // Reverse geocode coordinates to real address
-      let formattedAddress = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+      let formattedAddress = "";
       let city = "";
       let district = "";
       let region = "";
@@ -100,24 +147,8 @@ export class LocationService {
       };
     } catch (err) {
       console.error("Error getting live device location:", err);
-      return this.getFallbackLocation();
+      throw err;
     }
-  }
-
-  /**
-   * Unresolved location placeholder (0,0 coordinates indicate no GPS detected yet)
-   */
-  public static getFallbackLocation(): UserAddressDetails {
-    return {
-      formattedAddress: "",
-      latitude: 0,
-      longitude: 0,
-      city: "",
-      district: "",
-      region: "",
-      postalCode: "",
-      landmark: "",
-    };
   }
 
   /**
@@ -167,7 +198,7 @@ export class LocationService {
   public static async geocodeAddress(query: string): Promise<UserAddressDetails> {
     const clean = query.trim();
     if (!clean) {
-      return this.getFallbackLocation();
+      throw new Error("Enter an address before searching for its location.");
     }
 
     try {
@@ -227,36 +258,26 @@ export class LocationService {
       console.warn("Geocode query error:", err);
     }
 
-    // Default coordinate offset based on query
-    return {
-      formattedAddress: clean,
-      latitude: 25.5941,
-      longitude: 85.1376,
-      city: clean,
-      landmark: clean,
-      district: "",
-      region: "India",
-      postalCode: "",
-    };
+    throw new Error("Could not find coordinates for this address. Use GPS or select a map pin.");
   }
 
   /**
    * Popular serviceable cities
    */
-  public static getPopularCities(): { name: string; state: string; lat: number; lng: number }[] {
+  public static getPopularCities(): { name: string; state: string }[] {
     return [
-      { name: "Sultanganj", state: "Bihar (Dilgouri / Rahmatnagar)", lat: 25.2425, lng: 86.7381 },
-      { name: "Dilgouri", state: "Sultanganj, Bhagalpur", lat: 25.2418, lng: 86.7375 },
-      { name: "Bhagalpur", state: "Bihar", lat: 25.2425, lng: 86.9842 },
-      { name: "Patna", state: "Bihar", lat: 25.5941, lng: 85.1376 },
-      { name: "Munger", state: "Bihar", lat: 25.3757, lng: 86.4744 },
-      { name: "Kahalgaon", state: "Bihar", lat: 25.2638, lng: 87.2343 },
-      { name: "Delhi NCR", state: "Delhi", lat: 28.6139, lng: 77.209 },
-      { name: "Gurugram", state: "Haryana", lat: 28.4595, lng: 77.0266 },
-      { name: "Noida", state: "Uttar Pradesh", lat: 28.5355, lng: 77.391 },
-      { name: "Lucknow", state: "Uttar Pradesh", lat: 26.8467, lng: 80.9462 },
-      { name: "Bangalore", state: "Karnataka", lat: 12.9716, lng: 77.5946 },
-      { name: "Kolkata", state: "West Bengal", lat: 22.5726, lng: 88.3639 },
+      { name: "Sultanganj", state: "Bihar (Dilgouri / Rahmatnagar)" },
+      { name: "Dilgouri", state: "Sultanganj, Bhagalpur" },
+      { name: "Bhagalpur", state: "Bihar" },
+      { name: "Patna", state: "Bihar" },
+      { name: "Munger", state: "Bihar" },
+      { name: "Kahalgaon", state: "Bihar" },
+      { name: "Delhi NCR", state: "Delhi" },
+      { name: "Gurugram", state: "Haryana" },
+      { name: "Noida", state: "Uttar Pradesh" },
+      { name: "Lucknow", state: "Uttar Pradesh" },
+      { name: "Bangalore", state: "Karnataka" },
+      { name: "Kolkata", state: "West Bengal" },
     ];
   }
 

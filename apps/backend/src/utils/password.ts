@@ -1,13 +1,15 @@
 import crypto from "crypto";
 
+const PBKDF2_ITERATIONS = 310_000;
+
 /**
- * Hash a password using random 16-byte salt + PBKDF2-SHA512.
- * Output format: "<saltHex>:<hashHex>"
+ * Hash a password using PBKDF2-SHA512 with a random 16-byte salt.
+ * Output format: "pbkdf2$iterations$saltHex$hashHex"
  */
 export function hashPasswordSalted(plain: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.pbkdf2Sync(String(plain), salt, 1000, 64, "sha512").toString("hex");
-  return `${salt}:${hash}`;
+  const hash = crypto.pbkdf2Sync(String(plain), salt, PBKDF2_ITERATIONS, 64, "sha512").toString("hex");
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${salt}$${hash}`;
 }
 
 /**
@@ -16,6 +18,18 @@ export function hashPasswordSalted(plain: string): string {
  */
 export function verifyPassword(candidate: string, stored: string): boolean {
   if (!candidate || !stored) return false;
+
+  if (stored.startsWith("pbkdf2$")) {
+    const parts = stored.split("$");
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 1_000_000) return false;
+    const [, , salt, originalHex] = parts;
+    const derivedHex = crypto.pbkdf2Sync(String(candidate), salt, iterations, 64, "sha512").toString("hex");
+    const a = Buffer.from(derivedHex, "hex");
+    const b = Buffer.from(originalHex, "hex");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
 
   if (stored.includes(":")) {
     const parts = stored.split(":");
@@ -43,11 +57,22 @@ export function verifyPassword(candidate: string, stored: string): boolean {
 /**
  * Generate a secure random temporary password for Admin-created Partner/Rider/Shop credentials.
  */
-export function generateTemporaryPassword(length = 8): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  let result = "";
-  for (let i = 0; i < length; i++) {
-    result += chars[crypto.randomInt(0, chars.length)];
+export function generateTemporaryPassword(length = 16): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%&*+-=?";
+  const chars = upper + lower + digits + symbols;
+  const result = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)],
+  ];
+  while (result.length < Math.max(length, 12)) result.push(chars[crypto.randomInt(chars.length)]);
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
   }
-  return result;
+  return result.join("");
 }

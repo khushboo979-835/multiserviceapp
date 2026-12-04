@@ -51,7 +51,7 @@ export default function TrackOrderScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { orders, updateOrderStatus, addItem } = useCartStore();
+  const { updateOrderStatus, addItem } = useCartStore();
   const [mapExpanded, setMapExpanded] = useState(false);
 
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
@@ -64,12 +64,6 @@ export default function TrackOrderScreen() {
 
   useEffect(() => {
     const fetchOrder = async () => {
-      // Seed initial state from local cartStore for zero-flash display
-      const local = orders.find((o) => o.id === id || o.orderNumber === id);
-      if (local) {
-        setActiveOrder((prev) => prev || local);
-      }
-
       // Sync live state strictly from MongoDB backend API
       if (id) {
         try {
@@ -95,16 +89,7 @@ export default function TrackOrderScreen() {
             } else {
               setDriverLoc(null);
             }
-            const partnerSrc = o.assignedPartner?.name
-              ? o.assignedPartner
-              : o.deliveryInfo?.partnerName
-              ? {
-                  name: o.deliveryInfo.partnerName,
-                  phone: o.deliveryInfo.partnerPhone || "",
-                  vehicleNumber: o.deliveryInfo.partnerVehicle || "",
-                  rating: o.assignedPartner?.rating,
-                }
-              : null;
+            const partnerSrc = o.assignedPartner?.name ? o.assignedPartner : null;
 
             const mappedPartner = partnerSrc
               ? {
@@ -121,11 +106,11 @@ export default function TrackOrderScreen() {
               id: o.orderId || o._id || id,
               orderNumber: o.orderNumber || id,
               shopId: o.shopId || "",
-              shopName: o.shopName || "Verified Store",
+              shopName: o.shopName || "",
               items: (o.items || []).map((it: any) => ({
                 product: {
-                  id: it.productId || it.id || "prod",
-                  name: it.name || "Item",
+                  id: it.productId || it.id || "",
+                  name: it.name || "",
                   price: it.price || 0,
                   originalPrice: it.originalPrice || it.price || 0,
                   discountPercentage: 0,
@@ -135,7 +120,7 @@ export default function TrackOrderScreen() {
                   imageUrl: it.imageUrl || "",
                   unit: it.variant || "1 Unit",
                   inStock: true,
-                  rating: 4.8,
+                  rating: 0,
                   ratingsCount: 0,
                   deliveryTimeMins: 15,
                 },
@@ -151,12 +136,12 @@ export default function TrackOrderScreen() {
               isGift: false,
               deliveryAddress: o.deliveryAddress?.street
                 ? [o.deliveryAddress.street, o.deliveryAddress.city].filter(Boolean).join(", ")
-                : "Address on file",
+                : "",
               paymentMethod: o.paymentMethod || "COD",
               paymentStatus: o.paymentStatus || "PENDING",
               deliveryPartner: mappedPartner,
-              placedAt: o.createdAt ? new Date(o.createdAt).toLocaleString() : "Recent",
-              estimatedDeliveryTime: o.promisedDeliveryTime || o.estimatedDeliveryTime || "Waiting for shop confirmation",
+              placedAt: o.createdAt ? new Date(o.createdAt).toLocaleString() : "",
+              estimatedDeliveryTime: o.promisedDeliveryTime || o.estimatedDeliveryTime || "",
             };
             setActiveOrder(mappedOrder);
             setLoadingOrder(false);
@@ -183,26 +168,23 @@ export default function TrackOrderScreen() {
               ? {
                   name: match.assignedPartner.name,
                   phone: match.assignedPartner.phone || "",
-                  vehicleNumber: match.assignedPartner.vehicleNumber || "Verified Delivery Vehicle",
-                  photoUrl:
-                    match.assignedPartner.photo ||
-                    match.assignedPartner.photoUrl ||
-                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
-                  rating: Number(match.assignedPartner.rating) || 4.9,
+                  vehicleNumber: match.assignedPartner.vehicleNumber || "",
+                  photoUrl: match.assignedPartner.photo || match.assignedPartner.photoUrl || "",
+                  rating: Number(match.assignedPartner.rating) || 0,
                 }
               : null;
 
             const mappedOrder: StoreOrder = {
               id: match.orderId || match._id || id,
-              orderNumber: match.orderNumber || `IN-STORE-${id.slice(-6)}`,
-              shopId: match.shopId || "shop_store_101",
-              shopName: match.shopName || "Inisha Store & Express Mart",
+              orderNumber: match.orderNumber || "",
+              shopId: match.shopId || "",
+              shopName: match.shopName || "",
               items: (match.items || []).map((it: any) => ({
                 product: {
-                  id: it.productId || it.id || "prod_1",
-                  name: it.name || "Item",
-                  price: it.price || 99,
-                  originalPrice: it.originalPrice || it.price || 99,
+                  id: it.productId || it.id || "",
+                  name: it.name || "",
+                  price: it.price || 0,
+                  originalPrice: it.originalPrice || it.price || 0,
                   discountPercentage: 0,
                   category: "GROCERY",
                   categoryName: "Store Item",
@@ -210,8 +192,8 @@ export default function TrackOrderScreen() {
                   imageUrl: it.imageUrl || "",
                   unit: it.variant || "1 Unit",
                   inStock: true,
-                  rating: 4.8,
-                  ratingsCount: 50,
+                  rating: 0,
+                  ratingsCount: 0,
                   deliveryTimeMins: 15,
                 },
                 quantity: it.quantity || 1,
@@ -229,18 +211,20 @@ export default function TrackOrderScreen() {
                   ? match.deliveryAddress
                   : [match.deliveryAddress?.street, match.deliveryAddress?.city]
                       .filter(Boolean)
-                      .join(", ") || "Customer Delivery Address",
+                      .join(", "),
               paymentMethod: match.paymentMethod || "COD",
               paymentStatus: match.paymentStatus || "PENDING_COD",
               deliveryPartner: mappedPartner,
-              placedAt: match.createdAt ? new Date(match.createdAt).toLocaleDateString() : "Recent",
-              estimatedDeliveryTime: match.estimatedDeliveryTime || "Awaiting dispatch",
+              placedAt: match.createdAt ? new Date(match.createdAt).toLocaleDateString() : "",
+              estimatedDeliveryTime: match.estimatedDeliveryTime || "",
             };
             setActiveOrder(mappedOrder);
             return;
           }
         }
-      } catch {}
+      } catch (error) {
+        console.warn("Order list fallback fetch failed:", error);
+      }
     };
 
     fetchOrder();
@@ -251,7 +235,7 @@ export default function TrackOrderScreen() {
     }, 15000);
 
     return () => clearInterval(pollInterval);
-  }, [id, orders]);
+  }, [id]);
 
   // Live Socket.io status updates & push alerts
   useEffect(() => {
@@ -535,7 +519,7 @@ export default function TrackOrderScreen() {
       <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
         <LiveTrackingMap
           customerCoords={customerCoords}
-          providerCoords={driverLoc}
+          providerCoords={activeOrder.deliveryPartner?.id ? driverLoc : null}
           statusText={
             order.status === "DELIVERED"
               ? "Order Delivered"

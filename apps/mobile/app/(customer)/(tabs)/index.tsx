@@ -291,8 +291,9 @@ export default function CustomerHomeScreen() {
     try {
       const loc = await LocationService.getCurrentLocation();
       setLiveLocation(loc);
-    } catch {
-      setLiveLocation(LocationService.getFallbackLocation());
+    } catch (error) {
+      setLiveLocation(null);
+      console.error("Could not load customer GPS location:", error);
     } finally {
       setDetectingGps(false);
     }
@@ -412,37 +413,53 @@ export default function CustomerHomeScreen() {
   };
 
   const handleFormSubmit = async (formValues: Record<string, any>) => {
-    const defaultAddr = liveLocation || LocationService.getFallbackLocation();
     const chosenServiceName =
       selectedSubcategory?.name ||
-      draftBooking?.formValues?.service_name ||
-      "Doorstep Service";
-
-    const resolvedAddress = formValues.service_address || {
-      formattedAddress: defaultAddr.formattedAddress,
-      latitude: defaultAddr.latitude,
-      longitude: defaultAddr.longitude,
-      landmark: defaultAddr.landmark || defaultAddr.city,
-    };
-
-    const resolvedCustomerName =
-      (user?.name && user.name !== "Customer" ? user.name : "") || "Customer";
+      draftBooking?.formValues?.service_name;
+    const resolvedAddress = formValues.service_address;
+    const latitude = Number(resolvedAddress?.latitude);
+    const longitude = Number(resolvedAddress?.longitude);
+    const resolvedCustomerName = String(user?.name || "").trim();
     const resolvedCustomerPhone = (user?.phoneNumber || "").trim();
     const chosenPaymentMethod = (formValues.payment_method as any) || "CASH_AFTER_SERVICE";
     const scheduledDate = formValues.preferred_date || new Date().toISOString().split("T")[0];
-    const scheduledTime = formValues.preferred_time || "Immediate Doorstep Visit";
+    const scheduledTime = formValues.preferred_time;
 
     if (!resolvedCustomerPhone) {
       Alert.alert("Login Required", "Please log in with your mobile number to book a service.");
       return;
     }
-    if (!resolvedAddress?.formattedAddress || !resolvedAddress?.latitude || !resolvedAddress?.longitude) {
+    if (!user?.id) {
+      Alert.alert("Account Required", "Please sign in again before booking this service.");
+      return;
+    }
+    if (!resolvedCustomerName) {
+      Alert.alert("Profile Incomplete", "Add your name to your account before booking this service.");
+      return;
+    }
+    if (!chosenServiceName) {
+      Alert.alert("Service Required", "Select a service before submitting this booking.");
+      return;
+    }
+    if (!scheduledTime) {
+      Alert.alert("Time Required", "Select a service time before submitting this booking.");
+      return;
+    }
+    if (
+      !resolvedAddress?.formattedAddress ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180 ||
+      (latitude === 0 && longitude === 0)
+    ) {
       Alert.alert("Location Required", "Please select or auto-detect your doorstep address with GPS.");
       return;
     }
+    const selectedAddress = { ...resolvedAddress, latitude, longitude };
 
     setBookingLoading(true);
-    const idempotencyKey = `bk_idem_${user?.id || "u"}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const idempotencyKey = `bk_idem_${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     const bookingPayload = {
       idempotencyKey,
@@ -453,13 +470,13 @@ export default function CustomerHomeScreen() {
       serviceName: chosenServiceName,
       serviceTitle: chosenServiceName,
       formValues: formValues,
-      selectedAddress: resolvedAddress,
+      selectedAddress,
       paymentMethod: chosenPaymentMethod,
       scheduledDate,
       scheduledTime,
-      address: resolvedAddress.formattedAddress,
-      latitude: resolvedAddress.latitude,
-      longitude: resolvedAddress.longitude,
+      address: selectedAddress.formattedAddress,
+      latitude: selectedAddress.latitude,
+      longitude: selectedAddress.longitude,
     };
 
     try {
@@ -1631,7 +1648,6 @@ export default function CustomerHomeScreen() {
       <ProductCatalogModal
         visible={isStoreOpen}
         onClose={() => setIsStoreOpen(false)}
-        onOrderPlaced={() => {}}
       />
 
       <GSTInvoiceModal

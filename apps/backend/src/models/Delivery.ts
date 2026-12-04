@@ -73,12 +73,11 @@ const DeliverySchema: Schema = new Schema(
       },
       coordinates: {
         type: [Number],
-        default: [85.1376, 25.5941],
       },
     },
     pickupOtp: { type: String, required: true },
     deliveryOtp: { type: String, required: true },
-    distanceKm: { type: Number, default: 2.5 },
+    distanceKm: { type: Number, min: 0 },
     deliveryFeeEarned: { type: Number, default: 35 },
     payoutStatus: {
       type: String,

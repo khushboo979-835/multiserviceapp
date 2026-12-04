@@ -21,15 +21,13 @@ import {
   Minus,
   Search,
   CheckCircle,
-  Tag,
   Clock,
   ArrowRight,
   ShieldCheck,
   Eye,
   ChevronRight,
 } from "lucide-react-native";
-import { Product, CartItem, Coupon } from "../../types";
-import { MOCK_COUPONS, MOCK_PRODUCTS } from "../../constants/mockData";
+import { Product, CartItem } from "../../types";
 import SafeImage from "../common/SafeImage";
 import { catalogKeys, fetchCatalogProducts } from "../../api/catalog";
 import { useCartStore } from "../../store/useCartStore";
@@ -38,7 +36,6 @@ import { useAuthStore } from "../../store/useAuthStore";
 interface ProductCatalogModalProps {
   visible: boolean;
   onClose: () => void;
-  onOrderPlaced: (order: any) => void;
 }
 
 const CATEGORIES_FILTER = [
@@ -57,12 +54,10 @@ const CATEGORIES_FILTER = [
 export default function ProductCatalogModal({
   visible,
   onClose,
-  onOrderPlaced,
 }: ProductCatalogModalProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
-  const authToken = useAuthStore((state) => state.token);
   const { addItem, updateQuantity: updateStoreQty, getItemQuantity } = useCartStore();
 
   const productsQuery = useQuery<Product[]>({
@@ -70,13 +65,11 @@ export default function ProductCatalogModal({
     queryFn: () => fetchCatalogProducts(),
     staleTime: 0,
   });
-  const products: Product[] = (productsQuery.data && productsQuery.data.length > 0) ? productsQuery.data : MOCK_PRODUCTS;
+  const products: Product[] = productsQuery.data ?? [];
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [cart, setCart] = useState<Record<string, number>>({});
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(MOCK_COUPONS[0]);
-  const [couponInput, setCouponInput] = useState("");
 
   const filteredProducts = products.filter((prod) => {
     const catUpper = selectedCategory.toUpperCase();
@@ -142,29 +135,6 @@ export default function ProductCatalogModal({
   })).filter(item => Boolean(item.product));
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-  const discount = appliedCoupon
-    ? Math.min(
-        appliedCoupon.discountType === "PERCENTAGE"
-          ? Math.round((subtotal * appliedCoupon.discountValue) / 100)
-          : appliedCoupon.discountValue,
-        appliedCoupon.maxDiscount || 200
-      )
-    : 0;
-  const deliveryFee = subtotal > 499 ? 0 : 29;
-  const finalTotal = Math.max(0, subtotal - discount + deliveryFee);
-
-  const handleApplyCoupon = () => {
-    const found = MOCK_COUPONS.find(
-      (c) => c.code.toLowerCase() === couponInput.trim().toLowerCase()
-    );
-    if (found) {
-      setAppliedCoupon(found);
-      Alert.alert("Coupon Applied! 🎉", `Saved ₹${discount} with ${found.code}`);
-    } else {
-      Alert.alert("Invalid Code", "Please check your promo code.");
-    }
-  };
-
   const handlePlaceOrder = () => {
     if (!user) {
       Alert.alert(
@@ -184,60 +154,10 @@ export default function ProductCatalogModal({
       return;
     }
 
-    const orderId = `ord_${Math.floor(100000 + Math.random() * 900000)}`;
-    const newOrder = {
-      id: orderId,
-      items: cartItems,
-      totalAmount: finalTotal,
-      discount,
-      status: "AWAITING_APPROVAL",
-      deliveryTime: "Waiting for approval",
-      createdAt: new Date().toISOString(),
-    };
-
-    onOrderPlaced(newOrder);
-    setCart({});
     setIsCheckoutOpen(false);
     onClose();
-
-    // Instant Blinkit-style Live Order Tracking navigation
-    setTimeout(() => {
-      try {
-        router.push(`/(customer)/track-order/${orderId}` as any);
-      } catch {
-        router.push(`/track-order/${orderId}` as any);
-      }
-    }, 150);
-
-    // Non-blocking persistence to backend Marketplace Orders
-    const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-    fetch(`${API_URL}/orders`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
-      body: JSON.stringify({
-        shopId: "INSHA_STORE",
-        items: cartItems.map((it) => ({
-          productId: it.product.id,
-          name: it.product.name,
-          quantity: it.quantity,
-          unitPrice: it.product.price,
-          totalPrice: it.product.price * it.quantity,
-          image: it.product.images?.[0] || "",
-        })),
-        deliveryAddress: {
-          name: user.name || "Customer",
-          phone: user.phoneNumber || "",
-          street: (user as any).address || "Sultanganj, Bhagalpur",
-          city: (user as any).city || "Sultanganj",
-          pincode: "813213",
-        },
-        paymentMethod: "COD",
-        orderNotes: "Order from Inisha Quick Delivery Store",
-      }),
-    }).catch(() => {});
+    setCart({});
+    router.push("/(customer)/(tabs)/cart");
   };
 
   return (
@@ -475,47 +395,17 @@ export default function ProductCatalogModal({
                   </View>
                 ))}
 
-                {/* Coupon Box */}
-                <View style={styles.couponBox}>
-                  <Tag size={16} color="#ef4444" />
-                  <TextInput
-                    style={styles.couponInput}
-                    placeholder="Enter Coupon (e.g. INISHA50)"
-                    placeholderTextColor="#94a3b8"
-                    value={couponInput}
-                    onChangeText={setCouponInput}
-                    autoCapitalize="characters"
-                  />
-                  <TouchableOpacity onPress={handleApplyCoupon} style={styles.applyCouponBtn}>
-                    <Text style={styles.applyCouponText}>Apply</Text>
-                  </TouchableOpacity>
-                </View>
-
                 {/* Bill Summary */}
                 <View style={styles.billBox}>
                   <View style={styles.billRow}>
                     <Text style={styles.billLabel}>Item Total</Text>
                     <Text style={styles.billVal}>₹{subtotal}</Text>
                   </View>
-                  {discount > 0 && (
-                    <View style={styles.billRow}>
-                      <Text style={[styles.billLabel, { color: "#16a34a" }]}>Promo Discount</Text>
-                      <Text style={[styles.billVal, { color: "#16a34a" }]}>-₹{discount}</Text>
-                    </View>
-                  )}
-                  <View style={styles.billRow}>
-                    <Text style={styles.billLabel}>Delivery Fee (30 mins)</Text>
-                    <Text style={styles.billVal}>{deliveryFee === 0 ? "FREE" : `₹${deliveryFee}`}</Text>
-                  </View>
-                  <View style={[styles.billRow, styles.billTotalRow]}>
-                    <Text style={styles.billTotalLabel}>Grand Total</Text>
-                    <Text style={styles.billTotalVal}>₹{finalTotal}</Text>
-                  </View>
                 </View>
               </ScrollView>
 
               <TouchableOpacity onPress={handlePlaceOrder} style={styles.placeOrderBtn} activeOpacity={0.85}>
-                <Text style={styles.placeOrderText}>Place Order • ₹{finalTotal}</Text>
+                <Text style={styles.placeOrderText}>Continue to Checkout • ₹{subtotal}</Text>
               </TouchableOpacity>
             </View>
           </View>

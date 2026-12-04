@@ -131,6 +131,19 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         message: "Valid delivery address and contact phone number are required.",
       });
     }
+    const customerCoords = Array.isArray(deliveryAddress.coordinates) && deliveryAddress.coordinates.length === 2
+      ? [Number(deliveryAddress.coordinates[0]), Number(deliveryAddress.coordinates[1])]
+      : [Number(deliveryAddress.longitude), Number(deliveryAddress.latitude)];
+    if (
+      !Number.isFinite(customerCoords[0]) ||
+      !Number.isFinite(customerCoords[1]) ||
+      isFakeOrDefaultCoordinate(customerCoords[1], customerCoords[0])
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid delivery latitude and longitude are required to place an order.",
+      });
+    }
 
     // Verify shop exists and is open
     const shop = await Shop.findOne({ shopId });
@@ -138,6 +151,17 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       return res.status(404).json({
         success: false,
         message: "The requested shop was not found.",
+      });
+    }
+    const shopCoords = shop.location?.coordinates;
+    if (
+      !Array.isArray(shopCoords) ||
+      shopCoords.length !== 2 ||
+      isFakeOrDefaultCoordinate(Number(shopCoords[1]), Number(shopCoords[0]))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "This shop does not have a verified pickup location yet.",
       });
     }
 
@@ -300,17 +324,9 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       deliveryAddress: {
         street: deliveryAddress.street,
         landmark: deliveryAddress.landmark || "",
-        city: deliveryAddress.city || "Bhagalpur",
-        pincode: deliveryAddress.pincode || "813213",
-        coordinates:
-          Array.isArray(deliveryAddress.coordinates) && deliveryAddress.coordinates.length === 2
-            ? [Number(deliveryAddress.coordinates[0]), Number(deliveryAddress.coordinates[1])]
-            : Number.isFinite(Number(deliveryAddress.longitude)) &&
-              Number.isFinite(Number(deliveryAddress.latitude))
-            ? [Number(deliveryAddress.longitude), Number(deliveryAddress.latitude)]
-            : shop.location?.coordinates?.length === 2
-            ? shop.location.coordinates
-            : [],
+        city: deliveryAddress.city || "",
+        pincode: deliveryAddress.pincode || "",
+        coordinates: customerCoords,
         phone: deliveryAddress.phone,
       },
       status: "PLACED",
@@ -920,7 +936,7 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
           message: `Shop owner cannot transition order to '${nextStatus}'.`,
         });
       }
-      if (!isShopOwner && isRider && !["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"].includes(nextStatus)) {
+      if (!isShopOwner && isRider && !["RIDER_ACCEPTED", "REACHED_SHOP", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"].includes(nextStatus)) {
         return res.status(403).json({
           success: false,
           message: `Delivery rider cannot transition order to '${nextStatus}'.`,

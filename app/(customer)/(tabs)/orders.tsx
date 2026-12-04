@@ -73,22 +73,11 @@ export default function OrdersScreen() {
       const res = await apiClient.get("/orders/my-orders");
       if (res.data?.success && Array.isArray(res.data.orders)) {
         const mappedOrders: StoreOrder[] = res.data.orders.map((o: any) => {
-          const partnerSrc = o.assignedPartner?.name
-            ? o.assignedPartner
-            : o.deliveryInfo?.partnerName
-            ? {
-                id: o.deliveryInfo.partnerId,
-                name: o.deliveryInfo.partnerName,
-                phone: o.deliveryInfo.partnerPhone || "",
-                vehicleNumber: o.deliveryInfo.partnerVehicle || "Verified Vehicle",
-                photoUrl: "",
-                rating: 4.9,
-              }
-            : null;
+          const partnerSrc = o.assignedPartner?.name ? o.assignedPartner : null;
 
           return {
             id: o.orderId || o._id,
-            orderNumber: o.orderNumber || `IN-${o.orderId?.slice(-6) || "ORD"}`,
+            orderNumber: o.orderNumber || "",
             items: (o.items || []).map((it: any) => ({
               product: {
                 id: it.productId,
@@ -121,16 +110,13 @@ export default function OrdersScreen() {
                   id: partnerSrc.id || partnerSrc.partnerId,
                   name: partnerSrc.name,
                   phone: partnerSrc.phone || "",
-                  vehicleNumber: partnerSrc.vehicleNumber || "Verified Vehicle",
-                  photoUrl:
-                    partnerSrc.photoUrl ||
-                    partnerSrc.photo ||
-                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&q=80",
-                  rating: Number(partnerSrc.rating) || 4.9,
+                  vehicleNumber: partnerSrc.vehicleNumber || "",
+                  photoUrl: partnerSrc.photoUrl || partnerSrc.photo || "",
+                  rating: Number(partnerSrc.rating) || 0,
                 }
               : null,
-            placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "Recent",
-            estimatedDeliveryTime: o.estimatedDeliveryTime || "Waiting for confirmation",
+            placedAt: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "",
+            estimatedDeliveryTime: o.estimatedDeliveryTime || "",
           };
         });
         setOrders(mappedOrders);
@@ -141,10 +127,16 @@ export default function OrdersScreen() {
       // 2. Fetch personal service bookings strictly for authenticated customer
       const bRes = await apiClient.get("/bookings/my-bookings").catch(() => null);
       if (bRes?.data?.success && Array.isArray(bRes.data.bookings)) {
-        useBookingStore.getState().setBookingHistory(bRes.data.bookings);
+        useBookingStore.getState().setBookingHistory(
+          bRes.data.bookings.filter((booking: any) => String(booking.recordType || booking.type || "").toUpperCase() !== "PRODUCT_ORDER")
+        );
+      } else {
+        useBookingStore.getState().setBookingHistory([]);
       }
     } catch (err) {
       console.warn("Failed to fetch customer orders:", err);
+      setOrders([]);
+      useBookingStore.getState().setBookingHistory([]);
     } finally {
       if (!silent) setLoadingOrders(false);
     }
@@ -492,9 +484,16 @@ export default function OrdersScreen() {
             </View>
           ) : (
             <View style={{ gap: 12 }}>
-              {bookingHistory.map((b: any) => {
+              {bookingHistory
+                .filter((booking: any) => {
+                  const recordType = String(booking.recordType || booking.type || "").toUpperCase();
+                  const title = String(booking.serviceName || booking.serviceTitle || "").trim().toLowerCase();
+                  return recordType !== "PRODUCT_ORDER" && !booking.orderId && title !== "doorstep service";
+                })
+                .map((b: any) => {
                 const st = String(b.status || "").toUpperCase();
                 const bId = b.bookingId || b._id || b.id;
+                if (!bId) return null;
                 const isAwaiting = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(st);
                 const isCancelled = st === "CANCELLED" || st === "REJECTED";
                 const isDone = st === "COMPLETED" || st === "SUCCESS";
@@ -513,10 +512,10 @@ export default function OrdersScreen() {
                     <View style={styles.orderCardHeader}>
                       <View style={{ flex: 1, marginRight: 8 }}>
                         <Text style={styles.orderNumber} numberOfLines={1}>
-                          #{String(bId).slice(-8)} • {b.serviceName || b.serviceTitle || b.subcategoryId || "Doorstep Service"}
+                          #{String(bId).slice(-8)} • {b.serviceName || b.serviceTitle || b.categoryName || b.subcategoryId || "Service details unavailable"}
                         </Text>
                         <Text style={styles.orderTime}>
-                          {b.scheduledDate || "Today"} • {b.scheduledTime || "Flexible Slot"}
+                          {[b.scheduledDate, b.scheduledTime].filter(Boolean).join(" • ")}
                         </Text>
                       </View>
                       <View
@@ -554,10 +553,10 @@ export default function OrdersScreen() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.orderItemName} numberOfLines={1}>
-                          {b.serviceName || b.serviceTitle || "Doorstep Service"}
+                          {b.serviceName || b.serviceTitle || b.categoryName || b.subcategoryId || "Service details unavailable"}
                         </Text>
                         <Text style={styles.orderItemQty} numberOfLines={1}>
-                          {partnerName ? `Specialist: ${partnerName}` : "1 service booking • Certified Expert"}
+                          {partnerName ? `Specialist: ${partnerName}` : "No partner assigned"}
                         </Text>
                       </View>
                     </View>
@@ -566,7 +565,7 @@ export default function OrdersScreen() {
                       <View>
                         <Text style={styles.totalPaidLabel}>Total Amount</Text>
                         <Text style={styles.totalPaidValue}>
-                          ₹{b.pricing?.finalAmount || b.pricing?.basePrice || 499}
+                          ₹{b.pricing?.finalAmount ?? b.pricing?.basePrice ?? 0}
                         </Text>
                       </View>
 

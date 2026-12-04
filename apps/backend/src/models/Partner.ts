@@ -4,22 +4,53 @@ import crypto from "crypto";
 export type PartnerType = "TECHNICIAN" | "DELIVERY_RIDER";
 export type DeliveryModelType = "INISHA_DELIVERY" | "SHOP_DELIVERY";
 export type PartnerVehicleType = "Bike" | "Scooter" | "Van" | "Bicycle" | "Auto" | "";
+export type PartnerKycDocumentType = "AADHAAR" | "PAN" | "DRIVING_LICENSE";
+
+export interface IPartnerKycDocument {
+  documentId: string;
+  documentType: PartnerKycDocumentType;
+  publicId: string;
+  resourceType: "image" | "raw";
+  format: string;
+  version: number;
+  uploadedAt: Date;
+}
+
+const PARTNER_PASSWORD_ITERATIONS = 310_000;
 
 export function hashPartnerPassword(plain: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.pbkdf2Sync(plain, salt, 1000, 64, "sha512").toString("hex");
-  return `${salt}:${hash}`;
+  const hash = crypto.pbkdf2Sync(plain, salt, PARTNER_PASSWORD_ITERATIONS, 64, "sha512").toString("hex");
+  return `pbkdf2$${PARTNER_PASSWORD_ITERATIONS}$${salt}$${hash}`;
 }
 
 export function verifyPartnerPassword(plain: string, stored: string): boolean {
   if (!stored || !plain) return false;
-  const parts = stored.split(":");
-  if (parts.length !== 2) {
-    return plain === stored;
+  if (stored.startsWith("pbkdf2$")) {
+    const parts = stored.split("$");
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 1_000_000) return false;
+    const [, , salt, originalHash] = parts;
+    const candidateHash = crypto.pbkdf2Sync(plain, salt, iterations, 64, "sha512");
+    const expectedHash = Buffer.from(originalHash, "hex");
+    return candidateHash.length === expectedHash.length && crypto.timingSafeEqual(candidateHash, expectedHash);
   }
+  const parts = stored.split(":");
+  if (parts.length !== 2) return false;
   const [salt, originalHash] = parts;
   const testHash = crypto.pbkdf2Sync(plain, salt, 1000, 64, "sha512").toString("hex");
-  return testHash === originalHash;
+  const candidateHash = Buffer.from(testHash, "hex");
+  const expectedHash = Buffer.from(originalHash, "hex");
+  return candidateHash.length === expectedHash.length && crypto.timingSafeEqual(candidateHash, expectedHash);
+}
+
+export function isStrongPartnerPassword(password: string): boolean {
+  return password.length >= 12 &&
+    /[a-z]/.test(password) &&
+    /[A-Z]/.test(password) &&
+    /\d/.test(password) &&
+    /[^A-Za-z0-9]/.test(password);
 }
 
 export function normalizePartnerPhone(raw: string): string {
@@ -52,6 +83,8 @@ export interface IPartner extends Document {
   email?: string;
   passwordHash: string;
   mustChangePassword: boolean;
+  failedLoginAttempts: number;
+  loginLockedUntil?: Date;
   serviceCategories: string[]; // catalog category IDs / slugs for TECHNICIAN
   skills: string[]; // human-readable skill labels
   vehicleType?: PartnerVehicleType;
@@ -59,6 +92,7 @@ export interface IPartner extends Document {
   licenseNumber?: string;
   aadhaarNumber?: string;
   documents: string[];
+  kycDocuments: IPartnerKycDocument[];
   profilePhoto?: string;
   kycStatus: "PENDING" | "APPROVED" | "REJECTED";
   isVerified: boolean;
@@ -151,6 +185,8 @@ const PartnerSchema = new Schema<IPartner>(
       type: Boolean,
       default: true,
     },
+    failedLoginAttempts: { type: Number, default: 0, min: 0 },
+    loginLockedUntil: { type: Date, default: undefined },
     serviceCategories: {
       type: [String],
       default: [],
@@ -201,6 +237,27 @@ const PartnerSchema = new Schema<IPartner>(
     },
     documents: {
       type: [String],
+      default: [],
+    },
+    kycDocuments: {
+      type: [
+        new Schema<IPartnerKycDocument>(
+          {
+            documentId: { type: String, required: true },
+            documentType: {
+              type: String,
+              enum: ["AADHAAR", "PAN", "DRIVING_LICENSE"],
+              required: true,
+            },
+            publicId: { type: String, required: true },
+            resourceType: { type: String, enum: ["image", "raw"], required: true },
+            format: { type: String, required: true },
+            version: { type: Number, required: true },
+            uploadedAt: { type: Date, required: true },
+          },
+          { _id: false }
+        ),
+      ],
       default: [],
     },
     profilePhoto: {
@@ -266,8 +323,8 @@ const PartnerSchema = new Schema<IPartner>(
     },
     rating: {
       type: Number,
-      default: 5.0,
-      min: 1,
+      default: 0,
+      min: 0,
       max: 5,
     },
     reviewCount: {
@@ -313,7 +370,12 @@ PartnerSchema.pre("validate", function (next) {
 });
 
 PartnerSchema.pre("save", function (next) {
-  if (this.isModified("passwordHash") && typeof this.passwordHash === "string" && !this.passwordHash.includes(":")) {
+  if (
+    this.isModified("passwordHash") &&
+    typeof this.passwordHash === "string" &&
+    !this.passwordHash.startsWith("pbkdf2$") &&
+    !/^[a-f0-9]{32}:[a-f0-9]{128}$/i.test(this.passwordHash)
+  ) {
     this.passwordHash = hashPartnerPassword(this.passwordHash);
   }
   next();

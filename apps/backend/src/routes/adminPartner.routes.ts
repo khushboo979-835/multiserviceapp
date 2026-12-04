@@ -1,9 +1,11 @@
 import { Router, Request, Response } from "express";
+import crypto from "crypto";
 import mongoose from "mongoose";
 import {
   Partner,
   PartnerType,
   hashPartnerPassword,
+  isStrongPartnerPassword,
   isPlaceholderVehicleNumber,
   normalizePartnerPhone,
   normalizeVehicleNumber,
@@ -13,6 +15,7 @@ import { Booking } from "../models/Booking";
 import Order from "../models/Order";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
+import cloudinary from "../services/cloudinary.service";
 import { generateTemporaryPassword, hashPasswordSalted } from "../utils/password";
 import { buildExactPhoneVariants, formatHumanServiceLabel } from "../utils/bookingLifecycle";
 import {
@@ -115,7 +118,7 @@ async function handleOnboardUnifiedPartner(req: Request, res: Response, forcedTy
       .toUpperCase();
     if (!partnerId) {
       const prefix = type === "DELIVERY_RIDER" ? "RDR" : "INP";
-      partnerId = `${prefix}-${cleanPhone.slice(-4)}${Math.floor(10 + Math.random() * 90)}`;
+      partnerId = `${prefix}-${crypto.randomInt(10_000_000, 99_999_999)}`;
     }
     const existingId = await Partner.findOne({ partnerId }).lean<any>();
     if (existingId) {
@@ -125,7 +128,13 @@ async function handleOnboardUnifiedPartner(req: Request, res: Response, forcedTy
       });
     }
 
-    const rawPass = String(body.password || "").trim() || generateTemporaryPassword(8);
+    const rawPass = String(body.password || "").trim() || generateTemporaryPassword();
+    if (!isStrongPartnerPassword(rawPass)) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 12 characters with uppercase, lowercase, a number, and a symbol.",
+      });
+    }
     const email = String(body.email || "").trim().toLowerCase();
     const formattedPhone = `+91${cleanPhone}`;
 
@@ -224,6 +233,8 @@ async function handleOnboardUnifiedPartner(req: Request, res: Response, forcedTy
         loginId: partnerId,
         passwordHash: saltedUserHash,
         mustChangePassword: true,
+        failedLoginAttempts: 0,
+        loginLockedUntil: undefined,
         assignedPartnerId: partnerId,
         isVerified: true,
         isBlocked: false,
@@ -247,6 +258,7 @@ async function handleOnboardUnifiedPartner(req: Request, res: Response, forcedTy
             email,
             passwordHash: partnerHash,
             mustChangePassword: true,
+            failedLoginAttempts: 0,
             serviceCategories: resolvedCategories,
             skills: resolvedSkills,
             vehicleType,
@@ -295,7 +307,7 @@ async function handleOnboardUnifiedPartner(req: Request, res: Response, forcedTy
         isDeleted: false,
         activeJobCount: 0,
         maxActiveJobs,
-        rating: 5.0,
+        rating: 0,
         reviewCount: 0,
         completedJobs: 0,
         walletBalance: 0,
@@ -398,6 +410,18 @@ router.get("/partners", async (req: Request, res: Response) => {
   }
 });
 
+router.get("/partners/next-id", async (req: Request, res: Response) => {
+  const type = String(req.query.type || "").toUpperCase() === "DELIVERY_RIDER" ? "DELIVERY_RIDER" : "TECHNICIAN";
+  const prefix = type === "DELIVERY_RIDER" ? "RDR" : "INP";
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const partnerId = `${prefix}-${crypto.randomInt(10_000_000, 99_999_999)}`;
+    if (!(await Partner.exists({ partnerId }))) {
+      return res.status(200).json({ success: true, partnerId });
+    }
+  }
+  return res.status(503).json({ success: false, message: "Could not generate an available Partner ID. Try again." });
+});
+
 router.post("/partners", (req: Request, res: Response) => handleOnboardUnifiedPartner(req, res));
 
 router.put("/partners/:id", async (req: Request, res: Response) => {
@@ -472,9 +496,17 @@ const handleResetPartnerPassword = async (req: Request, res: Response) => {
     if (!partner) {
       return res.status(404).json({ success: false, message: "Partner not found." });
     }
-    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword(8);
+    const rawPass = String(req.body?.password || "").trim() || generateTemporaryPassword();
+    if (!isStrongPartnerPassword(rawPass)) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 12 characters with uppercase, lowercase, a number, and a symbol.",
+      });
+    }
     partner.passwordHash = hashPartnerPassword(rawPass);
     partner.mustChangePassword = true;
+    partner.failedLoginAttempts = 0;
+    partner.loginLockedUntil = undefined;
     await partner.save();
 
     const saltedUserHash = hashPasswordSalted(rawPass);
@@ -574,6 +606,29 @@ const handleSoftDeletePartner = async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, message: error?.message || "Failed to deactivate partner" });
   }
 };
+
+router.get("/partners/:id/kyc-documents/:documentId/signed-url", async (req: Request, res: Response) => {
+  try {
+    const partner = await findUnifiedPartner(req.params.id);
+    if (!partner) return res.status(404).json({ success: false, message: "Partner not found." });
+
+    const document = (partner.kycDocuments || []).find(
+      (item: any) => item.documentId === req.params.documentId
+    );
+    if (!document) return res.status(404).json({ success: false, message: "KYC document not found." });
+
+    const expiresAt = Math.floor(Date.now() / 1000) + 300;
+    const url = cloudinary.utils.private_download_url(document.publicId, document.format, {
+      resource_type: document.resourceType,
+      type: "authenticated",
+      expires_at: expiresAt,
+    });
+    return res.status(200).json({ success: true, url, expiresAt });
+  } catch (error: any) {
+    console.error("Failed to create a signed KYC document URL:", error);
+    return res.status(500).json({ success: false, message: "Could not access the KYC document." });
+  }
+});
 
 router.put("/partners/:id/reset-password", handleResetPartnerPassword);
 router.put("/partners/:id/block", handleTogglePartnerBlock);

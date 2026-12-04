@@ -22,216 +22,14 @@ const isShopAuthorized = (req: AuthenticatedRequest, shopId: string): boolean =>
   return false;
 };
 
-// Default seed shops if database has zero shops yet
-const INITIAL_SHOPS = [
-  {
-    shopId: "shop_bihar_sweets_101",
-    name: "Patna Special Sweets & Chaat",
-    legalName: "Patna Special Sweets Private Limited",
-    category: "SWEETS_BAKERY",
-    subCategories: ["Sweets", "Snacks", "Bakery", "Chaat"],
-    description: "Famous authentic Bihari sweets, hot Khaja, Gulab Jamun, Samosa and fresh daily bakery.",
-    logoUrl: "https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=400&q=80",
-    coverImageUrl: "https://images.unsplash.com/photo-1509440159596-0249088772ff?w=1000&q=80",
-    phone: "+91 95078 60048",
-    email: "sweets@inishacityservice.com",
-    address: {
-      street: "Main Market, Kidwaipuri",
-      landmark: "Near Boring Road Crossing",
-      city: "Patna",
-      state: "Bihar",
-      pincode: "800001",
-    },
-    location: {
-      type: "Point",
-      coordinates: [85.1376, 25.5941],
-    },
-    openingHours: {
-      openTime: "08:00 AM",
-      closeTime: "10:30 PM",
-      isOpen: true,
-      daysOpen: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-    },
-    deliverySettings: {
-      deliveryModel: "INISHA_DELIVERY",
-      radiusKm: 12,
-      minOrderAmount: 99,
-      baseDeliveryFee: 25,
-      freeDeliveryThreshold: 399,
-      estimatedPrepMins: 15,
-    },
-    commissionRate: 8,
-    rating: 4.9,
-    ratingsCount: 240,
-    ownerName: "Partner Merchant",
-    fssaiLicenseNumber: "10423001000842",
-    gstNumber: "10AAECP9824Q1ZP",
-    isApproved: true,
-    kycStatus: "APPROVED",
-    isVerified: true,
-    isActive: true,
-    featured: true,
-  },
-  {
-    shopId: "shop_royal_biryani_102",
-    name: "Royal Darbar Restaurant & Biryani",
-    legalName: "Royal Darbar Foods & Hospitality",
-    category: "RESTAURANT",
-    subCategories: ["Biryani", "North Indian", "Mughlai", "Rolls"],
-    description: "Authentic Dum Biryani, Paneer Tikka, Tandoori delicacies and rapid doorstep delivery.",
-    logoUrl: "https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=400&q=80",
-    coverImageUrl: "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=1000&q=80",
-    phone: "+91 73520 82614",
-    email: "royaldarbar@inishacityservice.com",
-    address: {
-      street: "Kankarbagh Main Road",
-      landmark: "Opposite Domino's Pizza",
-      city: "Patna",
-      state: "Bihar",
-      pincode: "800020",
-    },
-    location: {
-      type: "Point",
-      coordinates: [85.1585, 25.6022],
-    },
-    openingHours: {
-      openTime: "11:00 AM",
-      closeTime: "11:00 PM",
-      isOpen: true,
-      daysOpen: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-    },
-    deliverySettings: {
-      deliveryModel: "HYBRID",
-      radiusKm: 15,
-      minOrderAmount: 149,
-      baseDeliveryFee: 30,
-      freeDeliveryThreshold: 499,
-      estimatedPrepMins: 25,
-    },
-    commissionRate: 10,
-    rating: 4.8,
-    ratingsCount: 412,
-    ownerName: "Md. Farhan Akhtar",
-    fssaiLicenseNumber: "10422003001190",
-    gstNumber: "10AABCR7712M1Z5",
-    isApproved: true,
-    kycStatus: "APPROVED",
-    isVerified: true,
-    isActive: true,
-    featured: true,
-  },
-  {
-    shopId: "shop_apna_grocery_103",
-    name: "Apna Super Mart & Fresh Grocery",
-    legalName: "Apna Retail Supermart LLP",
-    category: "GROCERY",
-    subCategories: ["Atta & Dal", "Oils & Ghee", "Spices", "Snacks", "Dairy"],
-    description: "Daily fresh kitchen essentials, premium spices, dairy, packaged foods delivered in 20 minutes.",
-    logoUrl: "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&q=80",
-    coverImageUrl: "https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=1000&q=80",
-    phone: "+91 95078 60048",
-    email: "apnagrocery@inishacityservice.com",
-    address: {
-      street: "Bailey Road, Saguna More",
-      landmark: "Near Indian Oil Petrol Pump",
-      city: "Danapur",
-      state: "Bihar",
-      pincode: "801503",
-    },
-    location: {
-      type: "Point",
-      coordinates: [85.0432, 25.6174],
-    },
-    openingHours: {
-      openTime: "07:30 AM",
-      closeTime: "10:30 PM",
-      isOpen: true,
-      daysOpen: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-    },
-    deliverySettings: {
-      deliveryModel: "INISHA_DELIVERY",
-      radiusKm: 10,
-      minOrderAmount: 99,
-      baseDeliveryFee: 20,
-      freeDeliveryThreshold: 299,
-      estimatedPrepMins: 15,
-    },
-    commissionRate: 6,
-    rating: 4.8,
-    ratingsCount: 180,
-    ownerName: "Anil Kumar Gupta",
-    fssaiLicenseNumber: "10424002000543",
-    gstNumber: "10AAQCA4419E1ZN",
-    isApproved: true,
-    kycStatus: "APPROVED",
-    isVerified: true,
-    isActive: true,
-    featured: true,
-  },
-  {
-    shopId: "shop_chhotu_mobile_104",
-    name: "Chhotu Mobile & Electronics Hub",
-    legalName: "Chhotu Mobile / Inisha App Online Service",
-    category: "MOBILE_ELECTRONICS",
-    subCategories: ["Smartphones", "Chargers & Cables", "Audio & Neckbands", "Tempered Glass & Covers"],
-    description: "Original branded smartphones, high-speed SuperVOOC chargers, Bluetooth neckbands, display repair parts and verified warranty.",
-    logoUrl: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=400&q=80",
-    coverImageUrl: "https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=1000&q=80",
-    phone: "+91 73520 82614",
-    email: "chhotumobile@inishacityservice.com",
-    address: {
-      street: "Upper Road, Suruchi Complex",
-      landmark: "Near ICICI Bank",
-      city: "Sultanganj",
-      state: "Bihar",
-      pincode: "813213",
-    },
-    location: {
-      type: "Point",
-      coordinates: [86.7386, 25.2425],
-    },
-    openingHours: {
-      openTime: "09:00 AM",
-      closeTime: "09:00 PM",
-      isOpen: true,
-      daysOpen: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-    },
-    deliverySettings: {
-      deliveryModel: "HYBRID",
-      radiusKm: 20,
-      minOrderAmount: 99,
-      baseDeliveryFee: 30,
-      freeDeliveryThreshold: 499,
-      estimatedPrepMins: 20,
-    },
-    commissionRate: 5,
-    rating: 5.0,
-    ratingsCount: 520,
-    ownerName: "Md. Chhotu",
-    gstNumber: "10BZXPM9910D1ZZ",
-    isApproved: true,
-    kycStatus: "APPROVED",
-    isVerified: true,
-    isActive: true,
-    featured: true,
-  },
-];
-
-/**
- * Seed helper to guarantee initial real shops exist
- */
-const ensureShopsSeeded = async () => {
-  if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test") return;
-  const dbName = mongoose.connection?.db?.databaseName || "";
-  if (["multiserviceapp", "test", "production"].includes(dbName)) return;
-  try {
-    const count = await Shop.countDocuments();
-    if (count === 0) {
-      await Shop.insertMany(INITIAL_SHOPS);
-    }
-  } catch (err: any) {
-    console.warn("Shop seed check notice:", err.message);
-  }
+const isValidCoordinatePair = (coordinates: unknown): coordinates is [number, number] => {
+  if (!Array.isArray(coordinates) || coordinates.length !== 2) return false;
+  const [lng, lat] = coordinates.map(Number);
+  return Number.isFinite(lng) &&
+    Number.isFinite(lat) &&
+    Math.abs(lng) <= 180 &&
+    Math.abs(lat) <= 90 &&
+    !(Math.abs(lng) < 0.001 && Math.abs(lat) < 0.001);
 };
 
 /**
@@ -240,7 +38,6 @@ const ensureShopsSeeded = async () => {
  */
 export const getShops = async (req: Request, res: Response) => {
   try {
-    await ensureShopsSeeded();
 
     const { category, vertical, search, activeOnly = "true", kycStatus } = req.query;
     const filter: any = {};
@@ -333,10 +130,12 @@ export const getShops = async (req: Request, res: Response) => {
  */
 export const getNearbyShops = async (req: Request, res: Response) => {
   try {
-    await ensureShopsSeeded();
 
-    const lat = parseFloat(req.query.lat as string) || 25.5941;
-    const lng = parseFloat(req.query.lng as string) || 85.1376;
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return res.status(400).json({ success: false, message: "Valid latitude and longitude are required." });
+    }
     const maxDistanceKm = parseFloat(req.query.radius as string) || 25; // 25 km search radius default
     const category = req.query.category as string;
 
@@ -435,6 +234,11 @@ export const getShopById = async (req: Request, res: Response) => {
 export const createShop = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body;
+    const shopCoordinates = body.location?.coordinates ||
+      [body.longitude, body.latitude].map(Number);
+    if (!isValidCoordinatePair(shopCoordinates)) {
+      return res.status(400).json({ success: false, message: "A verified shop latitude and longitude are required." });
+    }
     const generatedId =
       body.shopId || `shop_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
     const resolvedVertical = resolveShopVertical(body.vertical, body.category);
@@ -457,9 +261,7 @@ export const createShop = async (req: AuthenticatedRequest, res: Response) => {
       mustChangePassword: true,
       isBlocked: false,
       ownerId: req.user?.id || body.ownerId || "",
-      location: body.location?.coordinates
-        ? { type: "Point", coordinates: body.location.coordinates }
-        : { type: "Point", coordinates: [85.1376, 25.5941] },
+      location: { type: "Point", coordinates: shopCoordinates },
       isApproved: body.isApproved !== undefined ? body.isApproved : true,
       kycStatus: body.kycStatus || "APPROVED",
       isActive: body.isActive !== undefined ? body.isActive : true,
@@ -878,6 +680,10 @@ export const getShopProducts = async (req: Request, res: Response) => {
 export const registerPartnerShop = async (req: Request, res: Response) => {
   try {
     const body = req.body;
+    const shopCoordinates = body.location?.coordinates;
+    if (!isValidCoordinatePair(shopCoordinates)) {
+      return res.status(400).json({ success: false, message: "A verified shop latitude and longitude are required." });
+    }
     const shopName = body.name || body.shopName;
     if (!shopName || !body.phone) {
       return res.status(400).json({
@@ -910,34 +716,20 @@ export const registerPartnerShop = async (req: Request, res: Response) => {
       category,
       subCategories: body.subCategories || [category.replace("_", " ")],
       description: body.description || "",
-      logoUrl:
-        body.logoUrl ||
-        body.shopLogo ||
-        "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&q=80",
-      shopLogo:
-        body.shopLogo ||
-        body.logoUrl ||
-        "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&q=80",
-      coverImageUrl:
-        body.coverImageUrl ||
-        body.shopBanner ||
-        "https://images.unsplash.com/photo-1509440159596-0249088772ff?w=1000&q=80",
-      shopBanner:
-        body.shopBanner ||
-        body.coverImageUrl ||
-        "https://images.unsplash.com/photo-1509440159596-0249088772ff?w=1000&q=80",
+      logoUrl: body.logoUrl || body.shopLogo || "",
+      shopLogo: body.shopLogo || body.logoUrl || "",
+      coverImageUrl: body.coverImageUrl || body.shopBanner || "",
+      shopBanner: body.shopBanner || body.coverImageUrl || "",
       phone: body.phone,
       email: body.email || "",
       address: {
-        street: body.address?.street || body.street || body.fullAddress || "Main Market",
+        street: body.address?.street || body.street || body.fullAddress || "",
         landmark: body.address?.landmark || body.landmark || "",
-        city: body.address?.city || body.city || "Patna",
-        state: body.address?.state || body.state || "Bihar",
-        pincode: body.address?.pincode || body.pincode || "800001",
+        city: body.address?.city || body.city || "",
+        state: body.address?.state || body.state || "",
+        pincode: body.address?.pincode || body.pincode || "",
       },
-      location: body.location?.coordinates
-        ? { type: "Point", coordinates: body.location.coordinates }
-        : { type: "Point", coordinates: [body.longitude || 85.1376, body.latitude || 25.5941] },
+      location: { type: "Point", coordinates: shopCoordinates },
       openingHours: body.openingHours || {
         openTime: "08:00 AM",
         closeTime: "10:00 PM",
@@ -965,7 +757,7 @@ export const registerPartnerShop = async (req: Request, res: Response) => {
       kycStatus: "PENDING",
       isVerified: false,
       isActive: true,
-      rating: 4.8,
+      rating: 0,
       ratingsCount: 0,
     });
 

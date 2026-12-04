@@ -136,7 +136,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       id: `msg_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       bookingId,
       senderRole,
-      senderName: senderName || (senderRole === "CUSTOMER" ? "Customer" : "Service Partner"),
+      senderName: senderName || (senderRole === "CUSTOMER" ? "Customer" : "Partner"),
       text,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     };
@@ -145,21 +145,6 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       messages: [...state.messages, newMsg],
     }));
 
-    if (senderRole === "CUSTOMER") {
-      setTimeout(() => {
-        const replyMsg: ChatMessage = {
-          id: `msg_${Date.now()}_reply`,
-          bookingId,
-          senderRole: "PROVIDER",
-          senderName: "Service Partner",
-          text: "Got it! Reaching your doorstep shortly.",
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        };
-        set((state) => ({
-          messages: [...state.messages, replyMsg],
-        }));
-      }, 1500);
-    }
   },
 
   clearMessages: () => set({ messages: [] }),

@@ -28,6 +28,19 @@ import {
 } from "../utils/bookingLifecycle";
 
 const VALID_PAYMENT_METHODS = ["UPI", "WALLET", "CASH_AFTER_SERVICE"] as const;
+const PARTNER_ROLES = new Set(["PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY", "DELIVERY"]);
+
+const sanitizeBookingForPartner = (booking: any) => {
+  const result = booking?.toObject ? booking.toObject() : { ...booking };
+  delete result.otp;
+  delete result.startServiceOtp;
+  return result;
+};
+
+const serializeBookingForCaller = (req: AuthenticatedRequest, booking: any) =>
+  PARTNER_ROLES.has(String(req.user?.role || "").toUpperCase())
+    ? sanitizeBookingForPartner(booking)
+    : booking;
 
 const emitBookingToRooms = (io: any, booking: any, payload: Record<string, any>) => {
   if (!io || !booking) return;
@@ -632,15 +645,10 @@ export const getBookingById = async (req: AuthenticatedRequest, res: Response) =
       booking.providerCoords = undefined;
     }
 
-    const bookingObj: any = booking.toObject ? booking.toObject() : { ...booking };
     const isPartnerCaller =
-      ["PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"].includes(String(req.user?.role || "").toUpperCase()) &&
+      PARTNER_ROLES.has(String(req.user?.role || "").toUpperCase()) &&
       isAssignedPartnerForBooking(req, booking);
-    // Partner must NEVER receive customer's doorstep OTP
-    if (isPartnerCaller && req.user?.role !== "ADMIN") {
-      delete bookingObj.otp;
-      delete bookingObj.startServiceOtp;
-    }
+    const bookingObj: any = isPartnerCaller ? sanitizeBookingForPartner(booking) : booking.toObject();
 
     return res.status(200).json({ success: true, booking: bookingObj });
   } catch (error: any) {
@@ -849,7 +857,7 @@ export const verifyStartOtp = async (req: AuthenticatedRequest, res: Response) =
       success: true,
       message: "Doorstep verification successful. Work in progress.",
       status: "IN_PROGRESS",
-      booking,
+      booking: serializeBookingForCaller(req, booking),
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
@@ -1084,7 +1092,7 @@ export const cancelBooking = async (req: AuthenticatedRequest, res: Response) =>
     return res.status(200).json({
       success: true,
       message: "Booking cancelled successfully.",
-      booking,
+      booking: serializeBookingForCaller(req, booking),
     });
   } catch (error: any) {
     console.error("cancelBooking error:", error);
@@ -1426,6 +1434,21 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
     }
 
     const nextStatus = transition.nextStatus;
+    const requiresCashCollection =
+      ["CASH_AFTER_SERVICE", "COD"].includes(String(booking.paymentMethod || "").toUpperCase()) &&
+      booking.paymentStatus !== "SUCCESS";
+    if (
+      nextStatus === "COMPLETED" &&
+      requiresCashCollection &&
+      cashCollected !== true &&
+      !(isAdmin && force)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Confirm cash collection before completing this cash booking.",
+      });
+    }
+
     const actor = {
       role: req.user?.role || (isAdmin ? "ADMIN" : "PROVIDER"),
       id: String(req.user?.id || req.user?.userId || booking.providerId || "system"),
@@ -1438,8 +1461,15 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
     // - CASH_AFTER_SERVICE becomes SUCCESS ONLY when partner confirms cashCollected at COMPLETED
     // - UPI stays UNDER_REVIEW until Admin explicitly verifies UTR in payment controller
     if (nextStatus === "COMPLETED") {
-      if (booking.paymentMethod === "CASH_AFTER_SERVICE" && cashCollected === true) {
+      if (requiresCashCollection && cashCollected === true) {
+        booking.cashCollected = true;
         booking.paymentStatus = "SUCCESS";
+        booking.timeline.push({
+          status: "CASH_COLLECTED",
+          timestamp: new Date(),
+          by: actor,
+          note: "Cash collection confirmed by assigned partner.",
+        });
       }
     }
 
@@ -1585,7 +1615,7 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
     return res.status(200).json({
       success: true,
       message: `Booking status updated to ${nextStatus}`,
-      booking,
+      booking: serializeBookingForCaller(req, booking),
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });

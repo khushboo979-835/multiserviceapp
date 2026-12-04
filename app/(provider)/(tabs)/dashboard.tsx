@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import * as Location from "expo-location";
 import {
   View,
   Text,
@@ -66,7 +67,7 @@ export default function ProviderDashboardScreen() {
     walletBalance: providerProfile?.walletBalance ?? 0,
     todayEarnings: 0,
     totalTrips: 0,
-    rating: providerProfile?.averageRating ?? 5.0,
+    rating: providerProfile?.averageRating ?? 0,
     activeJobCount: 0,
     maxActiveJobs: 1,
     isRider: user?.role === "INISHA_DELIVERY" || user?.role === "SHOP_DELIVERY",
@@ -74,56 +75,56 @@ export default function ProviderDashboardScreen() {
   const [countdown, setCountdown] = useState(90);
   const [showIncoming, setShowIncoming] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [availabilityUpdating, setAvailabilityUpdating] = useState(false);
+  const [serverAvailability, setServerAvailability] = useState(false);
+  const [syncError, setSyncError] = useState("");
 
   const [attendanceVisible, setAttendanceVisible] = useState(false);
   const [bankVisible, setBankVisible] = useState(false);
   const [reportsVisible, setReportsVisible] = useState(false);
 
-  const isAvailable = providerProfile?.isAvailable ?? user?.isOnline ?? true;
+  const isAvailable = serverAvailability;
 
   const syncPartnerOverview = async () => {
     try {
       const [meRes, jobsRes] = await Promise.all([
-        apiClient.get("/partner/me").catch(() => null),
-        apiClient.get("/partner/jobs?status=all").catch(() => null),
+        apiClient.get("/partner/me"),
+        apiClient.get("/partner/jobs?status=all"),
       ]);
-      const data = meRes?.data?.success ? meRes.data : jobsRes?.data?.success ? jobsRes.data : null;
-      if (!data) return;
+      if (!meRes.data?.success || !jobsRes.data?.success) {
+        throw new Error("The server did not return the current partner overview.");
+      }
+      const data = meRes.data;
 
       const p = data.partner || {};
       setLiveStats({
         walletBalance: Number(p.walletBalance ?? 0),
         todayEarnings: Number(p.todayEarnings ?? 0),
         totalTrips: Number(p.totalTrips ?? 0),
-        rating: Number(p.rating ?? 5.0),
+        rating: Number(p.rating ?? 0),
         activeJobCount: Number(p.activeJobCount ?? 0),
         maxActiveJobs: Number(p.maxActiveJobs ?? (data.isRider ? 3 : 1)),
         isRider: Boolean(data.isRider ?? p.type === "DELIVERY_RIDER"),
       });
+      setServerAvailability(Boolean(p.isOnline));
       setAvailability(Boolean(p.isOnline));
       updateProviderProfile({
         walletBalance: Number(p.walletBalance ?? 0),
-        averageRating: Number(p.rating ?? 5.0),
+        averageRating: Number(p.rating ?? 0),
+        reviewCount: Number(p.reviewCount ?? 0),
         isAvailable: Boolean(p.isOnline),
       });
 
-      const srvOffers = Array.isArray(jobsRes?.data?.offeredJobs)
-        ? jobsRes.data.offeredJobs
-        : Array.isArray(data.offeredJobs)
-        ? data.offeredJobs
-        : [];
-      const srvActive = Array.isArray(jobsRes?.data?.activeJobs)
-        ? jobsRes.data.activeJobs
-        : Array.isArray(data.activeJobs)
-        ? data.activeJobs
-        : [];
+      const srvOffers = Array.isArray(jobsRes.data.offeredJobs) ? jobsRes.data.offeredJobs : [];
+      const srvActive = Array.isArray(jobsRes.data.activeJobs) ? jobsRes.data.activeJobs : [];
       setOfferedJobsList(srvOffers);
       setActiveJobsList(srvActive);
+      setSyncError("");
 
       const firstOffer = srvOffers[0];
       if (firstOffer) {
-        const rem = firstOffer.remainingOfferSeconds ?? 90;
-        setCountdown(Math.max(1, rem));
+        const rem = Number(firstOffer.remainingOfferSeconds ?? 0);
+        setCountdown(Math.max(0, rem));
         if (firstOffer.kind === "ORDER") {
           setIncomingDelivery(firstOffer);
           setIncomingBooking(null);
@@ -133,27 +134,71 @@ export default function ProviderDashboardScreen() {
         }
         setShowIncoming(true);
       } else {
-        const srvBooking = data.activeBooking;
+        setIncomingBooking(null);
+        setIncomingDelivery(null);
+        setShowIncoming(false);
+        const srvBooking = data.activeBooking || null;
         if (srvBooking && !["ASSIGNED", "COMPLETED", "CANCELLED"].includes(String(srvBooking.status).toUpperCase())) {
           setActiveBooking({ ...srvBooking, id: srvBooking.bookingId || srvBooking._id });
+        } else {
+          setActiveBooking(null);
         }
       }
-    } catch {}
+    } catch (error: any) {
+      setSyncError(error?.response?.data?.message || error?.message || "Unable to refresh partner jobs.");
+      console.error("Partner overview refresh failed:", error);
+    }
   };
 
   useEffect(() => {
+    setActiveBooking(null);
     syncPartnerOverview();
     const timer = setInterval(syncPartnerOverview, 15000);
     return () => clearInterval(timer);
   }, []);
 
   const handleToggleOnline = async (nextOnline: boolean) => {
-    setAvailability(nextOnline);
+    setAvailabilityUpdating(true);
+    const updateAvailability = async (online: boolean, confirmActiveOffline = false) => {
+      let coordinates = {};
+      if (online) {
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (permission.status !== "granted") {
+          throw new Error("Location permission is required before going online.");
+        }
+        const position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        const { latitude, longitude } = position.coords;
+        if (
+          !Number.isFinite(latitude) ||
+          !Number.isFinite(longitude) ||
+          Math.abs(latitude) > 90 ||
+          Math.abs(longitude) > 180 ||
+          (latitude === 0 && longitude === 0)
+        ) {
+          throw new Error("Your device did not return valid GPS coordinates.");
+        }
+        coordinates = { latitude, longitude };
+      }
+
+      const response = await apiClient.put("/partner/availability", {
+        isOnline: online,
+        confirmActiveOffline,
+        ...coordinates,
+      });
+      if (!response.data?.success || typeof response.data?.isOnline !== "boolean") {
+        throw new Error(response.data?.message || "The server did not confirm your duty status.");
+      }
+      setAvailability(response.data.isOnline);
+      setServerAvailability(response.data.isOnline);
+      updateProviderProfile({ isAvailable: response.data.isOnline });
+    };
+
     try {
-      await apiClient.put("/partner/availability", { isOnline: nextOnline });
+      await updateAvailability(nextOnline);
     } catch (err: any) {
       if (err?.response?.status === 409 && err?.response?.data?.code === "ACTIVE_JOBS_EXIST") {
-        setAvailability(!nextOnline);
         Alert.alert(
           "Active Jobs Running",
           err.response.data.message || "Complete active jobs before going offline.",
@@ -163,21 +208,29 @@ export default function ProviderDashboardScreen() {
               text: "Go Offline Anyway",
               style: "destructive",
               onPress: async () => {
+                setAvailabilityUpdating(true);
                 try {
-                  await apiClient.put("/partner/availability", {
-                    isOnline: false,
-                    confirmActiveOffline: true,
-                  });
-                  setAvailability(false);
-                } catch {}
+                  await updateAvailability(false, true);
+                } catch (offlineError: any) {
+                  Alert.alert(
+                    "Sync Error",
+                    offlineError?.response?.data?.message || offlineError?.message || "Could not update duty status."
+                  );
+                } finally {
+                  setAvailabilityUpdating(false);
+                }
               },
             },
           ]
         );
         return;
       }
-      setAvailability(!nextOnline);
-      Alert.alert("Sync Error", "Could not update Online/Offline duty status.");
+      Alert.alert(
+        "Sync Error",
+        err?.response?.data?.message || err?.message || "Could not update Online/Offline duty status."
+      );
+    } finally {
+      setAvailabilityUpdating(false);
     }
   };
 
@@ -185,10 +238,13 @@ export default function ProviderDashboardScreen() {
     await syncPartnerOverview();
     try {
       const res = await apiClient.get("/partner/jobs?status=offered");
-      const offers = res.data?.offeredJobs || [];
+      if (!res.data?.success || !Array.isArray(res.data?.offeredJobs)) {
+        throw new Error(res.data?.message || "The server did not return pending offers.");
+      }
+      const offers = res.data.offeredJobs;
       if (offers.length > 0) {
         const first = offers[0];
-        setCountdown(Math.max(1, first.remainingOfferSeconds ?? 90));
+        setCountdown(Math.max(0, Number(first.remainingOfferSeconds ?? 0)));
         if (first.kind === "ORDER") {
           setIncomingDelivery(first);
           setIncomingBooking(null);
@@ -200,8 +256,11 @@ export default function ProviderDashboardScreen() {
         return;
       }
       Alert.alert("Dispatches Up To Date", "No new job or delivery offers pending acceptance right now.");
-    } catch {
-      Alert.alert("Sync Notice", "Could not fetch dispatches right now.");
+    } catch (error: any) {
+      Alert.alert(
+        "Sync Notice",
+        error?.response?.data?.message || error?.message || "Could not fetch dispatches right now."
+      );
     }
   };
 
@@ -319,22 +378,8 @@ export default function ProviderDashboardScreen() {
       );
 
       const serverBooking = res.data?.booking;
-      const acceptedBooking: Booking = {
-        ...(incomingBooking as Booking),
-        ...(serverBooking || {}),
-        id: serverBooking?.bookingId || serverBooking?._id || String(targetId),
-        providerId: providerProfile?.id || user?.id || "",
-        providerName: user?.name || "Service Partner",
-        providerPhone: user?.phoneNumber || "",
-        status: (serverBooking?.status || "ACCEPTED") as any,
-        timeline: Array.isArray(serverBooking?.timeline)
-          ? serverBooking.timeline
-          : [
-              { status: "ACCEPTED", timestamp: new Date().toISOString(), note: "Booking accepted by partner." },
-            ],
-        createdAt: serverBooking?.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
+      if (!serverBooking) throw new Error("Server did not return the accepted booking.");
+      const acceptedBooking = serverBooking as Booking;
 
       setActiveBooking(acceptedBooking);
       addBookingToHistory(acceptedBooking);
@@ -356,13 +401,15 @@ export default function ProviderDashboardScreen() {
     const rejectReason = rejectReasonInput.trim() || "Declined by partner";
     if (incomingDelivery) {
       const orderId = incomingDelivery.orderNumber || incomingDelivery.orderId || incomingDelivery._id;
-      if (orderId) {
-        await apiClient
-          .put(`/orders/${encodeURIComponent(String(orderId))}/rider-response`, {
+      if (!orderId) return;
+      try {
+        await apiClient.put(`/orders/${encodeURIComponent(String(orderId))}/rider-response`, {
             action: "REJECT",
             reason: rejectReason,
-          })
-          .catch(() => {});
+          });
+      } catch (error: any) {
+        Alert.alert("Could Not Reject", error?.response?.data?.message || error?.message || "Failed to reject delivery.");
+        return;
       }
       setShowIncoming(false);
       setIncomingDelivery(null);
@@ -372,13 +419,15 @@ export default function ProviderDashboardScreen() {
     }
 
     const targetId = (incomingBooking as any)?.bookingId || incomingBooking?.id;
-    if (targetId) {
-      await apiClient
-        .post(`/bookings/${encodeURIComponent(String(targetId))}/partner-response`, {
+    if (!targetId) return;
+    try {
+      await apiClient.post(`/bookings/${encodeURIComponent(String(targetId))}/partner-response`, {
           action: "REJECT",
           reason: rejectReason,
-        })
-        .catch(() => {});
+        });
+    } catch (error: any) {
+      Alert.alert("Could Not Reject", error?.response?.data?.message || error?.message || "Failed to reject booking.");
+      return;
     }
     setShowIncoming(false);
     setIncomingBooking(null);
@@ -413,14 +462,21 @@ export default function ProviderDashboardScreen() {
             <Switch
               value={isAvailable}
               onValueChange={handleToggleOnline}
+              disabled={availabilityUpdating}
               trackColor={{ false: "#e2e8f0", true: "#ef4444" }}
               thumbColor={isAvailable ? "#ffffff" : "#94a3b8"}
             />
           </View>
         </View>
 
+        {syncError ? (
+          <View style={{ marginHorizontal: 16, marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: "#fef2f2" }}>
+            <Text style={{ color: "#b91c1c", fontSize: 12 }}>{syncError}</Text>
+          </View>
+        ) : null}
+
         {/* Live Incoming Order Status Banner */}
-        {isAvailable && !activeBooking && (
+        {isAvailable && activeJobsList.length === 0 && (
           <View style={styles.incomingRequestBanner}>
             <View style={styles.radarIconBox}>
               <BellRing size={20} color="#ffffff" />
@@ -468,7 +524,9 @@ export default function ProviderDashboardScreen() {
             <View>
               <Text style={styles.statLabel}>RATING & REVIEWS</Text>
               <Text style={styles.ratingValue}>
-                {liveStats.rating.toFixed(2)} ★ ({providerProfile?.reviewCount ?? 0} Reviews)
+                {liveStats.rating > 0 && (providerProfile?.reviewCount ?? 0) > 0
+                  ? `${liveStats.rating.toFixed(2)} ★ (${providerProfile?.reviewCount ?? 0} Reviews)`
+                  : "No ratings yet"}
               </Text>
             </View>
           </View>

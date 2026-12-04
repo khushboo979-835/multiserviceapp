@@ -5,6 +5,7 @@ import Product from "../models/Product";
 import Coupon from "../models/Coupon";
 import { requireAdmin } from "../middleware/adminAuth";
 import { deleteCloudinaryAssets } from "../services/cloudinary.service";
+import { isLocalTestDatabase } from "../utils/localDatabaseGuard";
 
 const router = Router();
 
@@ -524,6 +525,9 @@ const DEFAULT_PRODUCTS = [
 // Auto-seed initial catalog products if they do not exist
 let isCatalogSeeded = false;
 const seedInitialCatalog = async () => {
+  if (!isLocalTestDatabase(process.env.TEST_MONGODB_URI || process.env.MONGODB_URI)) {
+    return;
+  }
   if (isCatalogSeeded) return;
   try {
     for (const p of DEFAULT_PRODUCTS) {

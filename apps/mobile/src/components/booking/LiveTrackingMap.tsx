@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Dimensions, ActivityIndicator, TouchableOpacity, Platform } from "react-native";
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE, PROVIDER_DEFAULT } from "react-native-maps";
+import MapView, { Marker, PROVIDER_GOOGLE, PROVIDER_DEFAULT } from "react-native-maps";
 import { GeoLocation } from "../../types";
 import { MapPin, Navigation, Locate, Bike } from "lucide-react-native";
 import { LocationService } from "../../services/location.service";
+import { isValidMapCoordinate } from "../location/DraggableLocationMap";
 
 interface LiveTrackingMapProps {
-  customerCoords: { latitude: number; longitude: number };
+  customerCoords: { latitude: number; longitude: number } | null;
   providerCoords: GeoLocation | null;
   isLoading?: boolean;
   statusText?: string;
@@ -34,20 +35,19 @@ export default function LiveTrackingMap({
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
 
-  const hasValidCustomerCoords =
-    Boolean(customerCoords) &&
-    Number.isFinite(customerCoords.latitude) &&
-    Number.isFinite(customerCoords.longitude) &&
-    !(Math.abs(customerCoords.latitude) < 0.001 && Math.abs(customerCoords.longitude) < 0.001);
+  const validCustomerCoords =
+    customerCoords && isValidMapCoordinate(customerCoords.latitude, customerCoords.longitude)
+      ? customerCoords
+      : null;
 
   const validProviderCoords = isValidRecentGps(providerCoords) ? providerCoords : null;
 
   // Calculate live distance & ETA ONLY when partner location is real, recent GPS telemetry
   const distanceKm =
-    hasValidCustomerCoords && validProviderCoords
+    validCustomerCoords && validProviderCoords
       ? LocationService.calculateDistanceKm(
-          customerCoords.latitude,
-          customerCoords.longitude,
+          validCustomerCoords.latitude,
+          validCustomerCoords.longitude,
           validProviderCoords.latitude,
           validProviderCoords.longitude
         )
@@ -60,8 +60,8 @@ export default function LiveTrackingMap({
 
   // Auto-center coordinates
   const handleRecenter = () => {
-    if (!mapRef.current || !hasValidCustomerCoords) return;
-    const coords = [customerCoords];
+    if (!mapRef.current || !validCustomerCoords) return;
+    const coords = [validCustomerCoords];
     if (validProviderCoords) {
       coords.push({
         latitude: validProviderCoords.latitude,
@@ -76,10 +76,10 @@ export default function LiveTrackingMap({
   };
 
   useEffect(() => {
-    if (mapReady && validProviderCoords && hasValidCustomerCoords) {
+    if (mapReady && validProviderCoords && validCustomerCoords) {
       handleRecenter();
     }
-  }, [mapReady, validProviderCoords?.latitude, validProviderCoords?.longitude, hasValidCustomerCoords]);
+  }, [mapReady, validProviderCoords?.latitude, validProviderCoords?.longitude, validCustomerCoords]);
 
   if (isLoading) {
     return (
@@ -90,22 +90,22 @@ export default function LiveTrackingMap({
     );
   }
 
-  if (!hasValidCustomerCoords) {
+  if (!validCustomerCoords) {
     return (
       <View style={styles.loadingContainer}>
         <MapPin size={28} color="#94a3b8" />
-        <Text style={styles.loadingText}>Partner location not available yet</Text>
+        <Text style={styles.loadingText}>Customer location not available yet</Text>
       </View>
     );
   }
 
   const initialRegion = {
     latitude: validProviderCoords
-      ? (customerCoords.latitude + validProviderCoords.latitude) / 2
-      : customerCoords.latitude,
+      ? (validCustomerCoords.latitude + validProviderCoords.latitude) / 2
+      : validCustomerCoords.latitude,
     longitude: validProviderCoords
-      ? (customerCoords.longitude + validProviderCoords.longitude) / 2
-      : customerCoords.longitude,
+      ? (validCustomerCoords.longitude + validProviderCoords.longitude) / 2
+      : validCustomerCoords.longitude,
     latitudeDelta: 0.02,
     longitudeDelta: 0.02,
   };
@@ -123,7 +123,7 @@ export default function LiveTrackingMap({
       >
         {/* Customer Home Marker */}
         <Marker
-          coordinate={customerCoords}
+          coordinate={validCustomerCoords}
           title="Your Service Location"
           description="Doorstep delivery point"
         >
@@ -166,21 +166,6 @@ export default function LiveTrackingMap({
           </Marker>
         )}
 
-        {/* Path Polyline Overlay */}
-        {validProviderCoords && (
-          <Polyline
-            coordinates={[
-              customerCoords,
-              {
-                latitude: validProviderCoords.latitude,
-                longitude: validProviderCoords.longitude,
-              },
-            ]}
-            strokeColor="#ef4444"
-            strokeWidth={4}
-            lineDashPattern={[6, 6]}
-          />
-        )}
       </MapView>
 
       {/* Bottom Floating Live ETA & Distance HUD Card */}

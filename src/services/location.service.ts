@@ -86,6 +86,15 @@ export class LocationService {
       });
 
       const { latitude, longitude } = position.coords;
+      if (
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        Math.abs(latitude) > 90 ||
+        Math.abs(longitude) > 180 ||
+        (latitude === 0 && longitude === 0)
+      ) {
+        throw new Error("Device returned invalid GPS coordinates.");
+      }
 
       // Reverse geocode coordinates to real address
       let formattedAddress = "";

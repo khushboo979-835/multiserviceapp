@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
+import { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import { io, Socket } from "socket.io-client";
 import { Booking, BookingStatus, GeoLocation } from "../../../src/types";
@@ -309,10 +310,17 @@ export default function TrackBookingScreen() {
       {/* Live Map with Google Maps */}
       <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
         <LiveTrackingMap
-          customerCoords={{
-            latitude: Number(activeBooking.selectedAddress?.latitude || 0),
-            longitude: Number(activeBooking.selectedAddress?.longitude || 0),
-          }}
+          customerCoords={
+            isValidMapCoordinate(
+              Number(activeBooking.selectedAddress?.latitude),
+              Number(activeBooking.selectedAddress?.longitude)
+            )
+              ? {
+                  latitude: Number(activeBooking.selectedAddress?.latitude),
+                  longitude: Number(activeBooking.selectedAddress?.longitude),
+                }
+              : null
+          }
           providerCoords={activeBooking.assignedPartner?.id || activeBooking.providerId ? providerLoc : null}
           statusText={getStatusDescription()}
           vehicleNumber={vehicleNo}

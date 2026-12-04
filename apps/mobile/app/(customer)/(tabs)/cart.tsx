@@ -13,7 +13,6 @@ import {
   Platform,
   Modal,
   KeyboardAvoidingView,
-  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -33,7 +32,6 @@ import {
   ArrowLeft,
   X,
   Clock,
-  Crosshair,
   Check,
 } from "lucide-react-native";
 import { useRouter } from "expo-router";
@@ -46,6 +44,7 @@ import { Coupon } from "../../../src/types";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
+import DraggableLocationMap, { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import { apiClient } from "../../../src/api/apiClient";
 import { useAddressStore } from "../../../src/store/useAddressStore";
 
@@ -79,11 +78,11 @@ export default function CartScreen() {
   const [couponError, setCouponError] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [deliveryCoords, setDeliveryCoords] = useState<[number, number] | null>(null);
+  const [resolvingAddress, setResolvingAddress] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const idempotencyKeyRef = useRef<string | null>(null);
+  const reverseGeocodeRequestId = useRef(0);
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
-  const [addressInput, setAddressInput] = useState("");
-  const [detectingGps, setDetectingGps] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "COD" | "WALLET">("UPI");
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
@@ -104,94 +103,21 @@ export default function CartScreen() {
           savedAddress &&
           typeof savedAddress.latitude === "number" &&
           typeof savedAddress.longitude === "number" &&
-          Number.isFinite(savedAddress.latitude) &&
-          Number.isFinite(savedAddress.longitude) &&
-          (savedAddress.latitude !== 0 || savedAddress.longitude !== 0)
+          isValidMapCoordinate(savedAddress.latitude, savedAddress.longitude)
         ) {
           setDeliveryAddress(savedAddress.formattedAddress);
-          setAddressInput(savedAddress.formattedAddress);
           setDeliveryCoords([savedAddress.longitude, savedAddress.latitude]);
           return;
         }
-        if (stored && stored.trim().length > 0) {
-          setDeliveryAddress(stored.trim());
-          setAddressInput(stored.trim());
-        }
-        const loc = await LocationService.getCurrentLocation().catch(() => null);
-        if (loc?.formattedAddress) {
-          setDeliveryAddress(loc.formattedAddress);
-          setAddressInput(loc.formattedAddress);
-          setDeliveryCoords([loc.longitude, loc.latitude]);
-        }
-      } catch {}
+        const address = stored?.trim() || user?.address?.trim() || "";
+        setDeliveryAddress(address);
+        setDeliveryCoords(null);
+      } catch (error) {
+        console.warn("Failed to load saved delivery address:", error);
+      }
     }
     loadAddress();
   }, [user?.address]);
-
-  const handleDetectGps = async () => {
-    setDetectingGps(true);
-    try {
-      const loc = await LocationService.getCurrentLocation();
-      if (loc?.formattedAddress) {
-        setAddressInput(loc.formattedAddress);
-        setDeliveryCoords([loc.longitude, loc.latitude]);
-      }
-    } catch {
-      Alert.alert("GPS Error", "Could not detect GPS location automatically. Please enter your street address manually.");
-    } finally {
-      setDetectingGps(false);
-    }
-  };
-
-  const handleSaveDeliveryAddress = async () => {
-    const trimmed = addressInput.trim();
-    if (!trimmed) {
-      Alert.alert("Address Required", "Please enter your complete delivery address.");
-      return;
-    }
-
-    let coordinates = deliveryCoords;
-    if (!coordinates || !Number.isFinite(coordinates[0]) || !Number.isFinite(coordinates[1])) {
-      try {
-        const geocoded = await LocationService.geocodeAddress(trimmed);
-        coordinates = [geocoded.longitude, geocoded.latitude];
-      } catch {
-        Alert.alert("Location Required", "Set a valid map location or use device GPS before saving this address.");
-        return;
-      }
-    }
-
-    setDeliveryAddress(trimmed);
-    setDeliveryCoords(coordinates);
-    await AsyncStorage.setItem("@user_delivery_address", trimmed);
-
-    // Update user profile in local store
-    useAuthStore.getState().updateUser({ address: trimmed });
-
-    // Sync to backend MongoDB Atlas
-    try {
-      const API_URL =
-        process.env.EXPO_PUBLIC_API_URL ||
-        "https://multiserviceapp-4pdw.onrender.com/api";
-      const token = useAuthStore.getState().token;
-      fetch(`${API_URL}/auth/profile`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          userId: user?.id,
-          phone: user?.phoneNumber,
-          address: trimmed,
-          longitude: coordinates[0],
-          latitude: coordinates[1],
-        }),
-      }).catch(() => {});
-    } catch {}
-
-    setIsAddressModalOpen(false);
-  };
 
   const subtotal = getSubtotal();
   const discount = getDiscount();
@@ -249,6 +175,10 @@ export default function CartScreen() {
       return;
     }
 
+    if (resolvingAddress) {
+      Alert.alert("Address Lookup", "Wait for the map pin address to finish updating.");
+      return;
+    }
     if (!deliveryAddress.trim()) {
       Alert.alert("Address Required", "Please set your delivery address before placing your order.");
       setIsAddressModalOpen(true);
@@ -256,9 +186,7 @@ export default function CartScreen() {
     }
     if (
       !deliveryCoords ||
-      !Number.isFinite(deliveryCoords[0]) ||
-      !Number.isFinite(deliveryCoords[1]) ||
-      (deliveryCoords[0] === 0 && deliveryCoords[1] === 0)
+      !isValidMapCoordinate(deliveryCoords[1], deliveryCoords[0])
     ) {
       Alert.alert("Location Required", "Use GPS or choose a saved address with valid coordinates before placing an order.");
       setIsAddressModalOpen(true);
@@ -589,26 +517,60 @@ export default function CartScreen() {
         </View>
 
         {/* 📍 Delivery Address */}
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => {
-            setAddressInput(deliveryAddress);
-            setIsAddressModalOpen(true);
-          }}
-          style={styles.cardSection}
-        >
+        <View style={styles.cardSection}>
           <View style={styles.addressHeader}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <MapPin size={18} color="#ef4444" />
               <Text style={styles.sectionHeading}>Delivery Address</Text>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <TouchableOpacity
+              onPress={() => {
+                setIsAddressModalOpen(true);
+              }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+            >
               <Text style={styles.changeAddressText}>Change</Text>
               <ChevronRight size={14} color="#ef4444" />
-            </View>
+            </TouchableOpacity>
           </View>
-          <Text style={styles.addressText}>{deliveryAddress}</Text>
-        </TouchableOpacity>
+          <Text style={styles.addressText}>
+            {resolvingAddress ? "Looking up the address for this pin..." : deliveryAddress}
+          </Text>
+          {deliveryCoords && isValidMapCoordinate(deliveryCoords[1], deliveryCoords[0]) && (
+            <>
+              <Text style={{ color: "#64748b", fontSize: 12, marginTop: 10, marginBottom: 6 }}>
+                Drag the pin to your exact doorstep
+              </Text>
+              <DraggableLocationMap
+                latitude={deliveryCoords[1]}
+                longitude={deliveryCoords[0]}
+                onCoordinateChange={(latitude, longitude) => {
+                  setDeliveryCoords([longitude, latitude]);
+                  setDeliveryAddress("");
+                  setResolvingAddress(true);
+                  const requestId = ++reverseGeocodeRequestId.current;
+                  void LocationService.reverseGeocodeCoordinates(latitude, longitude)
+                    .then((location) => {
+                      if (requestId !== reverseGeocodeRequestId.current) return;
+                      setDeliveryAddress(location.formattedAddress);
+                      setResolvingAddress(false);
+                      void AsyncStorage.setItem("@user_delivery_address", location.formattedAddress)
+                        .catch((error) => console.warn("Failed to cache delivery address:", error));
+                    })
+                    .catch((error) => {
+                      if (requestId !== reverseGeocodeRequestId.current) return;
+                      setResolvingAddress(false);
+                      Alert.alert(
+                        "Address Lookup Failed",
+                        error instanceof Error ? error.message : "Edit the address manually."
+                      );
+                    });
+                }}
+                style={{ height: 180, borderRadius: 12 }}
+              />
+            </>
+          )}
+        </View>
 
         {/* 💳 Payment Method Selection */}
         <View style={styles.cardSection}>
@@ -760,23 +722,31 @@ export default function CartScreen() {
       <LocationPickerModal
         visible={isAddressModalOpen}
         onClose={() => setIsAddressModalOpen(false)}
-        currentLocation={{
-          formattedAddress: deliveryAddress,
-          city: user?.city || "",
-          latitude: 0,
-          longitude: 0,
-        }}
+        currentLocation={
+          deliveryCoords && isValidMapCoordinate(deliveryCoords[1], deliveryCoords[0])
+            ? {
+                formattedAddress: deliveryAddress,
+                city: user?.city || "",
+                latitude: deliveryCoords[1],
+                longitude: deliveryCoords[0],
+              }
+            : null
+        }
         onSelectLocation={(loc) => {
-          if (loc.formattedAddress) {
+          if (loc.formattedAddress && isValidMapCoordinate(loc.latitude, loc.longitude)) {
+            reverseGeocodeRequestId.current += 1;
+            setResolvingAddress(false);
             setDeliveryAddress(loc.formattedAddress);
-            setAddressInput(loc.formattedAddress);
-            AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});
+            setDeliveryCoords([loc.longitude, loc.latitude]);
+            void AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress)
+              .catch((error) => console.warn("Failed to cache delivery address:", error));
             if (loc.city) {
-              AsyncStorage.setItem("@user_selected_city", loc.city).catch(() => {});
+              void AsyncStorage.setItem("@user_selected_city", loc.city)
+                .catch((error) => console.warn("Failed to cache selected city:", error));
             }
             useAuthStore.getState().updateUser({
               address: loc.formattedAddress,
-              city: loc.city || user?.city || "Bhagalpur",
+              city: loc.city || user?.city || "",
             });
           }
         }}

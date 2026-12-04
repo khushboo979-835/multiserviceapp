@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import {
 import { FormField, BookingFormConfig, FormFieldOption } from "../../types";
 import { Check, Calendar, MapPin, Upload, Compass, CreditCard, Banknote } from "lucide-react-native";
 import { LocationService } from "../../services/location.service";
+import DraggableLocationMap, { isValidMapCoordinate } from "../location/DraggableLocationMap";
 
 interface DynamicFormBuilderProps {
   formConfig: BookingFormConfig;
@@ -35,6 +36,7 @@ export default function DynamicFormBuilder({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [gpsLoading, setGpsLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"CASH_AFTER_SERVICE" | "UPI">("CASH_AFTER_SERVICE");
+  const geocodeSequenceRef = useRef<Record<string, number>>({});
 
   // Recalculate price modifications whenever form values change
   useEffect(() => {
@@ -86,6 +88,13 @@ export default function DynamicFormBuilder({
         if (val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0)) {
           newErrors[field.id] = `${field.label} is required`;
         }
+      }
+
+      if (
+        field.type === "ADDRESS_GPS" &&
+        (!val?.formattedAddress || !isValidMapCoordinate(val.latitude, val.longitude))
+      ) {
+        newErrors[field.id] = "Set a valid address and map pin using GPS or the draggable map.";
       }
 
       if (val && field.validation?.min !== undefined) {
@@ -314,13 +323,21 @@ export default function DynamicFormBuilder({
                 </View>
                 <TouchableOpacity
                   onPress={async () => {
+                    const sequence = (geocodeSequenceRef.current[field.id] || 0) + 1;
+                    geocodeSequenceRef.current[field.id] = sequence;
                     setGpsLoading(true);
                     try {
                       const loc = await LocationService.getCurrentLocation();
+                      if (geocodeSequenceRef.current[field.id] !== sequence) return;
                       handleInputChange(field.id, {
                         ...loc,
                         formattedAddress: LocationService.sanitizeAddress(loc.formattedAddress),
                       });
+                    } catch (error) {
+                      Alert.alert(
+                        "Location Required",
+                        error instanceof Error ? error.message : "Allow device location access and try again."
+                      );
                     } finally {
                       setGpsLoading(false);
                     }
@@ -339,20 +356,77 @@ export default function DynamicFormBuilder({
                 </TouchableOpacity>
               </View>
 
+              {isValidMapCoordinate(value?.latitude, value?.longitude) && (
+                <>
+                  <Text style={styles.fieldLabel}>DRAG THE PIN TO YOUR DOORSTEP</Text>
+                  <DraggableLocationMap
+                    latitude={Number(value.latitude)}
+                    longitude={Number(value.longitude)}
+                    onCoordinateChange={(latitude, longitude) => {
+                      const sequence = (geocodeSequenceRef.current[field.id] || 0) + 1;
+                      geocodeSequenceRef.current[field.id] = sequence;
+                      setFormValues((previous) => ({
+                        ...previous,
+                        [field.id]: {
+                          ...(previous[field.id] || {}),
+                          latitude,
+                          longitude,
+                          formattedAddress: "",
+                        },
+                      }));
+                      void LocationService.reverseGeocodeCoordinates(latitude, longitude)
+                        .then((location) => {
+                          if (geocodeSequenceRef.current[field.id] !== sequence) return;
+                          setFormValues((previous) => ({
+                            ...previous,
+                            [field.id]: {
+                              ...(previous[field.id] || {}),
+                              formattedAddress: location.formattedAddress,
+                              landmark: location.landmark || "",
+                              city: location.city || "",
+                              postalCode: location.postalCode || "",
+                            },
+                          }));
+                        })
+                        .catch((error) => {
+                          if (geocodeSequenceRef.current[field.id] !== sequence) return;
+                          Alert.alert(
+                            "Address Lookup Failed",
+                            error instanceof Error ? error.message : "Enter the address for this pin manually."
+                          );
+                        });
+                    }}
+                    style={{ height: 190, borderRadius: 14, marginBottom: 12 }}
+                  />
+                </>
+              )}
+
               <TextInput
                 value={value?.formattedAddress || ""}
-                onChangeText={(txt) =>
+                onChangeText={(txt) => {
+                  geocodeSequenceRef.current[field.id] =
+                    (geocodeSequenceRef.current[field.id] || 0) + 1;
                   handleInputChange(field.id, {
                     ...(value || {}),
                     formattedAddress: txt,
                     latitude: value?.latitude,
                     longitude: value?.longitude,
-                  })
-                }
+                  });
+                }}
                 placeholder="Tap 'Auto-Detect GPS' or enter street, house/flat no."
                 placeholderTextColor="#94a3b8"
                 multiline
                 numberOfLines={2}
+                style={styles.addressInput}
+                editable={!isLoading}
+              />
+              <TextInput
+                value={value?.landmark || ""}
+                onChangeText={(landmark) =>
+                  handleInputChange(field.id, { ...(value || {}), landmark })
+                }
+                placeholder="Flat / house number or landmark"
+                placeholderTextColor="#94a3b8"
                 style={styles.addressInput}
                 editable={!isLoading}
               />

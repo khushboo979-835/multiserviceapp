@@ -38,6 +38,7 @@ import {
 } from "lucide-react-native";
 import { LocationService } from "../../../src/services/location.service";
 import SafeImage from "../../../src/components/common/SafeImage";
+import { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import { apiClient } from "../../../src/api/apiClient";
 import { io, Socket } from "socket.io-client";
 import {
@@ -57,12 +58,14 @@ export default function TrackOrderScreen() {
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
   const [loadingOrder, setLoadingOrder] = useState(true);
   const [driverLoc, setDriverLoc] = useState<GeoLocation | null>(null);
-  const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number }>({
-    latitude: 0,
-    longitude: 0,
-  });
+  const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number } | null>(null);
 
   useEffect(() => {
+    setLoadingOrder(true);
+    setActiveOrder(null);
+    setCustomerCoords(null);
+    setDriverLoc(null);
+
     const fetchOrder = async () => {
       // Sync live state strictly from MongoDB backend API
       if (id) {
@@ -71,19 +74,26 @@ export default function TrackOrderScreen() {
           if (res.data?.success && res.data.order) {
             const o = res.data.order;
             const coords = o.deliveryAddress?.coordinates;
-            if (Array.isArray(coords) && coords.length === 2 && Number(coords[1]) && Number(coords[0])) {
+            if (
+              Array.isArray(coords) &&
+              coords.length === 2 &&
+              isValidMapCoordinate(Number(coords[1]), Number(coords[0]))
+            ) {
               setCustomerCoords({ latitude: Number(coords[1]), longitude: Number(coords[0]) });
+            } else {
+              setCustomerCoords(null);
             }
             if (
-              o.driverCoords?.latitude &&
-              o.driverCoords?.longitude &&
+              isValidMapCoordinate(Number(o.driverCoords?.latitude), Number(o.driverCoords?.longitude)) &&
               o.driverCoords?.updatedAt &&
               Date.now() - new Date(o.driverCoords.updatedAt).getTime() <= 15 * 60 * 1000
             ) {
               setDriverLoc({
                 latitude: Number(o.driverCoords.latitude),
                 longitude: Number(o.driverCoords.longitude),
-                heading: Number(o.driverCoords.heading || 45),
+                heading: Number.isFinite(Number(o.driverCoords.heading))
+                  ? Number(o.driverCoords.heading)
+                  : undefined,
                 timestamp: new Date(o.driverCoords.updatedAt).getTime(),
               });
             } else {

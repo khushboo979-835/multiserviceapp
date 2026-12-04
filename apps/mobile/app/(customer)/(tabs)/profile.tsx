@@ -52,6 +52,7 @@ import InAppAdminPortalModal from "../../../src/components/admin/InAppAdminPorta
 import MerchantHubModal from "../../../src/components/merchant/MerchantHubModal";
 import ShopRegistrationModal from "../../../src/components/shop/ShopRegistrationModal";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
+import { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { useAddressStore } from "../../../src/store/useAddressStore";
@@ -569,13 +570,21 @@ export default function ProfileScreen() {
       <LocationPickerModal
         visible={addressModalVisible}
         onClose={() => setAddressModalVisible(false)}
-        currentLocation={{
-          formattedAddress: activeSavedAddr?.formattedAddress || user?.address || selectedCity,
-          city: activeSavedAddr?.city || selectedCity,
-          latitude: activeSavedAddr?.latitude || 0,
-          longitude: activeSavedAddr?.longitude || 0,
-        }}
+        currentLocation={
+          activeSavedAddr &&
+          typeof activeSavedAddr.latitude === "number" &&
+          typeof activeSavedAddr.longitude === "number" &&
+          isValidMapCoordinate(activeSavedAddr.latitude, activeSavedAddr.longitude)
+            ? {
+                formattedAddress: activeSavedAddr.formattedAddress,
+                city: activeSavedAddr.city,
+                latitude: activeSavedAddr.latitude,
+                longitude: activeSavedAddr.longitude,
+              }
+            : null
+        }
         onSelectLocation={(loc) => {
+          if (!isValidMapCoordinate(loc.latitude, loc.longitude)) return;
           if (loc.city) {
             setSelectedCity(loc.city);
           }

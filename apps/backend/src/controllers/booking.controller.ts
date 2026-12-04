@@ -1661,11 +1661,7 @@ export const getAllBookings = async (req: Request, res: Response) => {
           paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
           paymentStatus: b.paymentStatus || "PENDING",
           utrNumber: b.utrNumber || "",
-          selectedAddress: b.selectedAddress || {
-            formattedAddress: "",
-            latitude: 0,
-            longitude: 0,
-          },
+          selectedAddress: b.selectedAddress || null,
           address: b.selectedAddress?.formattedAddress || "",
           timeline: b.timeline || [],
           createdAt: b.createdAt,

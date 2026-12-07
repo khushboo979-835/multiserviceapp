@@ -13,6 +13,7 @@ on:
       - 'index.js'
       - 'package.json'
       - 'app.json'
+      - 'app.config.js'
       - 'eas.json'
       - '.github/workflows/eas-update.yml'
   workflow_dispatch:
@@ -50,7 +51,7 @@ jobs:
     environment:
       name: ${{ (github.ref == 'refs/heads/main' || inputs.channel == 'production') && 'production' || 'staging' }}
     env:
-      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN || secrets.EAS_TOKEN }}
       EXPO_PUBLIC_API_URL: https://multiserviceapp-4pdw.onrender.com/api
       EXPO_PUBLIC_SOCKET_URL: https://multiserviceapp-4pdw.onrender.com
       TARGET_CHANNEL: ${{ inputs.channel || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
@@ -74,15 +75,16 @@ jobs:
           npx expo-doctor
           npx expo export --platform android
 
-      - name: Require EAS authentication
+      - name: Setup EAS CLI & Verify Auth
         run: |
           if [ -z "$EXPO_TOKEN" ]; then
-            echo "::error::Set the EXPO_TOKEN GitHub Actions secret before publishing."
+            echo "::error::Set the EXPO_TOKEN (or EAS_TOKEN) GitHub Actions secret before publishing."
             exit 1
           fi
-          npx eas-cli whoami
+          npm install -g eas-cli@latest
+          eas whoami
 
       - name: Publish update
         run: |
           SAFE_MSG="$(printf '%s' "$UPDATE_MSG" | head -n 1 | cut -c1-120)"
-          npx eas-cli update --channel "$TARGET_CHANNEL" --message "$SAFE_MSG" --non-interactive
+          eas update --channel "$TARGET_CHANNEL" --message "$SAFE_MSG" --non-interactive

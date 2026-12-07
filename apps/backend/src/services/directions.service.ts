@@ -200,20 +200,93 @@ export async function getDirectionsRoute(params: {
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
 
-    if (!response.ok) {
-      throw new Error(`Google Directions HTTP ${response.status}`);
+    let payload: any = response.ok ? await response.json() : null;
+    let route = Array.isArray(payload?.routes) ? payload.routes[0] : null;
+
+    if (response.ok && payload?.status === "OK" && route) {
+      const rawLegs: any[] = Array.isArray(route.legs) ? route.legs : [];
+      const legs: RouteLegSummary[] = rawLegs.map((leg: any, index: number) => {
+        const meters = Number(leg?.distance?.value || 0);
+        const seconds = Number(leg?.duration?.value || 0);
+        const km = Number((meters / 1000).toFixed(2));
+        const mins = Math.max(1, Math.round(seconds / 60));
+        return {
+          label:
+            waypoint && index === 0
+              ? "Partner to Shop"
+              : waypoint && index === 1
+              ? "Shop to Customer"
+              : "Partner to Customer",
+          startAddress: String(leg?.start_address || ""),
+          endAddress: String(leg?.end_address || ""),
+          distanceKm: km,
+          durationMinutes: mins,
+          distanceText: String(leg?.distance?.text || formatKmText(km)),
+          durationText: String(leg?.duration?.text || `${mins} min`),
+          encodedPolyline: null,
+        };
+      });
+
+      const totalDistanceKm = Number(legs.reduce((sum, l) => sum + l.distanceKm, 0).toFixed(2));
+      const totalDurationMinutes = Math.max(1, legs.reduce((sum, l) => sum + l.durationMinutes, 0));
+      const encodedPolyline =
+        typeof route.overview_polyline?.points === "string" && route.overview_polyline.points.length > 0
+          ? route.overview_polyline.points
+          : null;
+
+      const result: DirectionsResult = {
+        routeSource: "google_directions",
+        cached: false,
+        totalDistanceKm,
+        totalDurationMinutes,
+        distanceText: formatKmText(totalDistanceKm),
+        durationText: `${totalDurationMinutes} min`,
+        encodedPolyline,
+        legs,
+      };
+
+      if (routeCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = routeCache.keys().next().value;
+        if (oldestKey) routeCache.delete(oldestKey);
+      }
+      routeCache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, value: result });
+      return result;
     }
 
-    const payload: any = await response.json();
-    const route = Array.isArray(payload?.routes) ? payload.routes[0] : null;
-    if (payload?.status !== "OK" || !route) {
-      throw new Error(`Google Directions returned status=${payload?.status || "UNKNOWN"}`);
+    // Fallback to Google Routes API v2 (routes.googleapis.com) for newer projects where Legacy Directions is disabled
+    const routesCtrl = new AbortController();
+    const routesTimer = setTimeout(() => routesCtrl.abort(), 8000);
+    const routesResp = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.distanceMeters,routes.legs.duration",
+      },
+      body: JSON.stringify({
+        origin: { location: { latLng: { latitude: origin.latitude, longitude: origin.longitude } } },
+        destination: { location: { latLng: { latitude: destination.latitude, longitude: destination.longitude } } },
+        ...(waypoint
+          ? { intermediates: [{ location: { latLng: { latitude: waypoint.latitude, longitude: waypoint.longitude } } }] }
+          : {}),
+        travelMode: "DRIVE",
+      }),
+      signal: routesCtrl.signal,
+    }).finally(() => clearTimeout(routesTimer));
+
+    if (!routesResp.ok) {
+      throw new Error(`Google Directions/Routes HTTP ${routesResp.status}`);
+    }
+    const routesData: any = await routesResp.json();
+    const v2Route = Array.isArray(routesData?.routes) ? routesData.routes[0] : null;
+    if (!v2Route) {
+      throw new Error(`Google Directions/Routes returned no route (legacy=${payload?.status || response.status})`);
     }
 
-    const rawLegs: any[] = Array.isArray(route.legs) ? route.legs : [];
-    const legs: RouteLegSummary[] = rawLegs.map((leg: any, index: number) => {
-      const meters = Number(leg?.distance?.value || 0);
-      const seconds = Number(leg?.duration?.value || 0);
+    const v2RawLegs: any[] = Array.isArray(v2Route.legs) ? v2Route.legs : [v2Route];
+    const legs: RouteLegSummary[] = v2RawLegs.map((leg: any, index: number) => {
+      const meters = Number(leg?.distanceMeters || 0);
+      const seconds = Number(String(leg?.duration || "0s").replace(/s$/i, "")) || 0;
       const km = Number((meters / 1000).toFixed(2));
       const mins = Math.max(1, Math.round(seconds / 60));
       return {
@@ -223,26 +296,21 @@ export async function getDirectionsRoute(params: {
             : waypoint && index === 1
             ? "Shop to Customer"
             : "Partner to Customer",
-        startAddress: String(leg?.start_address || ""),
-        endAddress: String(leg?.end_address || ""),
+        startAddress: origin.label || "",
+        endAddress: destination.label || "",
         distanceKm: km,
         durationMinutes: mins,
-        distanceText: String(leg?.distance?.text || formatKmText(km)),
-        durationText: String(leg?.duration?.text || `${mins} min`),
+        distanceText: formatKmText(km),
+        durationText: `${mins} min`,
         encodedPolyline: null,
       };
     });
 
-    const totalDistanceKm = Number(
-      legs.reduce((sum, l) => sum + l.distanceKm, 0).toFixed(2)
-    );
-    const totalDurationMinutes = Math.max(
-      1,
-      legs.reduce((sum, l) => sum + l.durationMinutes, 0)
-    );
+    const totalDistanceKm = Number(legs.reduce((sum, l) => sum + l.distanceKm, 0).toFixed(2));
+    const totalDurationMinutes = Math.max(1, legs.reduce((sum, l) => sum + l.durationMinutes, 0));
     const encodedPolyline =
-      typeof route.overview_polyline?.points === "string" && route.overview_polyline.points.length > 0
-        ? route.overview_polyline.points
+      typeof v2Route.polyline?.encodedPolyline === "string" && v2Route.polyline.encodedPolyline.length > 0
+        ? v2Route.polyline.encodedPolyline
         : null;
 
     const result: DirectionsResult = {

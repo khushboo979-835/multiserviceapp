@@ -39,7 +39,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { LocationService } from "../../../src/services/location.service";
-import { MOCK_COUPONS } from "../../../src/constants/mockData";
 import { Coupon } from "../../../src/types";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
@@ -125,25 +124,36 @@ export default function CartScreen() {
   const deliveryFee = getDeliveryFee();
   const finalTotal = getFinalTotal();
 
-  const handleApplyCoupon = (codeToApply?: string) => {
+  const handleApplyCoupon = async (codeToApply?: string) => {
     const code = (codeToApply || couponInput).trim().toUpperCase();
     setCouponError("");
-
-    const coupon = MOCK_COUPONS.find((c) => c.code === code);
-    if (!coupon) {
-      setCouponError("Invalid coupon code. Try INISHA50 or FIRST100.");
+    if (!code) {
+      setCouponError("Please enter a coupon code.");
       return;
     }
 
-    if (subtotal < coupon.minOrderValue) {
-      setCouponError(
-        `Minimum order value of ₹${coupon.minOrderValue} required for ${coupon.code}.`
-      );
-      return;
+    try {
+      const res = await apiClient.post("/ecommerce/coupons/apply", {
+        code,
+        orderAmount: subtotal,
+      });
+      const data = res.data;
+      if (data?.valid) {
+        applyCoupon({
+          code: data.code || code,
+          discountType: "FLAT",
+          discountValue: Number(data.discountAmount || 0),
+          minOrderValue: 0,
+          description: data.description || `Saved ₹${data.discountAmount}`,
+          expiresAt: data.expiresAt || new Date(Date.now() + 86400_000).toISOString(),
+        });
+        setCouponInput("");
+      } else {
+        setCouponError(data?.error || data?.message || "Invalid coupon code.");
+      }
+    } catch (err: any) {
+      setCouponError(err?.response?.data?.error || err?.response?.data?.message || "Invalid or expired coupon code.");
     }
-
-    applyCoupon(coupon);
-    setCouponInput("");
   };
 
   const handlePlaceOrder = () => {
@@ -490,28 +500,6 @@ export default function CartScreen() {
               {couponError ? (
                 <Text style={styles.couponErrorText}>{couponError}</Text>
               ) : null}
-
-              {/* Quick Coupon Chips */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.quickCouponsScroll}
-              >
-                {MOCK_COUPONS.map((c) => (
-                  <TouchableOpacity
-                    key={c.code}
-                    style={styles.quickCouponCard}
-                    onPress={() => handleApplyCoupon(c.code)}
-                  >
-                    <View style={styles.quickCouponBadge}>
-                      <Text style={styles.quickCouponCode}>{c.code}</Text>
-                    </View>
-                    <Text style={styles.quickCouponDesc} numberOfLines={2}>
-                      {c.description}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
             </>
           )}
         </View>

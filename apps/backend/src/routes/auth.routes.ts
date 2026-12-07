@@ -185,7 +185,9 @@ const handleSendCustomerOtp = async (req: Request, res: Response) => {
       try {
         await Otp.deleteMany({ $or: [{ phone }, { phone: `+91${phone}` }, { phone: `+91 ${phone}` }] });
         await Otp.create({ phone, otp, expiresAt, attempts: 0 });
-        console.log(`✅ [MongoDB OTP Stored]: Phone +91${phone} -> Code: ${otp}`);
+        if (process.env.NODE_ENV !== "production") {
+          console.log(`✅ [MongoDB OTP Stored]: Phone +91${phone} -> Code: ${otp}`);
+        }
       } catch (dbErr: any) {
         console.warn("⚠️ Direct OTP DB sync notice:", dbErr.message);
       }

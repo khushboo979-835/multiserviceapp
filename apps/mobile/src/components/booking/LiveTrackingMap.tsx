@@ -1,14 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Dimensions, ActivityIndicator, TouchableOpacity, Platform } from "react-native";
-import MapView, { Marker, PROVIDER_GOOGLE, PROVIDER_DEFAULT } from "react-native-maps";
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE, PROVIDER_DEFAULT } from "react-native-maps";
 import { GeoLocation } from "../../types";
-import { MapPin, Navigation, Locate, Bike } from "lucide-react-native";
+import { MapPin, Navigation, Locate, Bike, Store } from "lucide-react-native";
 import { LocationService } from "../../services/location.service";
 import { isValidMapCoordinate } from "../location/DraggableLocationMap";
 
 interface LiveTrackingMapProps {
   customerCoords: { latitude: number; longitude: number } | null;
   providerCoords: GeoLocation | null;
+  shopCoords?: { latitude: number; longitude: number; name?: string } | null;
+  routeCoordinates?: Array<{ latitude: number; longitude: number }> | null;
+  directionsInfo?: {
+    distanceKm?: number | null;
+    durationMinutes?: number | null;
+    routeSource?: string;
+    legs?: Array<{ label: string; distanceText: string; durationText: string }>;
+  } | null;
+  hasAssignedPartner?: boolean;
   isLoading?: boolean;
   statusText?: string;
   vehicleNumber?: string;
@@ -28,6 +37,10 @@ const isValidRecentGps = (loc: GeoLocation | null): loc is GeoLocation => {
 export default function LiveTrackingMap({
   customerCoords,
   providerCoords,
+  shopCoords = null,
+  routeCoordinates = null,
+  directionsInfo = null,
+  hasAssignedPartner = true,
   isLoading = false,
   statusText = "Partner is en route",
   vehicleNumber = "",
@@ -40,10 +53,13 @@ export default function LiveTrackingMap({
       ? customerCoords
       : null;
 
-  const validProviderCoords = isValidRecentGps(providerCoords) ? providerCoords : null;
+  const validShopCoords =
+    shopCoords && isValidMapCoordinate(shopCoords.latitude, shopCoords.longitude) ? shopCoords : null;
 
-  // Calculate live distance & ETA ONLY when partner location is real, recent GPS telemetry
-  const distanceKm =
+  const validProviderCoords = hasAssignedPartner && isValidRecentGps(providerCoords) ? providerCoords : null;
+
+  // Calculate live distance & ETA ONLY when partner is assigned AND has real, recent GPS telemetry
+  const haversineKm =
     validCustomerCoords && validProviderCoords
       ? LocationService.calculateDistanceKm(
           validCustomerCoords.latitude,
@@ -53,15 +69,34 @@ export default function LiveTrackingMap({
         )
       : null;
 
+  const distanceKm =
+    hasAssignedPartner && validProviderCoords
+      ? directionsInfo?.distanceKm !== undefined && directionsInfo?.distanceKm !== null
+        ? Number(directionsInfo.distanceKm)
+        : haversineKm
+      : null;
+
   const distanceFormatted =
     distanceKm !== null ? LocationService.formatDistance(distanceKm) : null;
   const etaMins =
-    distanceKm !== null ? LocationService.calculateEtaMinutes(distanceKm) : null;
+    distanceKm !== null
+      ? directionsInfo?.durationMinutes !== undefined && directionsInfo?.durationMinutes !== null
+        ? Number(directionsInfo.durationMinutes)
+        : LocationService.calculateEtaMinutes(distanceKm)
+      : null;
+
+  const validPolyline =
+    hasAssignedPartner && validProviderCoords && Array.isArray(routeCoordinates) && routeCoordinates.length >= 2
+      ? routeCoordinates
+      : null;
 
   // Auto-center coordinates
   const handleRecenter = () => {
     if (!mapRef.current || !validCustomerCoords) return;
     const coords = [validCustomerCoords];
+    if (validShopCoords) {
+      coords.push({ latitude: validShopCoords.latitude, longitude: validShopCoords.longitude });
+    }
     if (validProviderCoords) {
       coords.push({
         latitude: validProviderCoords.latitude,
@@ -137,6 +172,38 @@ export default function LiveTrackingMap({
           </View>
         </Marker>
 
+        {/* Optional Pickup Shop Marker for Delivery Orders */}
+        {validShopCoords && (
+          <Marker
+            coordinate={{
+              latitude: validShopCoords.latitude,
+              longitude: validShopCoords.longitude,
+            }}
+            title={validShopCoords.name || "Pickup Shop"}
+            description="Pickup store location"
+          >
+            <View style={styles.customerMarkerContainer}>
+              <View style={[styles.customerMarkerPin, { borderColor: "#2563eb" }]}>
+                <Store size={19} color="#2563eb" />
+              </View>
+              <View style={[styles.customerMarkerLabel, { backgroundColor: "#2563eb" }]}>
+                <Text style={styles.customerMarkerText}>SHOP</Text>
+              </View>
+            </View>
+          </Marker>
+        )}
+
+        {/* Real Road Route Polyline from Google Directions Proxy */}
+        {validPolyline && (
+          <Polyline
+            coordinates={validPolyline}
+            strokeColor="#ef4444"
+            strokeWidth={4}
+            lineCap="round"
+            lineJoin="round"
+          />
+        )}
+
         {/* Partner Live Moving Marker (ONLY when real recent GPS exists) */}
         {validProviderCoords && (
           <Marker
@@ -175,20 +242,26 @@ export default function LiveTrackingMap({
             <Bike size={20} color="#ef4444" />
           </View>
           <View style={{ flex: 1 }}>
-            <View style={styles.hudDistanceRow}>
-              <Text style={styles.hudDistanceText}>
-                {distanceFormatted || "Partner location not available yet"}
-              </Text>
-              {distanceKm !== null && etaMins !== null && (
-                <View style={styles.etaPill}>
-                  <Text style={styles.etaPillText}>
-                    {distanceKm < 0.05 ? "Arrived" : `${etaMins} Min ETA`}
-                  </Text>
-                </View>
-              )}
-            </View>
+            {hasAssignedPartner ? (
+              <View style={styles.hudDistanceRow}>
+                <Text style={styles.hudDistanceText}>
+                  {distanceFormatted || "Partner location not available yet"}
+                </Text>
+                {distanceKm !== null && etaMins !== null && (
+                  <View style={styles.etaPill}>
+                    <Text style={styles.etaPillText}>
+                      {distanceKm < 0.05 ? "Arrived" : `${etaMins} Min ETA`}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            ) : (
+              <Text style={styles.hudDistanceText}>Awaiting partner assignment</Text>
+            )}
             <Text style={styles.hudStatusText} numberOfLines={1}>
-              {statusText}
+              {hasAssignedPartner && Array.isArray(directionsInfo?.legs) && directionsInfo!.legs!.length > 1
+                ? directionsInfo!.legs!.map((l) => `${l.label}: ${l.distanceText}`).join(" • ")
+                : statusText}
             </Text>
           </View>
         </View>

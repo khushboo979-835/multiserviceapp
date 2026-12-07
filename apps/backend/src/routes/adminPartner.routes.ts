@@ -275,6 +275,10 @@ async function handleOnboardUnifiedPartner(req: Request, res: Response, forcedTy
             deletedAt: undefined,
             activeJobCount: 0,
             maxActiveJobs,
+            rating: 0,
+            reviewCount: 0,
+            completedJobs: 0,
+            walletBalance: 0,
           },
         },
         { new: true }

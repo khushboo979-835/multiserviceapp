@@ -552,23 +552,43 @@ export const getOrderById = async (req: AuthenticatedRequest, res: Response) => 
     }
 
     const orderObj: any = order.toObject ? order.toObject() : { ...order };
-    // Filter driverCoords to only valid recent GPS telemetry
+    // Filter driverCoords to only valid recent GPS telemetry when a rider is assigned
+    const assignedRiderId = orderObj.deliveryInfo?.partnerId || orderObj.assignedPartner?.partnerId;
     const hasRecentOrderGps =
+      Boolean(assignedRiderId) &&
       orderObj.driverCoords?.latitude &&
       orderObj.driverCoords?.longitude &&
       isRecentLocation(orderObj.driverCoords.updatedAt) &&
       !isFakeOrDefaultCoordinate(orderObj.driverCoords.latitude, orderObj.driverCoords.longitude);
 
     if (!hasRecentOrderGps) {
-      const pid = orderObj.deliveryInfo?.partnerId || orderObj.assignedPartner?.partnerId;
-      if (pid) {
-        const pDoc = await Partner.findOne({ partnerId: pid }).lean<any>().catch(() => null);
+      if (assignedRiderId) {
+        const pDoc = await Partner.findOne({ partnerId: assignedRiderId }).lean<any>().catch(() => null);
         const validLoc = getValidPartnerLocation(pDoc, true);
         orderObj.driverCoords = validLoc
           ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }
           : undefined;
       } else {
         orderObj.driverCoords = undefined;
+      }
+    }
+
+    if (orderObj.shopId) {
+      const shopDoc = await Shop.findOne({ shopId: orderObj.shopId }).lean<any>().catch(() => null);
+      const sCoords = shopDoc?.location?.coordinates;
+      if (
+        Array.isArray(sCoords) &&
+        sCoords.length === 2 &&
+        !isFakeOrDefaultCoordinate(Number(sCoords[1]), Number(sCoords[0]))
+      ) {
+        orderObj.pickupShopLocation = {
+          shopId: shopDoc.shopId,
+          name: shopDoc.name || orderObj.shopName,
+          phone: shopDoc.phone || "",
+          address: [shopDoc.address?.street, shopDoc.address?.city, shopDoc.address?.pincode].filter(Boolean).join(", "),
+          latitude: Number(sCoords[1]),
+          longitude: Number(sCoords[0]),
+        };
       }
     }
 
@@ -1093,7 +1113,7 @@ export const verifyDeliveryOtp = async (req: AuthenticatedRequest, res: Response
     }
 
     const currentCanonical = normalizeOrderStatus(order.status);
-    if (!["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(currentCanonical)) {
+    if (!["RIDER_ACCEPTED", "REACHED_SHOP", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(currentCanonical)) {
       return res.status(409).json({
         success: false,
         message: `Cannot verify delivery OTP while order status is '${currentCanonical}'.`,
@@ -1534,8 +1554,8 @@ export const updateOrderTelemetry = async (req: AuthenticatedRequest, res: Respo
     const longitude = Number(req.body?.longitude);
     const heading = Number(req.body?.heading || 0);
 
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-      return res.status(400).json({ success: false, message: "Valid latitude and longitude are required." });
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || isFakeOrDefaultCoordinate(latitude, longitude)) {
+      return res.status(400).json({ success: false, message: "Valid non-placeholder latitude and longitude are required." });
     }
 
     const order = await Order.findOne({
@@ -1550,7 +1570,7 @@ export const updateOrderTelemetry = async (req: AuthenticatedRequest, res: Respo
         message: "Forbidden: only the assigned delivery partner can stream location for this order.",
       });
     }
-    const activeStates = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"];
+    const activeStates = ["RIDER_ASSIGNED", "RIDER_ACCEPTED", "REACHED_SHOP", "PICKED_UP", "OUT_FOR_DELIVERY"];
     if (!activeStates.includes(String(order.status || "").toUpperCase())) {
       return res.status(409).json({
         success: false,

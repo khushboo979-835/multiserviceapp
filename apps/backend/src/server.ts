@@ -20,6 +20,7 @@ import orderRouter from "./routes/order.routes";
 import deliveryRouter from "./routes/delivery.routes";
 import notificationRouter from "./routes/notification.routes";
 import partnerRouter from "./routes/partner.routes";
+import locationRouter from "./routes/location.routes";
 import { requireAdmin } from "./middleware/adminAuth";
 import { MobileRepair } from "./models/MobileRepair";
 import { User } from "./models/User";
@@ -62,6 +63,7 @@ app.use("/api/orders", orderRouter);
 app.use("/api/delivery", deliveryRouter);
 app.use("/api/notifications", notificationRouter);
 app.use("/api/partner", partnerRouter);
+app.use("/api/location", locationRouter);
 
 // Admin Users API (handles queries like /api/users?role=DELIVERY)
 app.get("/api/users", requireAdmin, async (req, res) => {

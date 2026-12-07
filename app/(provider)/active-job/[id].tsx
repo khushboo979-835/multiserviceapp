@@ -29,6 +29,9 @@ import {
   CreditCard,
 } from "lucide-react-native";
 import ChatModal from "../../../src/components/chat/ChatModal";
+import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
+import { decodeGooglePolyline, MapCoordinate } from "../../../src/utils/googlePolyline";
+import { GeoLocation } from "../../../src/types";
 
 const normalizeServerBooking = (job: any, id: string) => ({
   ...job,
@@ -68,6 +71,14 @@ export default function ProviderActiveJobScreen() {
   const [error, setError] = useState("");
   const [chatVisible, setChatVisible] = useState(false);
   const [broadcasting, setBroadcasting] = useState(true);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [partnerLoc, setPartnerLoc] = useState<GeoLocation | null>(null);
+  const [routeCoordinates, setRouteCoordinates] = useState<MapCoordinate[] | null>(null);
+  const [directionsInfo, setDirectionsInfo] = useState<{
+    distanceKm?: number | null;
+    durationMinutes?: number | null;
+    routeSource?: string;
+  } | null>(null);
 
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
 
@@ -95,6 +106,12 @@ export default function ProviderActiveJobScreen() {
           async (location) => {
             if (!isMounted) return;
             const { latitude, longitude, heading } = location.coords;
+            setPartnerLoc({
+              latitude,
+              longitude,
+              heading: heading ?? 0,
+              timestamp: Date.now(),
+            });
 
             // Broadcast telemetry to backend with auth token
             try {
@@ -120,6 +137,62 @@ export default function ProviderActiveJobScreen() {
       locationSubscription.current?.remove();
     };
   }, [id, booking?.status]);
+
+  useEffect(() => {
+    let active = true;
+    const refId = booking?.bookingId || booking?.id || id;
+    if (!refId || !partnerLoc) {
+      setRouteCoordinates(null);
+      setDirectionsInfo(null);
+      return;
+    }
+    apiClient
+      .get(`/location/directions?kind=BOOKING&referenceId=${encodeURIComponent(String(refId))}`)
+      .then((res) => {
+        if (!active) return;
+        const d = res.data;
+        if (!d?.routeAvailable) {
+          setRouteCoordinates(null);
+          setDirectionsInfo(null);
+          return;
+        }
+        setDirectionsInfo({
+          distanceKm: d.totalDistanceKm ?? d.distanceKm ?? null,
+          durationMinutes: d.totalDurationMinutes ?? d.etaMinutes ?? null,
+          routeSource: d.routeSource,
+        });
+        if (typeof d.encodedPolyline === "string" && d.encodedPolyline.length > 0) {
+          try {
+            setRouteCoordinates(decodeGooglePolyline(d.encodedPolyline));
+          } catch {
+            setRouteCoordinates(null);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [booking?.bookingId, booking?.id, id, partnerLoc?.latitude, partnerLoc?.longitude]);
+
+  const handleTransitionStatus = async (nextStatus: "EN_ROUTE" | "ARRIVED", note: string) => {
+    if (!booking || !id) return;
+    setUpdatingStatus(true);
+    try {
+      await apiClient.put(`/bookings/${encodeURIComponent(String(id))}/status`, {
+        status: nextStatus,
+        note,
+      });
+      const refreshed = await apiClient.get(`/bookings/${encodeURIComponent(String(id))}`);
+      if (refreshed.data?.booking) {
+        setBooking(normalizeServerBooking(refreshed.data.booking, String(id)));
+      }
+    } catch (err: any) {
+      Alert.alert("Update Failed", err?.response?.data?.message || "Could not update job status.");
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
 
   const handleOpenNavigation = () => {
     const lat = Number(booking?.latitude);
@@ -326,6 +399,50 @@ export default function ProviderActiveJobScreen() {
             </TouchableOpacity>
           </View>
         </View>
+
+        {Number.isFinite(booking.latitude) && Number.isFinite(booking.longitude) && booking.latitude !== 0 ? (
+          <View style={{ height: 210, marginBottom: 16 }}>
+            <LiveTrackingMap
+              customerCoords={{ latitude: booking.latitude, longitude: booking.longitude }}
+              providerCoords={partnerLoc}
+              routeCoordinates={routeCoordinates}
+              directionsInfo={directionsInfo}
+              hasAssignedPartner={true}
+              statusText={`Doorstep Route • ${String(booking.status || "").replace(/_/g, " ")}`}
+            />
+          </View>
+        ) : null}
+
+        {/* Status Transition Steps before OTP */}
+        {booking.status === "ACCEPTED" && (
+          <TouchableOpacity
+            onPress={() => handleTransitionStatus("EN_ROUTE", "Partner is on the way to customer doorstep.")}
+            disabled={updatingStatus}
+            style={[styles.completeJobButton, { backgroundColor: "#0f172a", marginBottom: 14, marginTop: 0 }]}
+            activeOpacity={0.85}
+          >
+            {updatingStatus ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.completeJobText}>On the Way (Start Trip)</Text>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {booking.status === "EN_ROUTE" && (
+          <TouchableOpacity
+            onPress={() => handleTransitionStatus("ARRIVED", "Partner arrived at customer doorstep.")}
+            disabled={updatingStatus}
+            style={[styles.completeJobButton, { backgroundColor: "#2563eb", marginBottom: 14, marginTop: 0 }]}
+            activeOpacity={0.85}
+          >
+            {updatingStatus ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.completeJobText}>Mark Arrived at Doorstep</Text>
+            )}
+          </TouchableOpacity>
+        )}
 
         {/* Doorstep Start OTP Section */}
         {booking.status !== "IN_PROGRESS" && booking.status !== "COMPLETED" ? (

@@ -35,11 +35,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initAuth: async () => {
     try {
-      await AsyncStorage.multiRemove(["@user_orders", "@booking_history", "@active_booking"]);
       const { useCartStore } = require("./useCartStore");
-      useCartStore.getState().setOrders([]);
       const { useBookingStore } = require("./useBookingStore");
-      useBookingStore.getState().resetBookingStore();
+      const { reconcileLocalOrdersAndBookings } = require("../utils/startupSync");
+      await reconcileLocalOrdersAndBookings({
+        orders: useCartStore.getState().orders,
+        setOrders: useCartStore.getState().setOrders,
+        bookingHistory: useBookingStore.getState().bookingHistory,
+        activeBooking: useBookingStore.getState().activeBooking,
+        setBookingHistory: useBookingStore.getState().setBookingHistory,
+        setActiveBooking: useBookingStore.getState().setActiveBooking,
+      }).catch(() => {
+        useCartStore.getState().setOrders([]);
+        useBookingStore.getState().resetBookingStore();
+      });
       const [storedToken, storedUser, storedProvider] = await Promise.all([
         AsyncStorage.getItem("@auth_token"),
         AsyncStorage.getItem("@user_profile"),

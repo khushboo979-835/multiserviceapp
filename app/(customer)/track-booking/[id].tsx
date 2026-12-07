@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
+import { decodeGooglePolyline, MapCoordinate } from "../../../src/utils/googlePolyline";
 import { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import { io, Socket } from "socket.io-client";
@@ -26,6 +27,13 @@ export default function TrackBookingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { activeBooking, setActiveBooking, updateActiveBookingStatus } = useBookingStore();
   const [providerLoc, setProviderLoc] = useState<GeoLocation | null>(null);
+  const [routeCoordinates, setRouteCoordinates] = useState<MapCoordinate[] | null>(null);
+  const [directionsInfo, setDirectionsInfo] = useState<{
+    distanceKm?: number | null;
+    durationMinutes?: number | null;
+    routeSource?: string;
+    legs?: Array<{ label: string; distanceText: string; durationText: string }>;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [chatVisible, setChatVisible] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
@@ -95,6 +103,47 @@ export default function TrackBookingScreen() {
   const vehicleNo = activeBooking?.assignedPartner?.vehicleNumber || activeBooking?.providerVehicle || "";
   const partnerRatingVal = Number(activeBooking?.assignedPartner?.rating || (activeBooking as any)?.providerRating || 0);
   const partnerRating = partnerRatingVal > 0 ? `${partnerRatingVal.toFixed(1)} ★` : "";
+  const hasAssignedPartner = Boolean(activeBooking?.assignedPartner?.partnerId || activeBooking?.assignedPartner?.id || activeBooking?.providerId);
+
+  useEffect(() => {
+    let active = true;
+    const bookingRef = activeBooking?.bookingId || activeBooking?.id || id;
+    if (!hasAssignedPartner || !providerLoc || !bookingRef) {
+      setRouteCoordinates(null);
+      setDirectionsInfo(null);
+      return;
+    }
+    apiClient
+      .get(`/location/directions?kind=BOOKING&referenceId=${encodeURIComponent(String(bookingRef))}`)
+      .then((res) => {
+        if (!active) return;
+        const d = res.data;
+        if (!d?.routeAvailable) {
+          setRouteCoordinates(null);
+          setDirectionsInfo(null);
+          return;
+        }
+        setDirectionsInfo({
+          distanceKm: d.totalDistanceKm ?? d.distanceKm ?? null,
+          durationMinutes: d.totalDurationMinutes ?? d.etaMinutes ?? null,
+          routeSource: d.routeSource,
+          legs: d.legs,
+        });
+        if (typeof d.encodedPolyline === "string" && d.encodedPolyline.length > 0) {
+          try {
+            setRouteCoordinates(decodeGooglePolyline(d.encodedPolyline));
+          } catch {
+            setRouteCoordinates(null);
+          }
+        } else {
+          setRouteCoordinates(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasAssignedPartner, providerLoc?.latitude, providerLoc?.longitude, activeBooking?.bookingId, id]);
 
   useEffect(() => {
     if (!activeBooking) {
@@ -321,7 +370,10 @@ export default function TrackBookingScreen() {
                 }
               : null
           }
-          providerCoords={activeBooking.assignedPartner?.id || activeBooking.providerId ? providerLoc : null}
+          providerCoords={hasAssignedPartner ? providerLoc : null}
+          routeCoordinates={routeCoordinates}
+          directionsInfo={directionsInfo}
+          hasAssignedPartner={hasAssignedPartner}
           statusText={getStatusDescription()}
           vehicleNumber={vehicleNo}
         />
@@ -358,12 +410,12 @@ export default function TrackBookingScreen() {
                     : `${partnerName || "Verified Technician"} is on the way`}
                 </Text>
               </View>
-              {!isAwaitingOrApproved && activeBooking.status !== "CANCELLED" && (
+              {hasAssignedPartner && !isAwaitingOrApproved && activeBooking.status !== "CANCELLED" && (
                 <View style={styles.ucEtaPill}>
                   <Sparkles size={11} color="#dc2626" />
                   <Text style={styles.ucEtaText}>
                     {providerLoc && activeBooking.selectedAddress?.latitude
-                      ? `${LocationService.calculateEtaMinutes(
+                      ? `${directionsInfo?.durationMinutes ?? LocationService.calculateEtaMinutes(
                           LocationService.calculateDistanceKm(
                             activeBooking.selectedAddress.latitude,
                             activeBooking.selectedAddress.longitude,
@@ -371,7 +423,7 @@ export default function TrackBookingScreen() {
                             providerLoc.longitude
                           )
                         )} min`
-                      : (activeBooking as any).promisedServiceTime || "GPS pending"}
+                      : "GPS pending"}
                   </Text>
                 </View>
               )}

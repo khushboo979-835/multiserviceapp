@@ -12,6 +12,8 @@ import {
   Clock,
   CheckCircle2,
   Radio,
+  Route,
+  X,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
 
@@ -21,6 +23,37 @@ declare global {
   }
 }
 
+function decodePolylinePoints(encoded: string): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  while (index < encoded.length) {
+    let shift = 0;
+    let res = 0;
+    let byte = 0;
+    do {
+      if (index >= encoded.length) return pts;
+      byte = encoded.charCodeAt(index++) - 63;
+      res |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    lat += res & 1 ? ~(res >> 1) : res >> 1;
+
+    shift = 0;
+    res = 0;
+    do {
+      if (index >= encoded.length) return pts;
+      byte = encoded.charCodeAt(index++) - 63;
+      res |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    lng += res & 1 ? ~(res >> 1) : res >> 1;
+    pts.push([lat / 1e5, lng / 1e5]);
+  }
+  return pts;
+}
+
 export default function LiveOrdersMapPage() {
   const [activeOrders, setActiveOrders] = useState<any[]>([]);
   const [activeBookings, setActiveBookings] = useState<any[]>([]);
@@ -28,6 +61,22 @@ export default function LiveOrdersMapPage() {
   const [onlineProviders, setOnlineProviders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPin, setSelectedPin] = useState<{ label: string; lat: number; lng: number } | null>(null);
+  const [activeRouteOverlay, setActiveRouteOverlay] = useState<{
+    referenceId: string;
+    kind: "ORDER" | "BOOKING";
+    points: Array<[number, number]>;
+    distanceText?: string;
+    durationText?: string;
+    legs?: Array<{ label: string; distanceText: string; durationText: string }>;
+  } | null>(null);
+  const [timelineDrawerItem, setTimelineDrawerItem] = useState<{
+    id: string;
+    title: string;
+    status: string;
+    partnerName?: string;
+    partnerPhone?: string;
+    timeline: any[];
+  } | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
   const markersLayerRef = useRef<any>(null);
@@ -45,6 +94,41 @@ export default function LiveOrdersMapPage() {
       console.error("Failed to fetch live tracking snapshot:", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadRouteForDispatch = async (kind: "ORDER" | "BOOKING", referenceId: string) => {
+    try {
+      const res = await apiClient.get(
+        `/location/directions?kind=${kind}&referenceId=${encodeURIComponent(referenceId)}`
+      );
+      const d = res.data;
+      if (!d?.routeAvailable) {
+        setActiveRouteOverlay(null);
+        alert(d?.message || "Partner location not available yet.");
+        return;
+      }
+      const points: Array<[number, number]> =
+        typeof d.encodedPolyline === "string" && d.encodedPolyline.length > 0
+          ? decodePolylinePoints(d.encodedPolyline)
+          : [
+              ...(d.origin ? [[Number(d.origin.latitude), Number(d.origin.longitude)] as [number, number]] : []),
+              ...(d.waypoint ? [[Number(d.waypoint.latitude), Number(d.waypoint.longitude)] as [number, number]] : []),
+              ...(d.destination ? [[Number(d.destination.latitude), Number(d.destination.longitude)] as [number, number]] : []),
+            ];
+      setActiveRouteOverlay({
+        referenceId,
+        kind,
+        points,
+        distanceText: d.distanceText,
+        durationText: d.durationText,
+        legs: Array.isArray(d.legs) ? d.legs : [],
+      });
+      if (d.origin) {
+        setSelectedPin({ label: referenceId, lat: Number(d.origin.latitude), lng: Number(d.origin.longitude) });
+      }
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "Could not load route right now.");
     }
   };
 
@@ -174,6 +258,13 @@ export default function LiveOrdersMapPage() {
     const bounds: [number, number][] = [];
 
     activeOrders.forEach((o) => {
+      if (o.pickupShopLocation?.latitude && o.pickupShopLocation?.longitude) {
+        const sLatLng: [number, number] = [Number(o.pickupShopLocation.latitude), Number(o.pickupShopLocation.longitude)];
+        bounds.push(sLatLng);
+        L.circleMarker(sLatLng, { radius: 7, color: "#ea580c", fillColor: "#f97316", fillOpacity: 0.9 })
+          .bindPopup(`<b>Pickup Shop: ${o.pickupShopLocation.name || o.shopName}</b><br/>Order ${o.orderNumber}`)
+          .addTo(layer);
+      }
       const coords = o.deliveryAddress?.coordinates;
       if (Array.isArray(coords) && coords.length === 2 && Number(coords[1]) && Number(coords[0])) {
         const latlng: [number, number] = [Number(coords[1]), Number(coords[0])];
@@ -219,6 +310,15 @@ export default function LiveOrdersMapPage() {
       }
     });
 
+    if (activeRouteOverlay && activeRouteOverlay.points.length >= 2) {
+      L.polyline(activeRouteOverlay.points, {
+        color: activeRouteOverlay.kind === "ORDER" ? "#2563eb" : "#059669",
+        weight: 4,
+        opacity: 0.85,
+      }).addTo(layer);
+      activeRouteOverlay.points.forEach((p) => bounds.push(p));
+    }
+
     if (selectedPin) {
       map.setView([selectedPin.lat, selectedPin.lng], 14);
     } else if (bounds.length > 0) {
@@ -230,7 +330,7 @@ export default function LiveOrdersMapPage() {
 
   useEffect(() => {
     renderMarkers();
-  }, [activeOrders, activeBookings, onlineRiders, onlineProviders, selectedPin]);
+  }, [activeOrders, activeBookings, onlineRiders, onlineProviders, selectedPin, activeRouteOverlay]);
 
   return (
     <>
@@ -281,16 +381,32 @@ export default function LiveOrdersMapPage() {
         <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
           <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-3 font-bold text-slate-700">
+              <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Shop Pickup</span>
               <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> Order Drop</span>
               <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Live Rider</span>
               <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Service Site</span>
               <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Live Tech</span>
             </div>
-            {selectedPin && (
+            {activeRouteOverlay ? (
+              <div className="flex items-center gap-2 text-[11px] font-bold text-blue-700">
+                <span>
+                  Route {activeRouteOverlay.referenceId}: {activeRouteOverlay.distanceText || ""} • {activeRouteOverlay.durationText || ""}
+                  {activeRouteOverlay.legs && activeRouteOverlay.legs.length > 1
+                    ? ` (${activeRouteOverlay.legs.map((l) => `${l.label}: ${l.distanceText}`).join(" | ")})`
+                    : ""}
+                </span>
+                <button
+                  onClick={() => setActiveRouteOverlay(null)}
+                  className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md hover:bg-slate-200"
+                >
+                  Clear
+                </button>
+              </div>
+            ) : selectedPin ? (
               <span className="text-[11px] font-mono text-slate-500">
                 Focused: {selectedPin.label} ({selectedPin.lat.toFixed(4)}, {selectedPin.lng.toFixed(4)})
               </span>
-            )}
+            ) : null}
           </div>
           <div ref={mapContainerRef} className="w-full h-[380px] bg-slate-100 z-0" />
         </div>
@@ -317,19 +433,37 @@ export default function LiveOrdersMapPage() {
                     </div>
                     <div className="text-[11px] text-slate-500">
                       Rider: {o.assignedPartner?.name || o.deliveryInfo?.partnerName || "Unassigned"}
+                      {o.liveDistanceKm != null && o.etaMinutes != null
+                        ? ` • ${o.liveDistanceKm} km (${o.etaMinutes} min)`
+                        : o.assignedPartner?.name || o.deliveryInfo?.partnerName
+                        ? " • GPS updating"
+                        : ""}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {o.driverCoords?.latitude ? (
                       <button
-                        onClick={() =>
-                          setSelectedPin({ label: o.orderNumber, lat: o.driverCoords.latitude, lng: o.driverCoords.longitude })
-                        }
-                        className="px-2.5 py-1.5 bg-blue-600 text-white rounded-lg text-[11px] font-bold"
+                        onClick={() => loadRouteForDispatch("ORDER", o.orderNumber || o.orderId)}
+                        className="px-2.5 py-1.5 bg-blue-600 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
                       >
-                        Focus Rider
+                        <Route size={12} /> Route
                       </button>
                     ) : null}
+                    <button
+                      onClick={() =>
+                        setTimelineDrawerItem({
+                          id: o.orderNumber,
+                          title: `${o.shopName} -> ${o.customerName}`,
+                          status: o.status,
+                          partnerName: o.assignedPartner?.name || o.deliveryInfo?.partnerName,
+                          partnerPhone: o.assignedPartner?.phone || o.deliveryInfo?.partnerPhone,
+                          timeline: Array.isArray(o.statusHistory) ? o.statusHistory : [],
+                        })
+                      }
+                      className="px-2.5 py-1.5 bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold"
+                    >
+                      Timeline
+                    </button>
                     <Link
                       href={`/orders?search=${encodeURIComponent(o.orderNumber)}`}
                       className="px-2.5 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-[11px] font-bold"
@@ -362,19 +496,37 @@ export default function LiveOrdersMapPage() {
                     </div>
                     <div className="text-[11px] text-slate-500">
                       Partner: {b.assignedPartner?.name || b.providerName || "Unassigned"}
+                      {b.liveDistanceKm != null && b.etaMinutes != null
+                        ? ` • ${b.liveDistanceKm} km (${b.etaMinutes} min)`
+                        : b.assignedPartner?.name || b.providerName
+                        ? " • GPS updating"
+                        : ""}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {b.providerCoords?.latitude ? (
                       <button
-                        onClick={() =>
-                          setSelectedPin({ label: b.bookingId, lat: b.providerCoords.latitude, lng: b.providerCoords.longitude })
-                        }
-                        className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold"
+                        onClick={() => loadRouteForDispatch("BOOKING", b.bookingId)}
+                        className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
                       >
-                        Focus Tech
+                        <Route size={12} /> Route
                       </button>
                     ) : null}
+                    <button
+                      onClick={() =>
+                        setTimelineDrawerItem({
+                          id: b.bookingId,
+                          title: `${b.serviceTitle} (${b.customerName})`,
+                          status: b.status,
+                          partnerName: b.assignedPartner?.name || b.providerName,
+                          partnerPhone: b.assignedPartner?.phone || b.providerPhone,
+                          timeline: Array.isArray(b.timeline) ? b.timeline : [],
+                        })
+                      }
+                      className="px-2.5 py-1.5 bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold"
+                    >
+                      Timeline
+                    </button>
                     <Link
                       href={`/bookings?search=${encodeURIComponent(b.bookingId)}`}
                       className="px-2.5 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-[11px] font-bold"
@@ -388,6 +540,52 @@ export default function LiveOrdersMapPage() {
           </div>
         </div>
       </div>
+
+      {timelineDrawerItem && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex justify-between items-start gap-2">
+              <div>
+                <span className="font-mono text-xs font-black text-red-600">{timelineDrawerItem.id}</span>
+                <h3 className="font-black text-base text-slate-900">{timelineDrawerItem.title}</h3>
+                {timelineDrawerItem.partnerName && (
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Partner: {timelineDrawerItem.partnerName} {timelineDrawerItem.partnerPhone ? `(${timelineDrawerItem.partnerPhone})` : ""}
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={() => setTimelineDrawerItem(null)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {timelineDrawerItem.timeline.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4 text-center">No timeline events recorded yet.</p>
+              ) : (
+                timelineDrawerItem.timeline.map((step: any, idx: number) => (
+                  <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div className="flex justify-between font-bold text-slate-900">
+                      <span>{step.status}</span>
+                      <span className="text-[10px] font-mono text-slate-500">
+                        {step.timestamp ? new Date(step.timestamp).toLocaleString("en-IN") : ""}
+                      </span>
+                    </div>
+                    {step.note && <div className="text-slate-600 mt-0.5">{step.note}</div>}
+                    {step.by && (
+                      <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                        Actor: {typeof step.by === "string" ? step.by : `${step.by.name || step.by.role || "System"} (${step.by.role || ""})`}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

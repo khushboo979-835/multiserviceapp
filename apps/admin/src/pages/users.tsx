@@ -1517,14 +1517,19 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
               </button>
             </div>
 
-            {/* Partner Info Header */}
-            {selectedTimelineItem.partnerName && (
+            {/* Partner Info & Route Status Header */}
+            {(selectedTimelineItem.partnerName || selectedTimelineItem.status) && (
               <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl flex items-center justify-between text-xs">
                 <div>
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Assigned Partner / Rider
+                    {selectedTimelineItem.partnerName ? "Assigned Partner / Rider" : "Dispatch Route Status"}
                   </span>
-                  <span className="font-black text-slate-900">{selectedTimelineItem.partnerName}</span>
+                  <span className="font-black text-slate-900">
+                    {selectedTimelineItem.partnerName || `Awaiting assignment (${selectedTimelineItem.status})`}
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5">
+                    Route: {selectedTimelineItem.status.replace(/_/g, " ")}
+                  </span>
                 </div>
                 {selectedTimelineItem.partnerPhone && (
                   <span className="font-mono text-slate-700 bg-white px-2 py-1 rounded-lg border border-slate-200 font-bold">

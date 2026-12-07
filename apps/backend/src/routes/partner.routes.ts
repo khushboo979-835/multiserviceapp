@@ -14,6 +14,7 @@ import cloudinary from "../services/cloudinary.service";
 import { dispatchNotification } from "../services/notification.service";
 import { buildExactPhoneVariants, formatHumanServiceLabel, normalizePhoneLast10 } from "../utils/bookingLifecycle";
 import {
+  estimateEtaMinutes,
   expireTimedOutOffers,
   haversineDistanceKm,
   isFakeOrDefaultCoordinate,
@@ -215,6 +216,9 @@ const sanitizeBookingForPartner = (b: any, partnerCoords?: { lat: number; lng: n
     partnerCoords && Number.isFinite(lat) && Number.isFinite(lng) && !isFakeOrDefaultCoordinate(lat, lng)
       ? haversineDistanceKm(partnerCoords.lat, partnerCoords.lng, lat, lng)
       : null;
+  const etaMinutes = liveDistanceKm !== null ? estimateEtaMinutes(liveDistanceKm) : null;
+  const isPaid = String(obj.paymentStatus || "").toUpperCase() === "SUCCESS";
+  const amountToCollect = isPaid ? 0 : Number(obj.pricing?.finalAmount ?? 0);
 
   return {
     ...obj,
@@ -222,7 +226,11 @@ const sanitizeBookingForPartner = (b: any, partnerCoords?: { lat: number; lng: n
     id: obj.bookingId || String(obj._id),
     bookingId: obj.bookingId || String(obj._id),
     readableTitle: formatHumanServiceLabel(obj.serviceTitle || obj.serviceName || obj.categoryName || obj.categoryId) || "Service Job",
+    timeSlot: [obj.scheduledDate, obj.scheduledTime].filter(Boolean).join(" • "),
+    partnerEarning: Number(obj.pricing?.providerEarnings ?? 0),
+    amountToCollect,
     liveDistanceKm,
+    etaMinutes,
     remainingOfferSeconds: obj.offerExpiresAt
       ? Math.max(0, Math.ceil((new Date(obj.offerExpiresAt).getTime() - Date.now()) / 1000))
       : null,
@@ -244,9 +252,29 @@ const sanitizeOrderForPartner = (
   const shopCoords = shop?.location?.coordinates?.length === 2 ? shop.location.coordinates : null;
   const dropCoords = obj.deliveryAddress?.coordinates?.length === 2 ? obj.deliveryAddress.coordinates : null;
   const pickupDistanceKm =
-    partnerCoords && shopCoords
+    partnerCoords && shopCoords && !isFakeOrDefaultCoordinate(Number(shopCoords[1]), Number(shopCoords[0]))
       ? haversineDistanceKm(partnerCoords.lat, partnerCoords.lng, Number(shopCoords[1]), Number(shopCoords[0]))
       : null;
+  const dropDistanceKm =
+    partnerCoords && dropCoords && !isFakeOrDefaultCoordinate(Number(dropCoords[1]), Number(dropCoords[0]))
+      ? haversineDistanceKm(partnerCoords.lat, partnerCoords.lng, Number(dropCoords[1]), Number(dropCoords[0]))
+      : null;
+  const shopToDropKm =
+    shopCoords &&
+    dropCoords &&
+    !isFakeOrDefaultCoordinate(Number(shopCoords[1]), Number(shopCoords[0])) &&
+    !isFakeOrDefaultCoordinate(Number(dropCoords[1]), Number(dropCoords[0]))
+      ? haversineDistanceKm(Number(shopCoords[1]), Number(shopCoords[0]), Number(dropCoords[1]), Number(dropCoords[0]))
+      : null;
+  const statusUpper = String(obj.status || "").toUpperCase();
+  const isPrePickup = !["PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"].includes(statusUpper);
+  const liveDistanceKm =
+    partnerCoords === null
+      ? null
+      : isPrePickup && pickupDistanceKm !== null && shopToDropKm !== null
+      ? Number((pickupDistanceKm + shopToDropKm).toFixed(2))
+      : dropDistanceKm;
+  const etaMinutes = liveDistanceKm !== null ? estimateEtaMinutes(liveDistanceKm) : null;
 
   return {
     ...obj,
@@ -281,7 +309,12 @@ const sanitizeOrderForPartner = (
       longitude: dropCoords ? Number(dropCoords[0]) : null,
     },
     pickupDistanceKm,
+    dropDistanceKm,
+    liveDistanceKm,
+    etaMinutes,
     riderEarning: 35,
+    partnerEarning: 35,
+    amountToCollect: obj.paymentMethod === "COD" && obj.paymentStatus !== "COMPLETED" ? Number(obj.pricing?.total || 0) : 0,
     codAmountToCollect: obj.paymentMethod === "COD" && obj.paymentStatus !== "COMPLETED" ? Number(obj.pricing?.total || 0) : 0,
     remainingOfferSeconds: obj.offerExpiresAt
       ? Math.max(0, Math.ceil((new Date(obj.offerExpiresAt).getTime() - Date.now()) / 1000))

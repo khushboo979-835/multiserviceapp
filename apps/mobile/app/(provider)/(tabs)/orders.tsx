@@ -8,7 +8,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Location from "expo-location";
 import ChatModal from "../../../src/components/chat/ChatModal";
 import BrandLogo from "../../../src/components/common/BrandLogo";
+import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
+import { decodeGooglePolyline, MapCoordinate } from "../../../src/utils/googlePolyline";
 import { apiClient } from "../../../src/api/apiClient";
+import { GeoLocation } from "../../../src/types";
 import { io, Socket } from "socket.io-client";
 
 export default function ProviderOrdersScreen() {
@@ -27,6 +30,14 @@ export default function ProviderOrdersScreen() {
   const [allActiveDeliveries, setAllActiveDeliveries] = useState<any[]>([]);
   const [allActiveBookings, setAllActiveBookings] = useState<any[]>([]);
   const [unifiedHistory, setUnifiedHistory] = useState<any[]>([]);
+  const [partnerLiveGps, setPartnerLiveGps] = useState<GeoLocation | null>(null);
+  const [routeCoordinates, setRouteCoordinates] = useState<MapCoordinate[] | null>(null);
+  const [directionsInfo, setDirectionsInfo] = useState<{
+    distanceKm?: number | null;
+    durationMinutes?: number | null;
+    routeSource?: string;
+    legs?: Array<{ label: string; distanceText: string; durationText: string }>;
+  } | null>(null);
 
   const syncPartnerOrders = useCallback(async () => {
     try {
@@ -71,7 +82,7 @@ export default function ProviderOrdersScreen() {
     const deliveryId = activeDelivery?.orderNumber || activeDelivery?.orderId || activeDelivery?._id;
     const deliveryStatus = String(activeDelivery?.status || "").toUpperCase();
     const shouldStreamDelivery = Boolean(
-      deliveryId && ["RIDER_ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(deliveryStatus)
+      deliveryId && ["RIDER_ACCEPTED", "REACHED_SHOP", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(deliveryStatus)
     );
 
     const bookingId = (activeBooking as any)?.bookingId || activeBooking?.id;
@@ -89,6 +100,12 @@ export default function ProviderOrdersScreen() {
       if (cancelled) return;
       try {
         const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        setPartnerLiveGps({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          heading: pos.coords.heading || 0,
+          timestamp: Date.now(),
+        });
         const payload = {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
@@ -298,8 +315,52 @@ export default function ProviderOrdersScreen() {
     }
   };
 
+  // Fetch server-proxied Google Directions road route for partner's active job
+  useEffect(() => {
+    let active = true;
+    const refKind = activeBooking?.id ? "BOOKING" : activeDelivery ? "ORDER" : null;
+    const refId = activeBooking?.id
+      ? (activeBooking as any).bookingId || activeBooking.id
+      : activeDelivery?.orderNumber || activeDelivery?.orderId || activeDelivery?._id;
+    if (!refKind || !refId || !partnerLiveGps) {
+      setRouteCoordinates(null);
+      setDirectionsInfo(null);
+      return;
+    }
+    apiClient
+      .get(`/location/directions?kind=${refKind}&referenceId=${encodeURIComponent(String(refId))}`)
+      .then((res) => {
+        if (!active) return;
+        const d = res.data;
+        if (!d?.routeAvailable) {
+          setRouteCoordinates(null);
+          setDirectionsInfo(null);
+          return;
+        }
+        setDirectionsInfo({
+          distanceKm: d.totalDistanceKm ?? d.distanceKm ?? null,
+          durationMinutes: d.totalDurationMinutes ?? d.etaMinutes ?? null,
+          routeSource: d.routeSource,
+          legs: d.legs,
+        });
+        if (typeof d.encodedPolyline === "string" && d.encodedPolyline.length > 0) {
+          try {
+            setRouteCoordinates(decodeGooglePolyline(d.encodedPolyline));
+          } catch {
+            setRouteCoordinates(null);
+          }
+        } else {
+          setRouteCoordinates(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeBooking?.id, activeDelivery?.orderId, activeDelivery?.status, partnerLiveGps?.latitude, partnerLiveGps?.longitude]);
+
   const handleDeliveryAction = async (
-    kind: "ACCEPT" | "REJECT" | "PICKED_UP" | "OUT_FOR_DELIVERY"
+    kind: "ACCEPT" | "REJECT" | "REACHED_SHOP" | "PICKED_UP" | "OUT_FOR_DELIVERY"
   ) => {
     if (!activeDelivery) return;
     const id = activeDelivery.orderNumber || activeDelivery.orderId || activeDelivery._id;
@@ -483,6 +544,31 @@ export default function ProviderOrdersScreen() {
           <Text style={styles.payoutValue}>Your Fee: ₹35</Text>
         </View>
 
+        {activeDelivery.dropLocation?.latitude && activeDelivery.dropLocation?.longitude ? (
+          <View style={{ height: 190, marginBottom: 12 }}>
+            <LiveTrackingMap
+              customerCoords={{
+                latitude: Number(activeDelivery.dropLocation.latitude),
+                longitude: Number(activeDelivery.dropLocation.longitude),
+              }}
+              shopCoords={
+                activeDelivery.pickupShop?.latitude && activeDelivery.pickupShop?.longitude
+                  ? {
+                      latitude: Number(activeDelivery.pickupShop.latitude),
+                      longitude: Number(activeDelivery.pickupShop.longitude),
+                      name: activeDelivery.pickupShop.name,
+                    }
+                  : null
+              }
+              providerCoords={partnerLiveGps}
+              routeCoordinates={routeCoordinates}
+              directionsInfo={directionsInfo}
+              hasAssignedPartner={true}
+              statusText={`Delivery route • ${st.replace(/_/g, " ")}`}
+            />
+          </View>
+        ) : null}
+
         {st === "RIDER_ASSIGNED" && (
           <View style={{ flexDirection: "row", gap: 10 }}>
             <TouchableOpacity
@@ -503,6 +589,16 @@ export default function ProviderOrdersScreen() {
         )}
 
         {st === "RIDER_ACCEPTED" && (
+          <TouchableOpacity
+            onPress={() => handleDeliveryAction("REACHED_SHOP")}
+            disabled={loading}
+            style={[styles.primaryActionBtn, { backgroundColor: "#f59e0b" }]}
+          >
+            <Text style={styles.primaryActionText}>Mark Reached Shop</Text>
+          </TouchableOpacity>
+        )}
+
+        {st === "REACHED_SHOP" && (
           <TouchableOpacity
             onPress={() => handleDeliveryAction("PICKED_UP")}
             disabled={loading}
@@ -642,6 +738,23 @@ export default function ProviderOrdersScreen() {
               : `Collect ₹${pricing.finalAmount}`}
           </Text>
         </View>
+
+        {/* Embedded Road Route Map for Technician */}
+        {selectedAddress?.latitude && selectedAddress?.longitude ? (
+          <View style={{ height: 190, marginBottom: 12 }}>
+            <LiveTrackingMap
+              customerCoords={{
+                latitude: Number(selectedAddress.latitude),
+                longitude: Number(selectedAddress.longitude),
+              }}
+              providerCoords={partnerLiveGps}
+              routeCoordinates={routeCoordinates}
+              directionsInfo={directionsInfo}
+              hasAssignedPartner={true}
+              statusText={`Service route • ${status.replace(/_/g, " ")}`}
+            />
+          </View>
+        ) : null}
 
         {/* Action Button Workflow */}
         <View style={{ marginTop: 6 }}>

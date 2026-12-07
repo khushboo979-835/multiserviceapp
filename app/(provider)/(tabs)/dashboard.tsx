@@ -12,6 +12,7 @@ import {
   StyleSheet,
   Vibration,
   Alert,
+  Linking,
 } from "react-native";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
@@ -35,6 +36,8 @@ import {
   FileBarChart,
   ShieldCheck,
   Timer,
+  Phone,
+  Truck,
 } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -60,6 +63,7 @@ export default function ProviderDashboardScreen() {
     todayEarnings: number;
     totalTrips: number;
     rating: number;
+    reviewCount: number;
     activeJobCount: number;
     maxActiveJobs: number;
     isRider: boolean;
@@ -68,6 +72,7 @@ export default function ProviderDashboardScreen() {
     todayEarnings: 0,
     totalTrips: 0,
     rating: providerProfile?.averageRating ?? 0,
+    reviewCount: providerProfile?.reviewCount ?? 0,
     activeJobCount: 0,
     maxActiveJobs: 1,
     isRider: user?.role === "INISHA_DELIVERY" || user?.role === "SHOP_DELIVERY",
@@ -102,6 +107,7 @@ export default function ProviderDashboardScreen() {
         todayEarnings: Number(p.todayEarnings ?? 0),
         totalTrips: Number(p.totalTrips ?? 0),
         rating: Number(p.rating ?? 0),
+        reviewCount: Number(p.reviewCount ?? 0),
         activeJobCount: Number(p.activeJobCount ?? 0),
         maxActiveJobs: Number(p.maxActiveJobs ?? (data.isRider ? 3 : 1)),
         isRider: Boolean(data.isRider ?? p.type === "DELIVERY_RIDER"),
@@ -524,8 +530,8 @@ export default function ProviderDashboardScreen() {
             <View>
               <Text style={styles.statLabel}>RATING & REVIEWS</Text>
               <Text style={styles.ratingValue}>
-                {liveStats.rating > 0 && (providerProfile?.reviewCount ?? 0) > 0
-                  ? `${liveStats.rating.toFixed(2)} ★ (${providerProfile?.reviewCount ?? 0} Reviews)`
+                {liveStats.rating > 0 && liveStats.reviewCount > 0
+                  ? `${liveStats.rating.toFixed(2)} ★ (${liveStats.reviewCount} Reviews)`
                   : "No ratings yet"}
               </Text>
             </View>
@@ -711,32 +717,107 @@ export default function ProviderDashboardScreen() {
                   "Doorstep Service Request"}
             </Text>
 
-            {/* Address & Payment metadata */}
+            {/* Address, Shop/Items, Navigate & Call metadata */}
             <View style={styles.requestDetailsBox}>
+              {incomingDelivery?.pickupShop && (
+                <View style={[styles.detailRow, { marginBottom: 10, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: "#e2e8f0" }]}>
+                  <Truck size={18} color="#2563eb" />
+                  <View style={{ marginLeft: 10, flex: 1 }}>
+                    <Text style={styles.detailLabel}>PICKUP SHOP</Text>
+                    <Text style={styles.detailValue}>{incomingDelivery.pickupShop.name || incomingDelivery.shopName}</Text>
+                    {incomingDelivery.pickupShop.address ? (
+                      <Text style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>{incomingDelivery.pickupShop.address}</Text>
+                    ) : null}
+                    {Array.isArray(incomingDelivery.items) && incomingDelivery.items.length > 0 ? (
+                      <Text style={{ fontSize: 11, color: "#334155", marginTop: 3 }}>
+                        Items: {incomingDelivery.items.map((it: any) => `${it.quantity || 1}x ${it.name}`).join(", ")}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {incomingDelivery.pickupShop.phone ? (
+                    <TouchableOpacity
+                      onPress={() => Linking.openURL(`tel:${incomingDelivery.pickupShop.phone}`)}
+                      style={{ padding: 8, backgroundColor: "#eff6ff", borderRadius: 10 }}
+                    >
+                      <Phone size={15} color="#2563eb" />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              )}
+
               <View style={styles.detailRow}>
                 <MapPin size={18} color="#ef4444" />
                 <View style={{ marginLeft: 10, flex: 1 }}>
                   <Text style={styles.detailLabel}>{incomingDelivery ? "DROP LOCATION" : "CUSTOMER LOCATION"}</Text>
                   <Text style={styles.detailValue}>
                     {incomingDelivery
-                      ? `${incomingDelivery.deliveryAddress?.street || ""}, ${incomingDelivery.deliveryAddress?.city || ""}`
+                      ? incomingDelivery.dropLocation?.address ||
+                        `${incomingDelivery.deliveryAddress?.street || ""}, ${incomingDelivery.deliveryAddress?.city || ""}`
                       : incomingBooking?.selectedAddress?.formattedAddress || "Customer Address"}
                   </Text>
+                  {(incomingDelivery?.liveDistanceKm ?? (incomingBooking as any)?.liveDistanceKm) != null ? (
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: "#16a34a", marginTop: 2 }}>
+                      📍 {incomingDelivery ? incomingDelivery.liveDistanceKm : (incomingBooking as any).liveDistanceKm} km
+                      {(incomingDelivery?.etaMinutes ?? (incomingBooking as any)?.etaMinutes) != null
+                        ? ` • ${incomingDelivery ? incomingDelivery.etaMinutes : (incomingBooking as any).etaMinutes} min ETA`
+                        : ""}
+                    </Text>
+                  ) : (
+                    <Text style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                      Partner location not available yet
+                    </Text>
+                  )}
                 </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    const lat = incomingDelivery
+                      ? Number(incomingDelivery.dropLocation?.latitude ?? incomingDelivery.deliveryAddress?.coordinates?.[1])
+                      : Number(incomingBooking?.selectedAddress?.latitude);
+                    const lng = incomingDelivery
+                      ? Number(incomingDelivery.dropLocation?.longitude ?? incomingDelivery.deliveryAddress?.coordinates?.[0])
+                      : Number(incomingBooking?.selectedAddress?.longitude);
+                    if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+                      Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
+                    }
+                  }}
+                  style={{ padding: 8, backgroundColor: "#0f172a", borderRadius: 10 }}
+                >
+                  <Navigation size={15} color="#ffffff" />
+                </TouchableOpacity>
               </View>
 
               <View style={[styles.detailRow, { borderTopWidth: 1, borderTopColor: "#e2e8f0", paddingTop: 10, marginTop: 10 }]}>
                 <Wrench size={18} color="#ef4444" />
-                <View style={{ marginLeft: 10 }}>
-                  <Text style={styles.detailLabel}>CUSTOMER & PAYMENT</Text>
+                <View style={{ marginLeft: 10, flex: 1 }}>
+                  <Text style={styles.detailLabel}>CUSTOMER, SLOT & PAYMENT</Text>
                   <Text style={styles.detailValue}>
                     {incomingDelivery
                       ? `${incomingDelivery.customerName} • ${incomingDelivery.paymentMethod || "COD"} (Collect ₹${
-                          incomingDelivery.paymentMethod === "COD" ? incomingDelivery.pricing?.total || 0 : 0
+                          incomingDelivery.amountToCollect ??
+                          (incomingDelivery.paymentMethod === "COD" ? incomingDelivery.pricing?.total || 0 : 0)
                         })`
-                      : `${incomingBooking?.customerName || "Customer"} • ${incomingBooking?.paymentMethod || "CASH"}`}
+                      : `${incomingBooking?.customerName || "Customer"} • ${(incomingBooking as any)?.timeSlot || `${incomingBooking?.scheduledDate || ""} ${incomingBooking?.scheduledTime || ""}`}`}
                   </Text>
+                  {!incomingDelivery && (
+                    <Text style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
+                      {incomingBooking?.paymentMethod || "CASH"} • Collect ₹
+                      {(incomingBooking as any)?.amountToCollect ??
+                        (incomingBooking?.paymentStatus === "SUCCESS" ? 0 : incomingBooking?.pricing?.finalAmount ?? 0)}
+                    </Text>
+                  )}
                 </View>
+                {(incomingDelivery?.dropLocation?.customerPhone || incomingDelivery?.customerPhone || incomingBooking?.customerPhone) ? (
+                  <TouchableOpacity
+                    onPress={() =>
+                      Linking.openURL(
+                        `tel:${incomingDelivery?.dropLocation?.customerPhone || incomingDelivery?.customerPhone || incomingBooking?.customerPhone}`
+                      )
+                    }
+                    style={{ padding: 8, backgroundColor: "#f0fdf4", borderRadius: 10 }}
+                  >
+                    <Phone size={15} color="#16a34a" />
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </View>
 

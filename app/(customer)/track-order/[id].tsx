@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import LiveTrackingMap from "../../../src/components/booking/LiveTrackingMap";
+import { decodeGooglePolyline, MapCoordinate } from "../../../src/utils/googlePolyline";
 import { GeoLocation, StoreOrder, StoreOrderStatus } from "../../../src/types";
 import {
   ArrowLeft,
@@ -59,6 +60,14 @@ export default function TrackOrderScreen() {
   const [loadingOrder, setLoadingOrder] = useState(true);
   const [driverLoc, setDriverLoc] = useState<GeoLocation | null>(null);
   const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [shopCoords, setShopCoords] = useState<{ latitude: number; longitude: number; name?: string } | null>(null);
+  const [routeCoordinates, setRouteCoordinates] = useState<MapCoordinate[] | null>(null);
+  const [directionsInfo, setDirectionsInfo] = useState<{
+    distanceKm?: number | null;
+    durationMinutes?: number | null;
+    routeSource?: string;
+    legs?: Array<{ label: string; distanceText: string; durationText: string }>;
+  } | null>(null);
 
   useEffect(() => {
     setLoadingOrder(true);
@@ -98,6 +107,18 @@ export default function TrackOrderScreen() {
               });
             } else {
               setDriverLoc(null);
+            }
+            if (
+              o.pickupShopLocation &&
+              isValidMapCoordinate(Number(o.pickupShopLocation.latitude), Number(o.pickupShopLocation.longitude))
+            ) {
+              setShopCoords({
+                latitude: Number(o.pickupShopLocation.latitude),
+                longitude: Number(o.pickupShopLocation.longitude),
+                name: o.pickupShopLocation.name || o.shopName,
+              });
+            } else {
+              setShopCoords(null);
             }
             const partnerSrc = o.assignedPartner?.name ? o.assignedPartner : null;
 
@@ -265,11 +286,12 @@ export default function TrackOrderScreen() {
           if (!prev) return prev;
           const updatedPartner = assignedPartnerData?.name
             ? {
+                id: assignedPartnerData.id || assignedPartnerData.partnerId,
                 name: assignedPartnerData.name,
                 phone: assignedPartnerData.phone || "",
-                vehicleNumber: assignedPartnerData.vehicleNumber || "Verified Vehicle",
-                photoUrl: assignedPartnerData.photo || assignedPartnerData.photoUrl || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&q=80",
-                rating: Number(assignedPartnerData.rating) || 4.9,
+                vehicleNumber: assignedPartnerData.vehicleNumber || "",
+                photoUrl: assignedPartnerData.photo || assignedPartnerData.photoUrl || "",
+                rating: Number(assignedPartnerData.rating) || 0,
               }
             : prev.deliveryPartner;
 
@@ -335,6 +357,48 @@ export default function TrackOrderScreen() {
       socketClient?.disconnect();
     };
   }, [id, activeOrder?.orderNumber]);
+
+  const hasAssignedRider = Boolean(activeOrder?.deliveryPartner?.name || activeOrder?.deliveryPartner?.id);
+
+  useEffect(() => {
+    let active = true;
+    const orderRef = activeOrder?.orderNumber || activeOrder?.id || id;
+    if (!hasAssignedRider || !driverLoc || !orderRef) {
+      setRouteCoordinates(null);
+      setDirectionsInfo(null);
+      return;
+    }
+    apiClient
+      .get(`/location/directions?kind=ORDER&referenceId=${encodeURIComponent(String(orderRef))}`)
+      .then((res) => {
+        if (!active) return;
+        const d = res.data;
+        if (!d?.routeAvailable) {
+          setRouteCoordinates(null);
+          setDirectionsInfo(null);
+          return;
+        }
+        setDirectionsInfo({
+          distanceKm: d.totalDistanceKm ?? d.distanceKm ?? null,
+          durationMinutes: d.totalDurationMinutes ?? d.etaMinutes ?? null,
+          routeSource: d.routeSource,
+          legs: d.legs,
+        });
+        if (typeof d.encodedPolyline === "string" && d.encodedPolyline.length > 0) {
+          try {
+            setRouteCoordinates(decodeGooglePolyline(d.encodedPolyline));
+          } catch {
+            setRouteCoordinates(null);
+          }
+        } else {
+          setRouteCoordinates(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasAssignedRider, driverLoc?.latitude, driverLoc?.longitude, activeOrder?.orderNumber, activeOrder?.status, id]);
 
   const order = activeOrder;
 
@@ -529,7 +593,11 @@ export default function TrackOrderScreen() {
       <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
         <LiveTrackingMap
           customerCoords={customerCoords}
-          providerCoords={activeOrder.deliveryPartner?.id ? driverLoc : null}
+          providerCoords={hasAssignedRider ? driverLoc : null}
+          shopCoords={shopCoords}
+          routeCoordinates={routeCoordinates}
+          directionsInfo={directionsInfo}
+          hasAssignedPartner={hasAssignedRider}
           statusText={
             order.status === "DELIVERED"
               ? "Order Delivered"
@@ -537,7 +605,7 @@ export default function TrackOrderScreen() {
               ? "Order Cancelled"
               : ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
               ? "Waiting for Admin Approval"
-              : order.status === "APPROVED"
+              : order.status === "APPROVED" || order.status === "ADMIN_APPROVED"
               ? "Approved — Assigning Delivery Partner"
               : "Driver is on the way"
           }
@@ -634,7 +702,7 @@ export default function TrackOrderScreen() {
                     <View style={styles.ratingBadge}>
                       <Star size={11} color="#f59e0b" fill="#f59e0b" />
                       <Text style={styles.ratingText}>
-                        {order.deliveryPartner.rating}
+                        {order.deliveryPartner.rating > 0 ? order.deliveryPartner.rating.toFixed(1) : "New"}
                       </Text>
                     </View>
                   </View>

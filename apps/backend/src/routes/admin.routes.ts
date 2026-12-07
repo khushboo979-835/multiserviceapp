@@ -15,7 +15,13 @@ import { approveOrder, assignDeliveryPartner, unassignDeliveryPartner } from "..
 import { approveBooking, assignPartnerToBooking, unassignPartnerFromBooking, getAllBookings } from "../controllers/booking.controller";
 import { Partner } from "../models/Partner";
 import adminPartnerRoutes from "./adminPartner.routes";
-import { getValidPartnerLocation } from "../services/partnerDispatch.service";
+import {
+  estimateEtaMinutes,
+  getValidPartnerLocation,
+  haversineDistanceKm,
+  isFakeOrDefaultCoordinate,
+  isRecentLocation,
+} from "../services/partnerDispatch.service";
 import { constantTimeStringEqual, createAdminToken, requireAdmin } from "../middleware/adminAuth";
 import {
   buildExactPhoneVariants,
@@ -1745,7 +1751,7 @@ router.put("/payouts/:id", async (req: Request, res: Response) => {
  */
 router.get("/live-tracking", async (_req: Request, res: Response) => {
   try {
-    const [activeOrders, activeBookings, onlinePartners] = await Promise.all([
+    const [activeOrdersRaw, activeBookingsRaw, onlinePartners] = await Promise.all([
       Order.find({
         status: {
           $in: [
@@ -1756,6 +1762,7 @@ router.get("/live-tracking", async (_req: Request, res: Response) => {
             "ADMIN_APPROVED",
             "RIDER_ASSIGNED",
             "RIDER_ACCEPTED",
+            "REACHED_SHOP",
             "PICKED_UP",
             "OUT_FOR_DELIVERY",
           ],
@@ -1774,6 +1781,94 @@ router.get("/live-tracking", async (_req: Request, res: Response) => {
         .select("-passwordHash")
         .lean<any[]>(),
     ]);
+
+    const partnerById = new Map<string, any>();
+    onlinePartners.forEach((p) => {
+      if (p.partnerId) partnerById.set(p.partnerId, p);
+    });
+
+    const shopIds = Array.from(new Set(activeOrdersRaw.map((o) => o.shopId).filter(Boolean)));
+    const shops = shopIds.length > 0 ? await Shop.find({ shopId: { $in: shopIds } }).lean<any[]>() : [];
+    const shopMap = new Map<string, any>(shops.map((s) => [s.shopId, s]));
+
+    const activeOrders = activeOrdersRaw.map((o) => {
+      const shop = shopMap.get(o.shopId);
+      const sCoords = shop?.location?.coordinates;
+      const pickupShopLocation =
+        Array.isArray(sCoords) &&
+        sCoords.length === 2 &&
+        !isFakeOrDefaultCoordinate(Number(sCoords[1]), Number(sCoords[0]))
+          ? {
+              shopId: shop.shopId,
+              name: shop.name,
+              latitude: Number(sCoords[1]),
+              longitude: Number(sCoords[0]),
+            }
+          : null;
+      const assignedPid = o.deliveryInfo?.partnerId || o.assignedPartner?.partnerId || "";
+      let validDriverCoords: any = null;
+      if (
+        assignedPid &&
+        o.driverCoords?.latitude &&
+        o.driverCoords?.longitude &&
+        isRecentLocation(o.driverCoords.updatedAt) &&
+        !isFakeOrDefaultCoordinate(o.driverCoords.latitude, o.driverCoords.longitude)
+      ) {
+        validDriverCoords = o.driverCoords;
+      } else if (assignedPid && partnerById.has(assignedPid)) {
+        const loc = getValidPartnerLocation(partnerById.get(assignedPid), true);
+        if (loc) {
+          validDriverCoords = { latitude: loc.latitude, longitude: loc.longitude, heading: 0, updatedAt: loc.updatedAt };
+        }
+      }
+      const dropCoords = o.deliveryAddress?.coordinates;
+      const hasDrop =
+        Array.isArray(dropCoords) &&
+        dropCoords.length === 2 &&
+        !isFakeOrDefaultCoordinate(Number(dropCoords[1]), Number(dropCoords[0]));
+      const distKm =
+        validDriverCoords && hasDrop
+          ? haversineDistanceKm(validDriverCoords.latitude, validDriverCoords.longitude, Number(dropCoords[1]), Number(dropCoords[0]))
+          : null;
+      return {
+        ...o,
+        driverCoords: validDriverCoords,
+        pickupShopLocation,
+        liveDistanceKm: distKm,
+        etaMinutes: distKm !== null ? estimateEtaMinutes(distKm) : null,
+      };
+    });
+
+    const activeBookings = activeBookingsRaw.map((b) => {
+      const assignedPid = b.assignedPartner?.partnerId || b.providerId || "";
+      let validProviderCoords: any = null;
+      if (
+        assignedPid &&
+        b.providerCoords?.latitude &&
+        b.providerCoords?.longitude &&
+        isRecentLocation(b.providerCoords.updatedAt) &&
+        !isFakeOrDefaultCoordinate(b.providerCoords.latitude, b.providerCoords.longitude)
+      ) {
+        validProviderCoords = b.providerCoords;
+      } else if (assignedPid && partnerById.has(assignedPid)) {
+        const loc = getValidPartnerLocation(partnerById.get(assignedPid), true);
+        if (loc) {
+          validProviderCoords = { latitude: loc.latitude, longitude: loc.longitude, heading: 0, updatedAt: loc.updatedAt };
+        }
+      }
+      const custLat = Number(b.selectedAddress?.latitude);
+      const custLng = Number(b.selectedAddress?.longitude);
+      const distKm =
+        validProviderCoords && !isFakeOrDefaultCoordinate(custLat, custLng)
+          ? haversineDistanceKm(validProviderCoords.latitude, validProviderCoords.longitude, custLat, custLng)
+          : null;
+      return {
+        ...b,
+        providerCoords: validProviderCoords,
+        liveDistanceKm: distKm,
+        etaMinutes: distKm !== null ? estimateEtaMinutes(distKm) : null,
+      };
+    });
 
     const sanitizePartnerGps = (p: any) => {
       const loc = getValidPartnerLocation(p, true);

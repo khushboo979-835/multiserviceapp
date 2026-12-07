@@ -130,7 +130,7 @@ export default function AdminProviders() {
         email: newPartner.email.trim() || `${cleanPhone}@partner.inishacityservice.com`,
         temporaryPassword: serverPartner.temporaryPassword,
         skills: serverPartner.skills || skillsArray,
-        rating: 5.0,
+        rating: Number(serverPartner.rating || 0),
         isApproved: true,
         isOnline: false,
         walletBalance: 0,

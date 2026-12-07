@@ -175,7 +175,8 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       !selectedAddress ||
       !String(selectedAddress.formattedAddress || "").trim() ||
       !Number.isFinite(lat) ||
-      !Number.isFinite(lng)
+      !Number.isFinite(lng) ||
+      isFakeOrDefaultCoordinate(lat, lng)
     ) {
       return res.status(400).json({
         success: false,
@@ -257,7 +258,7 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       providerName: "",
       providerPhone: "",
       providerVehicle: "",
-      providerRating: 5.0,
+      providerRating: 0,
       categoryId: categoryId || catalogPricing.categorySlug,
       categoryName: catalogPricing.categoryName,
       subcategoryId: subcategoryId || "sub_standard",
@@ -418,7 +419,12 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
     const latitude = Number(address?.latitude);
     const longitude = Number(address?.longitude);
 
-    if (!formattedAddress || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    if (
+      !formattedAddress ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      isFakeOrDefaultCoordinate(latitude, longitude)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Valid service address with latitude and longitude is required.",
@@ -483,7 +489,7 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       providerName: "",
       providerPhone: "",
       providerVehicle: "",
-      providerRating: 5.0,
+      providerRating: 0,
       categoryId: "cat_mobile",
       categoryName: "Mobile Repair",
       subcategoryId: "sub_mob_doorstep",
@@ -616,9 +622,12 @@ export const getBookingById = async (req: AuthenticatedRequest, res: Response) =
       booking.serviceName = readableTitle;
     }
 
-    // Merge latest memory telemetry if available AND verify recency/validity
-    const latestTele = telemetryStore.get(id) || telemetryStore.get(booking.bookingId || "");
-    if (
+    // Merge latest telemetry ONLY when a real partner is assigned AND GPS is fresh & non-default
+    const assignedPid = booking.assignedPartner?.partnerId || booking.providerId || "";
+    const latestTele = assignedPid ? telemetryStore.get(id) || telemetryStore.get(booking.bookingId || "") : undefined;
+    if (!assignedPid) {
+      booking.providerCoords = undefined;
+    } else if (
       latestTele &&
       isRecentLocation(latestTele.updatedAt) &&
       !isFakeOrDefaultCoordinate(latestTele.latitude, latestTele.longitude)
@@ -635,14 +644,12 @@ export const getBookingById = async (req: AuthenticatedRequest, res: Response) =
       !isFakeOrDefaultCoordinate(booking.providerCoords.latitude, booking.providerCoords.longitude)
     ) {
       // Keep valid recent DB GPS
-    } else if (booking.providerId) {
-      const pDoc = await Partner.findOne({ partnerId: booking.providerId }).lean<any>().catch(() => null);
+    } else {
+      const pDoc = await Partner.findOne({ partnerId: assignedPid }).lean<any>().catch(() => null);
       const validLoc = getValidPartnerLocation(pDoc, true);
       booking.providerCoords = validLoc
         ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }
         : undefined;
-    } else {
-      booking.providerCoords = undefined;
     }
 
     const isPartnerCaller =
@@ -665,10 +672,16 @@ export const updateTelemetry = async (req: AuthenticatedRequest, res: Response) 
     const { id } = req.params;
     const { latitude, longitude, heading } = req.body;
 
-    if (latitude === undefined || longitude === undefined || !Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude))) {
+    if (
+      latitude === undefined ||
+      longitude === undefined ||
+      !Number.isFinite(Number(latitude)) ||
+      !Number.isFinite(Number(longitude)) ||
+      isFakeOrDefaultCoordinate(Number(latitude), Number(longitude))
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Valid latitude and longitude coordinates are required",
+        message: "Valid non-placeholder latitude and longitude coordinates are required",
       });
     }
 

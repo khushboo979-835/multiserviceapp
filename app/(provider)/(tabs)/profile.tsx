@@ -1,10 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useCallback } from "react";
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert, Modal, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { apiClient } from "../../../src/api/apiClient";
 import { LogOut, ChevronRight, FileText, Settings, Shield, HelpCircle, Phone, Award, KeyRound, Edit3 } from "lucide-react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import {
   EditProfileModal,
@@ -16,8 +16,43 @@ import {
 
 export default function ProviderProfileScreen() {
   const insets = useSafeAreaInsets();
-  const { user, providerProfile, logout } = useAuthStore();
+  const { user, providerProfile, updateUser, updateProviderProfile, logout } = useAuthStore();
   const router = useRouter();
+  const [livePartner, setLivePartner] = useState<any | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      apiClient
+        .get("/partner/me")
+        .then((res) => {
+          if (!active || !res.data?.success || !res.data?.partner) return;
+          const p = res.data.partner;
+          setLivePartner(p);
+          updateUser({
+            ...(p.name ? { name: p.name } : {}),
+            ...(p.phone ? { phoneNumber: p.phone } : {}),
+            ...(p.partnerId ? { assignedPartnerId: p.partnerId } : {}),
+            isOnline: Boolean(p.isOnline),
+            walletBalance: Number(p.walletBalance ?? 0),
+          });
+          updateProviderProfile({
+            name: p.name || providerProfile?.name,
+            phone: p.phone || providerProfile?.phone,
+            partnerId: p.partnerId || providerProfile?.partnerId,
+            kycStatus: p.kycStatus || providerProfile?.kycStatus,
+            averageRating: Number(p.rating ?? 0),
+            reviewCount: Number(p.reviewCount ?? 0),
+            walletBalance: Number(p.walletBalance ?? 0),
+            isAvailable: Boolean(p.isOnline),
+          });
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }, [updateUser, updateProviderProfile])
+  );
 
   const [editVisible, setEditVisible] = useState(false);
   const [notifVisible, setNotifVisible] = useState(false);
@@ -85,21 +120,28 @@ export default function ProviderProfileScreen() {
       <View style={styles.profileCard}>
         <BrandLogo size="md" showText={false} />
         <View style={styles.nameRow}>
-          <Text style={styles.partnerName}>{user?.name || "Verified Partner"}</Text>
+          <Text style={styles.partnerName}>{livePartner?.name || user?.name || "Verified Partner"}</Text>
           <TouchableOpacity onPress={() => setEditVisible(true)} style={styles.editIconBtn}>
             <Edit3 size={16} color="#ef4444" />
           </TouchableOpacity>
         </View>
         <View style={styles.phonePill}>
           <Phone size={13} color="#64748b" />
-          <Text style={styles.partnerPhone}>{user?.phoneNumber || "Registered Partner"}</Text>
+          <Text style={styles.partnerPhone}>{livePartner?.phone || user?.phoneNumber || "Registered Partner"}</Text>
         </View>
         <View style={styles.kycBadge}>
           <Award size={14} color="#dc2626" />
           <Text style={styles.kycBadgeText}>
-            {user?.assignedPartnerId || user?.role} • {providerProfile?.kycStatus === "APPROVED" ? "VERIFIED" : "KYC UNDER REVIEW"}
+            {livePartner?.partnerId || user?.assignedPartnerId || user?.role} •{" "}
+            {livePartner?.type === "DELIVERY_RIDER" ? "DELIVERY RIDER" : "TECHNICIAN"} •{" "}
+            {(livePartner?.kycStatus || providerProfile?.kycStatus) === "APPROVED" ? "VERIFIED" : "KYC UNDER REVIEW"}
           </Text>
         </View>
+        {livePartner?.vehicleNumber || livePartner?.vehicleType ? (
+          <Text style={{ fontSize: 12, fontWeight: "700", color: "#475569", marginTop: 6 }}>
+            Vehicle: {[livePartner.vehicleType, livePartner.vehicleNumber].filter(Boolean).join(" • ")}
+          </Text>
+        ) : null}
       </View>
 
       {/* Change Password Card */}

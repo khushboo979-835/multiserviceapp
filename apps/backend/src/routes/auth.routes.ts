@@ -812,6 +812,25 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
     const user = await User.findById(userId);
 
     if (!user) {
+      const partnerClaim = req.user?.assignedPartnerId || req.user?.providerId;
+      if (partnerClaim) {
+        const partnerOnly = await Partner.findOne({ partnerId: partnerClaim, isDeleted: { $ne: true } }).lean<any>();
+        if (partnerOnly) {
+          return res.status(200).json({
+            success: true,
+            user: {
+              ...(req.user || {}),
+              id: partnerOnly.userId || String(partnerOnly._id),
+              phoneNumber: partnerOnly.formattedPhone || (partnerOnly.phone ? `+91${partnerOnly.phone}` : req.user?.phoneNumber || ""),
+              name: partnerOnly.name || req.user?.name || "Partner",
+              assignedPartnerId: partnerOnly.partnerId,
+              isOnline: Boolean(partnerOnly.isOnline),
+              isVerified: Boolean(partnerOnly.isVerified),
+              walletBalance: Number(partnerOnly.walletBalance ?? 0),
+            },
+          });
+        }
+      }
       return res.status(200).json({
         success: true,
         user: req.user,
@@ -823,24 +842,28 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
       shopDetails = await Shop.findOne({ shopId: user.shopId });
     }
 
+    const linkedPartner = user.assignedPartnerId
+      ? await Partner.findOne({ partnerId: user.assignedPartnerId, isDeleted: { $ne: true } }).lean<any>()
+      : null;
+
     return res.status(200).json({
       success: true,
       user: {
         id: user._id.toString(),
-        phoneNumber: user.phoneNumber,
+        phoneNumber: linkedPartner?.formattedPhone || (linkedPartner?.phone ? `+91${linkedPartner.phone}` : user.phoneNumber),
         role: user.role,
-        name: user.name,
-        email: user.email,
+        name: linkedPartner?.name || user.name,
+        email: linkedPartner?.email || user.email,
         address: user.address || "",
         city: user.city || "",
         dob: user.dob || "",
         age: user.age,
         savedAddresses: user.savedAddresses || [],
-        walletBalance: user.walletBalance,
-        isVerified: user.isVerified,
+        walletBalance: linkedPartner?.walletBalance ?? user.walletBalance,
+        isVerified: linkedPartner?.isVerified ?? user.isVerified,
         shopId: user.shopId,
-        assignedPartnerId: user.assignedPartnerId,
-        isOnline: user.isOnline,
+        assignedPartnerId: linkedPartner?.partnerId || user.assignedPartnerId,
+        isOnline: linkedPartner ? Boolean(linkedPartner.isOnline) : user.isOnline,
         currentLocation: user.currentLocation,
         shop: shopDetails,
       },

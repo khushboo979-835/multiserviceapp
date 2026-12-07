@@ -29,9 +29,9 @@ import {
   KeyRound,
 } from "lucide-react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Notifications from "expo-notifications";
 import { useAuthStore } from "../../store/useAuthStore";
 import { fetchWithTimeout } from "../../api/fetchWithTimeout";
+import { registerForPushNotificationsAsync } from "../../utils/notifications";
 import BrandLogo from "../common/BrandLogo";
 import { User, ProviderProfile } from "../../types";
 
@@ -138,16 +138,7 @@ export default function RolePortalLogin({ initialMode = "PARTNER" }: { initialMo
     try {
       let expoPushToken = "";
       try {
-        const perm = await Notifications.getPermissionsAsync();
-        let finalStatus = perm.status;
-        if (finalStatus !== "granted") {
-          const reqPerm = await Notifications.requestPermissionsAsync();
-          finalStatus = reqPerm.status;
-        }
-        if (finalStatus === "granted") {
-          const tokRes = await Notifications.getExpoPushTokenAsync().catch(() => null);
-          if (tokRes?.data) expoPushToken = tokRes.data;
-        }
+        expoPushToken = (await registerForPushNotificationsAsync()) || "";
       } catch {}
 
       const payload =
@@ -207,7 +198,7 @@ export default function RolePortalLogin({ initialMode = "PARTNER" }: { initialMo
           kycStatus: "APPROVED",
           documents: [],
           isAvailable: Boolean(rawProv.isOnline ?? rawProv.isAvailable ?? false),
-          averageRating: Number(rawProv.rating ?? 5.0),
+          averageRating: Number(rawProv.rating ?? 0),
           reviewCount: Number(rawProv.reviewCount ?? 0),
           walletBalance: Number(rawProv.walletBalance ?? 0),
           createdAt: nowIso,

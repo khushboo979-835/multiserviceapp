@@ -18,7 +18,17 @@ Notifications.setNotificationHandler({
  */
 export async function setupNotificationChannels() {
   if (Platform.OS === "android") {
-    // 1. High Priority Job Dispatch Alert Channel (with sound & loud vibration)
+    // 1. High Priority Job Dispatch Alert Channels (must match backend channelId "dispatch-offers")
+    await Notifications.setNotificationChannelAsync("dispatch-offers", {
+      name: "New Job & Delivery Offers",
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 500, 200, 500, 200, 500],
+      lightColor: "#ef4444",
+      sound: "default",
+      enableVibrate: true,
+      showBadge: true,
+    });
+
     await Notifications.setNotificationChannelAsync("job_dispatches", {
       name: "New Job Dispatch Alerts",
       importance: Notifications.AndroidImportance.MAX,
@@ -110,13 +120,18 @@ export async function triggerLocalNotification(
 export async function sendNewJobDispatchNotification(
   bookingId: string,
   serviceTitle: string,
-  amount: number
+  amount: number,
+  customerName?: string,
+  orderTotal?: number
 ) {
+  const customerSegment = customerName ? `Customer: ${customerName} • ` : "";
+  const totalSegment =
+    typeof orderTotal === "number" && orderTotal > 0 ? `Order: ₹${orderTotal} • ` : "";
   await triggerLocalNotification(
     "🚨 NEW JOB DISPATCHED - TAP TO ACCEPT!",
-    `Order #${bookingId?.slice(-6) || "NEW"}: ${serviceTitle} • Payout: ₹${amount}. Customer waiting for doorstep confirmation!`,
+    `#${bookingId?.slice(-6) || "NEW"}: ${serviceTitle} • ${customerSegment}${totalSegment}Your Earning: ₹${amount}`,
     { bookingId, event: "NEW_JOB_DISPATCH" },
-    "job_dispatches"
+    "dispatch-offers"
   );
 }
 

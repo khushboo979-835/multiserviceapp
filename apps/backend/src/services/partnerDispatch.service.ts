@@ -680,6 +680,11 @@ export const assignBookingAtomic = async (params: {
     });
   }
 
+  const serviceLabel = updatedBooking.serviceTitle || updatedBooking.serviceName || "Service Job";
+  const bookingCustName = updatedBooking.customerName || "Customer";
+  const bookingTotalAmt = Number(updatedBooking.pricing?.finalAmount ?? 0);
+  const bookingPartnerEarn = Number(updatedBooking.pricing?.providerEarnings ?? 0);
+
   await dispatchNotification({
     io: undefined,
     kind: "BOOKING",
@@ -688,12 +693,12 @@ export const assignBookingAtomic = async (params: {
     recipientPhone: acquiredPartner.phone,
     type: "BOOKING_ASSIGNED",
     title: "New Service Job Offer!",
-    message: `${updatedBooking.serviceTitle || "Service Job"} (#${refId}) assigned to you. Accept within ${DEFAULT_OFFER_TIMEOUT_SECONDS}s.`,
+    message: `${serviceLabel} for ${bookingCustName} (#${refId}) • Price ₹${bookingTotalAmt} • Earning ₹${bookingPartnerEarn}. Accept within ${DEFAULT_OFFER_TIMEOUT_SECONDS}s.`,
     referenceId: refId,
     entityId: String(updatedBooking._id),
-    customerName: updatedBooking.customerName,
+    customerName: bookingCustName,
     customerPhone: updatedBooking.customerPhone,
-    amount: updatedBooking.pricing?.providerEarnings || updatedBooking.pricing?.finalAmount || 0,
+    amount: bookingPartnerEarn || bookingTotalAmt,
   });
 
   if (updatedBooking.customerId || updatedBooking.userId) {
@@ -978,6 +983,15 @@ export const assignOrderRiderAtomic = async (params: {
     });
   }
 
+  const orderCustName = updatedOrder.customerName || "Customer";
+  const orderItemsCount = Array.isArray(updatedOrder.items) ? updatedOrder.items.length : 0;
+  const orderTotalAmt = Number(updatedOrder.pricing?.total ?? 0);
+  const riderFeeAmt = Number(updatedOrder.pricing?.deliveryFee ?? 35);
+  const orderPayLabel =
+    String(updatedOrder.paymentMethod || "").toUpperCase() === "COD"
+      ? `Collect ₹${orderTotalAmt}`
+      : `Prepaid ₹${orderTotalAmt}`;
+
   await dispatchNotification({
     io: undefined,
     kind: "ORDER",
@@ -986,12 +1000,12 @@ export const assignOrderRiderAtomic = async (params: {
     recipientPhone: acquiredRider.phone,
     type: "ORDER_ASSIGNED",
     title: "New Delivery Order Offer!",
-    message: `Order #${updatedOrder.orderNumber} from ${updatedOrder.shopName} assigned to you. Accept within ${DEFAULT_OFFER_TIMEOUT_SECONDS}s.`,
+    message: `Order #${updatedOrder.orderNumber} (${updatedOrder.shopName}) for ${orderCustName} • ${orderItemsCount} item(s) • ${orderPayLabel} • Fee ₹${riderFeeAmt}. Accept within ${DEFAULT_OFFER_TIMEOUT_SECONDS}s.`,
     referenceId: updatedOrder.orderNumber,
     entityId: updatedOrder.orderId,
-    customerName: updatedOrder.customerName,
+    customerName: orderCustName,
     customerPhone: updatedOrder.customerPhone,
-    amount: updatedOrder.pricing?.deliveryFee || 35,
+    amount: riderFeeAmt,
   });
 
   return { ok: true, order: updatedOrder, partner: acquiredRider };

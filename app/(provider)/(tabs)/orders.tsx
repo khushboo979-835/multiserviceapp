@@ -541,7 +541,15 @@ export default function ProviderOrdersScreen() {
           <Text style={styles.timeTagText}>
             {isCod ? `Collect Cash: ₹${activeDelivery.pricing?.total || 0}` : "Prepaid UPI Order"}
           </Text>
-          <Text style={styles.payoutValue}>Your Fee: ₹35</Text>
+          <Text style={styles.payoutValue}>
+            Your Fee: ₹
+            {Number(
+              activeDelivery.riderEarning ??
+                activeDelivery.partnerEarning ??
+                activeDelivery.pricing?.deliveryFee ??
+                35
+            )}
+          </Text>
         </View>
 
         {activeDelivery.dropLocation?.latitude && activeDelivery.dropLocation?.longitude ? (

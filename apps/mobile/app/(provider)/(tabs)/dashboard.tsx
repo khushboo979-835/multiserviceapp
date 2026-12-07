@@ -50,7 +50,7 @@ import PerformanceReportsModal from "../../../src/components/provider/Performanc
 export default function ProviderDashboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, token, providerProfile, setAvailability, updateProviderProfile } = useAuthStore();
+  const { user, token, providerProfile, setAvailability, updateProviderProfile, updateUser } = useAuthStore();
   const { activeBooking, setActiveBooking, addBookingToHistory, bookingHistory } = useBookingStore();
 
   const [incomingBooking, setIncomingBooking] = useState<Partial<Booking> | null>(null);
@@ -114,11 +114,24 @@ export default function ProviderDashboardScreen() {
       });
       setServerAvailability(Boolean(p.isOnline));
       setAvailability(Boolean(p.isOnline));
+      if (p.name || p.phone || p.partnerId) {
+        updateUser({
+          ...(p.name ? { name: p.name } : {}),
+          ...(p.phone ? { phoneNumber: p.phone } : {}),
+          ...(p.partnerId ? { assignedPartnerId: p.partnerId } : {}),
+          isOnline: Boolean(p.isOnline),
+          walletBalance: Number(p.walletBalance ?? 0),
+        });
+      }
       updateProviderProfile({
+        name: p.name || providerProfile?.name,
+        phone: p.phone || providerProfile?.phone,
+        partnerId: p.partnerId || providerProfile?.partnerId,
         walletBalance: Number(p.walletBalance ?? 0),
         averageRating: Number(p.rating ?? 0),
         reviewCount: Number(p.reviewCount ?? 0),
         isAvailable: Boolean(p.isOnline),
+        kycStatus: p.kycStatus || providerProfile?.kycStatus,
       });
 
       const srvOffers = Array.isArray(jobsRes.data.offeredJobs) ? jobsRes.data.offeredJobs : [];
@@ -291,18 +304,26 @@ export default function ProviderDashboardScreen() {
         } catch {}
 
         if (jobData.kind === "ORDER" || jobData.orderNumber || jobData.orderId) {
+          const riderEarn = Number(jobData.riderEarning ?? jobData.partnerEarning ?? jobData.pricing?.deliveryFee ?? 35);
+          const orderAmt = Number(jobData.pricing?.total ?? jobData.amountToCollect ?? 0);
           sendNewJobDispatchNotification(
             jobData.orderNumber || jobData.orderId || "ORDER",
             `Delivery: ${jobData.shopName || "Order"}`,
-            Number(jobData.riderEarning ?? 35)
+            riderEarn,
+            jobData.customerName,
+            orderAmt
           ).catch(() => {});
           setIncomingDelivery(jobData);
           setIncomingBooking(null);
         } else {
+          const partnerEarn = Number(jobData?.pricing?.providerEarnings ?? jobData?.earnings ?? jobData?.partnerEarning ?? 0);
+          const bookingAmt = Number(jobData?.pricing?.finalAmount ?? jobData?.amount ?? 0);
           sendNewJobDispatchNotification(
             jobData?.bookingId || jobData?.id || "DISPATCH",
             jobData?.serviceTitle || jobData?.serviceName || "New Doorstep Service",
-            Number(jobData?.pricing?.providerEarnings ?? jobData?.earnings ?? 0)
+            partnerEarn,
+            jobData?.customerName,
+            bookingAmt
           ).catch(() => {});
           setIncomingBooking({
             ...jobData,
@@ -800,9 +821,12 @@ export default function ProviderDashboardScreen() {
                   </Text>
                   {!incomingDelivery && (
                     <Text style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
-                      {incomingBooking?.paymentMethod || "CASH"} • Collect ₹
+                      {incomingBooking?.paymentMethod || "CASH"} • Total ₹
+                      {Number(incomingBooking?.pricing?.finalAmount ?? (incomingBooking as any)?.amount ?? 0)} • Collect ₹
                       {(incomingBooking as any)?.amountToCollect ??
-                        (incomingBooking?.paymentStatus === "SUCCESS" ? 0 : incomingBooking?.pricing?.finalAmount ?? 0)}
+                        (incomingBooking?.paymentStatus === "SUCCESS"
+                          ? 0
+                          : Number(incomingBooking?.pricing?.finalAmount ?? (incomingBooking as any)?.amount ?? 0))}
                     </Text>
                   )}
                 </View>
@@ -828,7 +852,20 @@ export default function ProviderDashboardScreen() {
                 <Text style={styles.payoutSub}>Credited on completion</Text>
               </View>
               <Text style={styles.payoutAmount}>
-                ₹{incomingDelivery ? 35 : incomingBooking?.pricing?.providerEarnings ?? 0}
+                ₹
+                {incomingDelivery
+                  ? Number(
+                      incomingDelivery.riderEarning ??
+                        incomingDelivery.partnerEarning ??
+                        incomingDelivery.pricing?.deliveryFee ??
+                        35
+                    )
+                  : Number(
+                      incomingBooking?.pricing?.providerEarnings ??
+                        (incomingBooking as any)?.earnings ??
+                        (incomingBooking as any)?.partnerEarning ??
+                        0
+                    )}
               </Text>
             </View>
 

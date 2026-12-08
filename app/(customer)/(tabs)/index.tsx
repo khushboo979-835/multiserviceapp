@@ -27,7 +27,7 @@ import {
   MOBILE_REPAIR_CATALOG,
   OTHER_HOME_SERVICES_CATALOG,
 } from "../../../src/constants/servicesCatalogData";
-import { Category, Subcategory, Booking, BookingStatus } from "../../../src/types";
+import { Category, Subcategory, Booking, BookingStatus, BookingFormConfig } from "../../../src/types";
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
@@ -331,8 +331,50 @@ export default function CustomerHomeScreen() {
     });
   };
 
+  const ensureBookingScheduleFields = (formConfig?: BookingFormConfig): BookingFormConfig => {
+    const existingFields = Array.isArray(formConfig?.fields) ? [...formConfig.fields] : [];
+    const hasField = (id: string, type: string) =>
+      existingFields.some((f) => f.id === id || f.type === type);
+
+    const normalized = existingFields.filter((f) => f.id !== "service_address");
+
+    if (!hasField("preferred_date", "DATE")) {
+      normalized.push({
+        id: "preferred_date",
+        label: "Preferred Visit Date",
+        type: "DATE",
+        validation: { required: true },
+      });
+    }
+    if (!hasField("preferred_time", "TIME_SLOT")) {
+      normalized.push({
+        id: "preferred_time",
+        label: "Preferred Time Slot",
+        type: "TIME_SLOT",
+        validation: { required: true },
+      });
+    }
+
+    const existingAddrField = existingFields.find((f) => f.id === "service_address" || f.type === "ADDRESS_GPS");
+    normalized.push(
+      existingAddrField
+        ? { ...existingAddrField, validation: { ...(existingAddrField.validation || {}), required: true } }
+        : {
+            id: "service_address",
+            label: "Doorstep Service Address",
+            type: "ADDRESS_GPS",
+            validation: { required: true },
+          }
+    );
+
+    return { fields: normalized };
+  };
+
   const handleSubcategoryPress = (subcategory: Subcategory) => {
-    setSelectedSubcategory(subcategory);
+    setSelectedSubcategory({
+      ...subcategory,
+      formConfig: ensureBookingScheduleFields(subcategory.formConfig),
+    });
     setCurrentPrice(subcategory.basePrice);
     initDraftBooking(subcategory.categoryId, subcategory.id, subcategory.basePrice);
     setIsFormOpen(true);
@@ -423,7 +465,7 @@ export default function CustomerHomeScreen() {
     const resolvedCustomerPhone = (user?.phoneNumber || "").trim();
     const chosenPaymentMethod = (formValues.payment_method as any) || "CASH_AFTER_SERVICE";
     const scheduledDate = formValues.preferred_date || new Date().toISOString().split("T")[0];
-    const scheduledTime = formValues.preferred_time;
+    const scheduledTime = formValues.preferred_time || "Immediate / Next 45 Mins";
 
     if (!resolvedCustomerPhone) {
       Alert.alert("Login Required", "Please log in with your mobile number to book a service.");
@@ -1550,7 +1592,7 @@ export default function CustomerHomeScreen() {
 
       {/* Booking Form Bottom Sheet Modal */}
       <Modal
-        visible={isFormOpen}
+        visible={isFormOpen && !isLocationModalOpen}
         animationType="slide"
         transparent={true}
         onRequestClose={handleCloseForm}
@@ -1580,6 +1622,9 @@ export default function CustomerHomeScreen() {
                 onPriceChange={setCurrentPrice}
                 submitButtonText={`Book Service • ₹${currentPrice}`}
                 isLoading={bookingLoading}
+                initialAddress={liveLocation}
+                defaultPhone={user?.phoneNumber || ""}
+                onRequestChangeAddress={() => setIsLocationModalOpen(true)}
               />
             )}
           </View>
@@ -1593,9 +1638,13 @@ export default function CustomerHomeScreen() {
         onSelectBrandService={(brand, mode, model) => {
           const mobileCat = categories.find((c) => c.id === "cat_mobile");
           if (mobileCat && mobileCat.subcategories.length > 0) {
+            const firstSub = mobileCat.subcategories[0];
             setSelectedCategory(mobileCat);
-            setSelectedSubcategory(mobileCat.subcategories[0]);
-            setCurrentPrice(mobileCat.subcategories[0].basePrice);
+            setSelectedSubcategory({
+              ...firstSub,
+              formConfig: ensureBookingScheduleFields(firstSub.formConfig),
+            });
+            setCurrentPrice(firstSub.basePrice);
             setIsFormOpen(true);
           } else {
             Alert.alert(
@@ -1698,7 +1747,7 @@ export default function CustomerHomeScreen() {
           setSelectedCategory(cat);
           setSelectedSubcategory({
             ...sub,
-            formConfig:
+            formConfig: ensureBookingScheduleFields(
               sub?.formConfig && Array.isArray((sub.formConfig as any).fields)
                 ? sub.formConfig
                 : {
@@ -1712,12 +1761,13 @@ export default function CustomerHomeScreen() {
                       },
                       {
                         id: "service_address",
-                        label: "Doorstep Service Address (Optional)",
+                        label: "Doorstep Service Address",
                         type: "ADDRESS_GPS" as const,
-                        validation: { required: false },
+                        validation: { required: true },
                       },
                     ],
-                  },
+                  }
+            ),
           });
           setCurrentPrice(sub.basePrice);
           initDraftBooking(cat.id, sub.id, sub.basePrice);
@@ -1761,7 +1811,7 @@ export default function CustomerHomeScreen() {
               basePrice: svc.price,
               description: `${svc.duration} • ${svc.description}`,
               imageUrl: svc.imageUrl,
-              formConfig: {
+              formConfig: ensureBookingScheduleFields({
                 fields: [
                   {
                     id: "f_phone",
@@ -1772,12 +1822,12 @@ export default function CustomerHomeScreen() {
                   },
                   {
                     id: "service_address",
-                    label: "Doorstep Service Address (Optional)",
+                    label: "Doorstep Service Address",
                     type: "ADDRESS_GPS" as const,
-                    validation: { required: false },
+                    validation: { required: true },
                   },
                 ],
-              },
+              }),
             };
             setSelectedCategory(parentCat);
             setSelectedSubcategory(customSub);

@@ -33,8 +33,12 @@ apiClient.interceptors.response.use(
     const config = error.config;
 
     if (error.response && error.response.status === 401) {
-      console.warn("Unauthorized API request - clearing auth session");
-      useAuthStore.getState().logout();
+      const sentAuthHeader = config?.headers?.Authorization;
+      const currentToken = useAuthStore.getState().token;
+      if (sentAuthHeader && currentToken && sentAuthHeader === `Bearer ${currentToken}`) {
+        console.warn("Unauthorized API request - clearing expired auth session");
+        useAuthStore.getState().logout();
+      }
       return Promise.reject(error);
     }
 

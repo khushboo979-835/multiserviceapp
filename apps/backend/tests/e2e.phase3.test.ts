@@ -7,6 +7,7 @@
  *  5. Location & Directions API proxy (absent pre-assign & when stale; 1-leg & 2-leg Google Directions cache + rate limit when fresh)
  *  6. Real Accept -> Status (REACHED_SHOP, EN_ROUTE, ARRIVED) -> OTP -> Complete flows + Customer & Admin socket events + timeline actors
  *  7. Startup reconciliation discards locally cached orders/bookings not confirmed by server
+ *  8. Official platform store ("inisha_official") checkout auto-provisions shop & persists NEW_ORDER admin notification
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -49,6 +50,7 @@ import Order from "../src/models/Order";
 import { CategoryModel } from "../src/models/Category";
 import Shop from "../src/models/Shop";
 import Product from "../src/models/Product";
+import { Notification } from "../src/models/Notification";
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
@@ -623,7 +625,52 @@ async function runPhase3Tests() {
     assert.equal(localBookings.length, realBookingsRes.data.bookings.length);
     console.log("  ✓ Test 7 passed (startup cleanup discards unconfirmed local-only orders & bookings)");
 
-    console.log("\n[Phase3 E2E] ALL 7 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 8: Official platform catalog ("inisha_official") checkout provisions
+    // store safely & persists NEW_ORDER Admin notification
+    // =========================================================================
+    await Product.create({
+      id: "prod_air_fryer_test",
+      name: "Digital Air Fryer 4L",
+      productType: "ELECTRONICS",
+      description: "Smart kitchen appliance",
+      unit: "1 unit",
+      imageUrl: "https://example.com/airfryer.jpg",
+      price: 3199,
+      originalPrice: 4999,
+      category: "ELECTRONICS",
+      categoryName: "Electronics",
+      inStock: true,
+      stock: 15,
+    });
+    const officialCheckoutRes = await api.post(
+      "/orders/checkout",
+      {
+        shopId: "inisha_official",
+        items: [{ productId: "prod_air_fryer_test", quantity: 1 }],
+        deliveryAddress: {
+          street: "Moti Tola, Sultanganj",
+          city: "Bhagalpur",
+          coordinates: [86.737, 25.241],
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(officialCheckoutRes.status, 201, JSON.stringify(officialCheckoutRes.data));
+    assert.equal(officialCheckoutRes.data.order?.shopId, "inisha_official");
+    const provisionedShop = await Shop.findOne({ shopId: "inisha_official" });
+    assert.ok(provisionedShop, "Official platform shop must be provisioned");
+    const newOrderNotif = await Notification.findOne({
+      entityId: officialCheckoutRes.data.order.orderId,
+      recipientRole: "ADMIN",
+      type: "NEW_ORDER",
+    });
+    assert.ok(newOrderNotif, "NEW_ORDER Admin notification must be persisted");
+    console.log("  ✓ Test 8 passed (official catalog checkout provisions inisha_official & notifies Admin)");
+
+    console.log("\n[Phase3 E2E] ALL 8 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

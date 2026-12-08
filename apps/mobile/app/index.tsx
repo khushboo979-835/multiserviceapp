@@ -18,8 +18,8 @@ const { width, height } = Dimensions.get("window");
 export default function Index() {
   const router = useRouter();
   const { isAuthenticated, user, isInitialized, initAuth } = useAuthStore();
-  const [navigated, setNavigated] = useState(false);
-  const navigationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const navigatedRef = useRef(false);
+  const navigationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     initAuth();
@@ -28,26 +28,27 @@ export default function Index() {
   }, [initAuth]);
 
   const performNavigation = () => {
-    if (navigated) return;
-    setNavigated(true);
+    if (navigatedRef.current) return;
+    const { isAuthenticated: liveAuthed, user: liveUser, token: liveToken } = useAuthStore.getState();
+    navigatedRef.current = true;
 
     try {
-      if (isAuthenticated && user) {
-        if (user.mustChangePassword) {
+      if ((liveAuthed || Boolean(liveToken)) && liveUser) {
+        if (liveUser.mustChangePassword) {
           const mode =
-            user.role === "SHOP_OWNER"
+            liveUser.role === "SHOP_OWNER"
               ? "SHOP"
-              : user.role === "INISHA_DELIVERY" || user.role === "SHOP_DELIVERY"
+              : liveUser.role === "INISHA_DELIVERY" || liveUser.role === "SHOP_DELIVERY"
               ? "RIDER"
               : "PARTNER";
           router.replace({ pathname: "/(auth)/provider-login", params: { mode } });
-        } else if (user.role === "SHOP_OWNER") {
+        } else if (liveUser.role === "SHOP_OWNER") {
           router.replace("/(shop)/(tabs)/dashboard");
         } else if (
-          user.role === "PROVIDER" ||
-          user.role === "TECHNICIAN" ||
-          user.role === "INISHA_DELIVERY" ||
-          user.role === "SHOP_DELIVERY"
+          liveUser.role === "PROVIDER" ||
+          liveUser.role === "TECHNICIAN" ||
+          liveUser.role === "INISHA_DELIVERY" ||
+          liveUser.role === "SHOP_DELIVERY"
         ) {
           router.replace("/(provider)/(tabs)/dashboard");
         } else {
@@ -62,17 +63,17 @@ export default function Index() {
   };
 
   useEffect(() => {
-    // Fast branded splash (1000ms) for snappy instant app opening
+    // Fast branded splash once persisted auth is initialized
     if (isInitialized) {
       navigationTimeoutRef.current = setTimeout(() => {
         performNavigation();
-      }, 1000);
+      }, 900);
     }
 
-    // Safety fallback: guaranteed navigation after 1800ms even if AsyncStorage is delayed
+    // Generous safety fallback only if AsyncStorage itself stalls beyond 5 seconds
     const safetyTimer = setTimeout(() => {
       performNavigation();
-    }, 1800);
+    }, 5000);
 
     return () => {
       if (navigationTimeoutRef.current) clearTimeout(navigationTimeoutRef.current);

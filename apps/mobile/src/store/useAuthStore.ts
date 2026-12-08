@@ -35,28 +35,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initAuth: async () => {
     try {
-      const { useCartStore } = require("./useCartStore");
-      const { useBookingStore } = require("./useBookingStore");
-      const { reconcileLocalOrdersAndBookings } = require("../utils/startupSync");
-      await reconcileLocalOrdersAndBookings({
-        orders: useCartStore.getState().orders,
-        setOrders: useCartStore.getState().setOrders,
-        bookingHistory: useBookingStore.getState().bookingHistory,
-        activeBooking: useBookingStore.getState().activeBooking,
-        setBookingHistory: useBookingStore.getState().setBookingHistory,
-        setActiveBooking: useBookingStore.getState().setActiveBooking,
-      }).catch(() => {
-        useCartStore.getState().setOrders([]);
-        useBookingStore.getState().resetBookingStore();
-      });
-      const [storedToken, storedUser, storedProvider] = await Promise.all([
+      const [storedToken, storedUser, fallbackUser, storedProvider] = await Promise.all([
         AsyncStorage.getItem("@auth_token"),
         AsyncStorage.getItem("@user_profile"),
+        AsyncStorage.getItem("@inisha_user_profile"),
         AsyncStorage.getItem("@provider_profile"),
       ]);
 
-      if (storedToken && storedUser) {
-        const parsedUser = JSON.parse(storedUser);
+      const rawUser = storedUser || fallbackUser;
+
+      if (storedToken && rawUser) {
+        const parsedUser = JSON.parse(rawUser);
         const parsedProvider = storedProvider ? JSON.parse(storedProvider) : null;
         set({
           token: storedToken,
@@ -66,9 +55,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isInitialized: true,
           isLoading: false,
         });
+        if (!storedUser && fallbackUser) {
+          AsyncStorage.setItem("@user_profile", fallbackUser).catch(() => {});
+        }
         try {
           const { useAddressStore } = require("./useAddressStore");
           useAddressStore.getState().initAddresses(parsedUser);
+        } catch {}
+
+        // Run local order/booking reconciliation AFTER token is hydrated, without blocking app launch
+        try {
+          const { useCartStore } = require("./useCartStore");
+          const { useBookingStore } = require("./useBookingStore");
+          const { reconcileLocalOrdersAndBookings } = require("../utils/startupSync");
+          void reconcileLocalOrdersAndBookings({
+            orders: useCartStore.getState().orders,
+            setOrders: useCartStore.getState().setOrders,
+            bookingHistory: useBookingStore.getState().bookingHistory,
+            activeBooking: useBookingStore.getState().activeBooking,
+            setBookingHistory: useBookingStore.getState().setBookingHistory,
+            setActiveBooking: useBookingStore.getState().setActiveBooking,
+          }).catch(() => {});
         } catch {}
 
         // Hydrate latest user profile from backend MongoDB in background
@@ -79,7 +86,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           fetch(`${API_URL}/auth/me`, {
             headers: { Authorization: `Bearer ${storedToken}` },
           })
-            .then((res) => res.json())
+            .then(async (res) => {
+              if (res.status === 401) {
+                await useAuthStore.getState().logout();
+                return null;
+              }
+              return res.ok ? res.json() : null;
+            })
             .then((data) => {
               if (data?.success && data?.user) {
                 set((state) => {
@@ -92,7 +105,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
                   if (data.user.city) {
                     AsyncStorage.setItem("@user_selected_city", data.user.city).catch(() => {});
                   }
-                  return { user: merged };
+                  if (data.providerProfile) {
+                    AsyncStorage.setItem("@provider_profile", JSON.stringify(data.providerProfile)).catch(() => {});
+                  }
+                  return {
+                    user: merged,
+                    ...(data.providerProfile ? { providerProfile: data.providerProfile } : {}),
+                  };
                 });
               }
             })

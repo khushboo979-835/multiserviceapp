@@ -145,15 +145,105 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
-    // Verify shop exists and is open
-    const shop = await Shop.findOne({ shopId });
+    const isPlatformShopId = (id?: string | null) =>
+      Boolean(id) && ["inisha_official", "inisha_retail", "default"].includes(String(id));
+
+    const resolveHubCoordinates = async (): Promise<[number, number]> => {
+      const candidateShops = await Shop.find({ isActive: true })
+        .select("location")
+        .sort({ createdAt: 1 })
+        .limit(10)
+        .lean();
+      for (const candidate of candidateShops) {
+        const coords = candidate?.location?.coordinates;
+        if (
+          Array.isArray(coords) &&
+          coords.length === 2 &&
+          !isFakeOrDefaultCoordinate(Number(coords[1]), Number(coords[0]))
+        ) {
+          return [Number(coords[0]), Number(coords[1])];
+        }
+      }
+      return [Number(customerCoords[0]), Number(customerCoords[1])];
+    };
+
+    // Verify shop exists and is open (auto-provision official platform store when admin catalog products checkout via "inisha_official")
+    let shop = await Shop.findOne({ shopId });
+    if (!shop && isPlatformShopId(shopId)) {
+      const firstProdId = String(items[0]?.productId || "");
+      const firstOr: any[] = [{ id: firstProdId }];
+      if (mongoose.Types.ObjectId.isValid(firstProdId)) {
+        firstOr.push({ _id: firstProdId });
+      }
+      const catalogProdExists = await Product.exists({ $or: firstOr });
+      if (catalogProdExists) {
+        const hubCoords = await resolveHubCoordinates();
+        shop = await Shop.findOneAndUpdate(
+          { shopId: "inisha_official" },
+          {
+            $setOnInsert: {
+              shopId: "inisha_official",
+              name: "Inisha Retail Partner",
+              shopName: "Inisha Retail Partner",
+              vertical: "STORE",
+              category: "MOBILE_ELECTRONICS",
+              phone: "+919507860048",
+              address: {
+                street: deliveryAddress.street || "Inisha Central Fulfillment Hub",
+                city: deliveryAddress.city || "Bhagalpur",
+                state: "Bihar",
+                pincode: deliveryAddress.pincode || "813210",
+              },
+              location: {
+                type: "Point",
+                coordinates: hubCoords,
+              },
+              openingHours: {
+                openTime: "08:00 AM",
+                closeTime: "10:00 PM",
+                isOpen: true,
+              },
+              deliverySettings: {
+                deliveryModel: "INISHA_DELIVERY",
+                radiusKm: 25,
+                minOrderAmount: 0,
+                baseDeliveryFee: 25,
+                freeDeliveryThreshold: 499,
+                estimatedPrepMins: 20,
+              },
+              kycStatus: "APPROVED",
+              isApproved: true,
+              isActive: true,
+              isVerified: true,
+            },
+          },
+          { upsert: true, new: true }
+        );
+      }
+    }
+
     if (!shop) {
       return res.status(404).json({
         success: false,
         message: "The requested shop was not found.",
       });
     }
-    const shopCoords = shop.location?.coordinates;
+
+    let shopCoords = shop.location?.coordinates;
+    if (
+      isPlatformShopId(shop.shopId) &&
+      (!Array.isArray(shopCoords) ||
+        shopCoords.length !== 2 ||
+        isFakeOrDefaultCoordinate(Number(shopCoords[1]), Number(shopCoords[0])))
+    ) {
+      const repairedCoords = await resolveHubCoordinates();
+      await Shop.updateOne(
+        { _id: shop._id },
+        { $set: { "location.type": "Point", "location.coordinates": repairedCoords } }
+      );
+      shopCoords = repairedCoords;
+    }
+
     if (
       !Array.isArray(shopCoords) ||
       shopCoords.length !== 2 ||
@@ -180,12 +270,11 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       if (!item.productId) {
         return res.status(400).json({ success: false, message: "Each cart item requires a productId." });
       }
-      const prod = await Product.findOne({
-        $or: [
-          { id: String(item.productId) },
-          { _id: String(item.productId).match(/^[0-9a-fA-F]{24}$/) ? item.productId : undefined },
-        ],
-      });
+      const prodOr: any[] = [{ id: String(item.productId) }];
+      if (mongoose.Types.ObjectId.isValid(String(item.productId))) {
+        prodOr.push({ _id: String(item.productId) });
+      }
+      const prod = await Product.findOne({ $or: prodOr });
 
       if (!prod) {
         return res.status(400).json({
@@ -194,7 +283,11 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         });
       }
 
-      if (prod.shopId && String(prod.shopId) !== String(shop.shopId)) {
+      if (
+        prod.shopId &&
+        String(prod.shopId) !== String(shop.shopId) &&
+        !(isPlatformShopId(prod.shopId) && isPlatformShopId(shop.shopId))
+      ) {
         return res.status(400).json({
           success: false,
           message: `Cart must contain items from a single shop (${shop.name}) only.`,

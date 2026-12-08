@@ -15,6 +15,15 @@ import { Check, Calendar, MapPin, Upload, Compass, CreditCard, Banknote } from "
 import { LocationService } from "../../services/location.service";
 import DraggableLocationMap, { isValidMapCoordinate } from "../location/DraggableLocationMap";
 
+interface DynamicFormAddressValue {
+  formattedAddress?: string;
+  landmark?: string;
+  city?: string;
+  postalCode?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
 interface DynamicFormBuilderProps {
   formConfig: BookingFormConfig;
   onSubmit: (values: Record<string, any>) => void;
@@ -22,7 +31,21 @@ interface DynamicFormBuilderProps {
   onPriceChange: (newPrice: number) => void;
   submitButtonText?: string;
   isLoading?: boolean;
+  initialAddress?: DynamicFormAddressValue | null;
+  defaultPhone?: string;
+  onRequestChangeAddress?: () => void;
 }
+
+const DEFAULT_BOOKING_TIME_SLOT = "Immediate / Next 45 Mins";
+
+const getLocalDateIso = (offsetDays = 0): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
 
 export default function DynamicFormBuilder({
   formConfig,
@@ -31,12 +54,73 @@ export default function DynamicFormBuilder({
   onPriceChange,
   submitButtonText = "Book Service",
   isLoading = false,
+  initialAddress = null,
+  defaultPhone = "",
+  onRequestChangeAddress,
 }: DynamicFormBuilderProps) {
   const [formValues, setFormValues] = useState<Record<string, any>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [gpsLoading, setGpsLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"CASH_AFTER_SERVICE" | "UPI">("CASH_AFTER_SERVICE");
   const geocodeSequenceRef = useRef<Record<string, number>>({});
+
+  // Pre-fill date, time, contact phone, and selected address when form opens or location changes
+  useEffect(() => {
+    const fields = Array.isArray(formConfig?.fields) ? formConfig.fields : [];
+    setFormValues((prev) => {
+      let changed = false;
+      const next = { ...prev };
+
+      fields.forEach((field) => {
+        if (field.type === "DATE" && !next[field.id]) {
+          next[field.id] = getLocalDateIso(0);
+          changed = true;
+        }
+        if (field.type === "TIME_SLOT" && !next[field.id]) {
+          next[field.id] = DEFAULT_BOOKING_TIME_SLOT;
+          changed = true;
+        }
+        if (field.id === "f_phone" && !next[field.id] && defaultPhone) {
+          next[field.id] = defaultPhone.replace(/\D/g, "").slice(-10);
+          changed = true;
+        }
+        if (
+          field.type === "ADDRESS_GPS" &&
+          initialAddress?.formattedAddress &&
+          isValidMapCoordinate(initialAddress.latitude, initialAddress.longitude)
+        ) {
+          const cur = next[field.id];
+          if (
+            !cur ||
+            cur.formattedAddress !== initialAddress.formattedAddress ||
+            cur.latitude !== initialAddress.latitude ||
+            cur.longitude !== initialAddress.longitude
+          ) {
+            next[field.id] = {
+              formattedAddress: LocationService.sanitizeAddress(initialAddress.formattedAddress),
+              landmark: initialAddress.landmark || "",
+              city: initialAddress.city || "",
+              postalCode: initialAddress.postalCode || "",
+              latitude: Number(initialAddress.latitude),
+              longitude: Number(initialAddress.longitude),
+            };
+            changed = true;
+          }
+        }
+      });
+
+      return changed ? next : prev;
+    });
+  }, [
+    formConfig,
+    defaultPhone,
+    initialAddress?.formattedAddress,
+    initialAddress?.latitude,
+    initialAddress?.longitude,
+    initialAddress?.city,
+    initialAddress?.landmark,
+    initialAddress?.postalCode,
+  ]);
 
   // Recalculate price modifications whenever form values change
   useEffect(() => {
@@ -239,42 +323,64 @@ export default function DynamicFormBuilder({
           </View>
         );
 
-      case "DATE":
+      case "DATE": {
+        const todayIso = getLocalDateIso(0);
+        const tomorrowIso = getLocalDateIso(1);
+        const selectedDate = value || todayIso;
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
               {field.label} {field.validation?.required && <Text style={styles.requiredStar}>*</Text>}
             </Text>
-            <TouchableOpacity
-              onPress={() => {
-                const tomorrow = new Date();
-                tomorrow.setDate(tomorrow.getDate() + 1);
-                const dateStr = tomorrow.toISOString().split("T")[0];
-                handleInputChange(field.id, dateStr);
-              }}
-              disabled={isLoading}
-              style={[
-                styles.dateButton,
-                error ? styles.dateButtonError : null,
-              ]}
-            >
-              <Text style={[styles.dateText, value ? styles.dateTextFilled : null]}>
-                {value || "Select Preferred Date"}
-              </Text>
-              <Calendar size={18} color="#ef4444" />
-            </TouchableOpacity>
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              {[
+                { label: `Today (${todayIso})`, val: todayIso },
+                { label: `Tomorrow (${tomorrowIso})`, val: tomorrowIso },
+              ].map((opt) => {
+                const isSelected = selectedDate === opt.val;
+                return (
+                  <TouchableOpacity
+                    key={opt.val}
+                    onPress={() => handleInputChange(field.id, opt.val)}
+                    disabled={isLoading}
+                    style={[
+                      styles.dateButton,
+                      { flex: 1 },
+                      isSelected ? styles.slotItemActive : null,
+                      error ? styles.dateButtonError : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.dateText,
+                        styles.dateTextFilled,
+                        isSelected ? { color: "#ef4444" } : null,
+                        { fontSize: 13 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {opt.label}
+                    </Text>
+                    <Calendar size={16} color="#ef4444" />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
         );
+      }
 
-      case "TIME_SLOT":
+      case "TIME_SLOT": {
         const slots = [
+          DEFAULT_BOOKING_TIME_SLOT,
           "09:00 AM - 11:00 AM",
           "11:00 AM - 01:00 PM",
           "02:00 PM - 04:00 PM",
           "04:00 PM - 06:00 PM",
-          "06:00 PM - 08:00 PM"
+          "06:00 PM - 08:00 PM",
         ];
+        const activeSlot = value || DEFAULT_BOOKING_TIME_SLOT;
         return (
           <View key={field.id} style={styles.fieldContainer}>
             <Text style={styles.fieldLabel}>
@@ -282,7 +388,7 @@ export default function DynamicFormBuilder({
             </Text>
             <View style={styles.multiSelectCol}>
               {slots.map((slot) => {
-                const isSelected = value === slot;
+                const isSelected = activeSlot === slot;
                 return (
                   <TouchableOpacity
                     key={slot}
@@ -306,6 +412,7 @@ export default function DynamicFormBuilder({
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
         );
+      }
 
       case "ADDRESS_GPS":
         return (
@@ -321,39 +428,50 @@ export default function DynamicFormBuilder({
                     {value?.city ? `${value.city} Location` : "Service Address"}
                   </Text>
                 </View>
-                <TouchableOpacity
-                  onPress={async () => {
-                    const sequence = (geocodeSequenceRef.current[field.id] || 0) + 1;
-                    geocodeSequenceRef.current[field.id] = sequence;
-                    setGpsLoading(true);
-                    try {
-                      const loc = await LocationService.getCurrentLocation();
-                      if (geocodeSequenceRef.current[field.id] !== sequence) return;
-                      handleInputChange(field.id, {
-                        ...loc,
-                        formattedAddress: LocationService.sanitizeAddress(loc.formattedAddress),
-                      });
-                    } catch (error) {
-                      Alert.alert(
-                        "Location Required",
-                        error instanceof Error ? error.message : "Allow device location access and try again."
-                      );
-                    } finally {
-                      setGpsLoading(false);
-                    }
-                  }}
-                  disabled={isLoading || gpsLoading}
-                  style={styles.gpsDetectButton}
-                >
-                  {gpsLoading ? (
-                    <ActivityIndicator size="small" color="#ef4444" />
-                  ) : (
-                    <>
-                      <Compass size={14} color="#ef4444" />
-                      <Text style={styles.gpsDetectText}>Auto-Detect GPS</Text>
-                    </>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  {onRequestChangeAddress && (
+                    <TouchableOpacity
+                      onPress={onRequestChangeAddress}
+                      disabled={isLoading}
+                      style={[styles.gpsDetectButton, { backgroundColor: "#ffffff" }]}
+                    >
+                      <Text style={[styles.gpsDetectText, { marginLeft: 0 }]}>Change</Text>
+                    </TouchableOpacity>
                   )}
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      const sequence = (geocodeSequenceRef.current[field.id] || 0) + 1;
+                      geocodeSequenceRef.current[field.id] = sequence;
+                      setGpsLoading(true);
+                      try {
+                        const loc = await LocationService.getCurrentLocation();
+                        if (geocodeSequenceRef.current[field.id] !== sequence) return;
+                        handleInputChange(field.id, {
+                          ...loc,
+                          formattedAddress: LocationService.sanitizeAddress(loc.formattedAddress),
+                        });
+                      } catch (error) {
+                        Alert.alert(
+                          "Location Required",
+                          error instanceof Error ? error.message : "Allow device location access and try again."
+                        );
+                      } finally {
+                        setGpsLoading(false);
+                      }
+                    }}
+                    disabled={isLoading || gpsLoading}
+                    style={styles.gpsDetectButton}
+                  >
+                    {gpsLoading ? (
+                      <ActivityIndicator size="small" color="#ef4444" />
+                    ) : (
+                      <>
+                        <Compass size={14} color="#ef4444" />
+                        <Text style={styles.gpsDetectText}>GPS</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
               </View>
 
               {isValidMapCoordinate(value?.latitude, value?.longitude) && (

@@ -625,6 +625,26 @@ export const getBookingById = async (req: AuthenticatedRequest, res: Response) =
     // Merge latest telemetry ONLY when a real partner is assigned AND GPS is fresh & non-default
     const assignedPid = booking.assignedPartner?.partnerId || booking.providerId || "";
     const latestTele = assignedPid ? telemetryStore.get(id) || telemetryStore.get(booking.bookingId || "") : undefined;
+    const pDoc = assignedPid
+      ? await Partner.findOne({ partnerId: assignedPid }).lean<any>().catch(() => null)
+      : null;
+
+    if (pDoc) {
+      const pPhone = pDoc.formattedPhone || (pDoc.phone ? `+91${pDoc.phone}` : "");
+      if (!booking.providerName) booking.providerName = pDoc.name;
+      if (!booking.providerPhone && pPhone) booking.providerPhone = pPhone;
+      if (!booking.providerVehicle) booking.providerVehicle = pDoc.vehicleNumber || pDoc.vehicleType || "";
+      booking.assignedPartner = {
+        ...(booking.assignedPartner || {}),
+        id: booking.assignedPartner?.id || String(pDoc._id),
+        partnerId: pDoc.partnerId,
+        name: booking.assignedPartner?.name || booking.providerName || pDoc.name,
+        phone: booking.assignedPartner?.phone || booking.providerPhone || pPhone,
+        vehicleNumber: booking.assignedPartner?.vehicleNumber || booking.providerVehicle || pDoc.vehicleNumber || "",
+        rating: Number(booking.assignedPartner?.rating ?? pDoc.rating ?? 0),
+      };
+    }
+
     if (!assignedPid) {
       booking.providerCoords = undefined;
     } else if (
@@ -645,7 +665,6 @@ export const getBookingById = async (req: AuthenticatedRequest, res: Response) =
     ) {
       // Keep valid recent DB GPS
     } else {
-      const pDoc = await Partner.findOne({ partnerId: assignedPid }).lean<any>().catch(() => null);
       const validLoc = getValidPartnerLocation(pDoc, true);
       booking.providerCoords = validLoc
         ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }

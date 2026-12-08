@@ -561,16 +561,33 @@ export const getOrderById = async (req: AuthenticatedRequest, res: Response) => 
       isRecentLocation(orderObj.driverCoords.updatedAt) &&
       !isFakeOrDefaultCoordinate(orderObj.driverCoords.latitude, orderObj.driverCoords.longitude);
 
-    if (!hasRecentOrderGps) {
-      if (assignedRiderId) {
-        const pDoc = await Partner.findOne({ partnerId: assignedRiderId }).lean<any>().catch(() => null);
+    // Hydrate assigned rider details from Partner collection so customers always see real name, phone & vehicle
+    if (assignedRiderId) {
+      const pDoc = await Partner.findOne({ partnerId: assignedRiderId }).lean<any>().catch(() => null);
+      if (pDoc) {
+        const partnerPhone = pDoc.formattedPhone || (pDoc.phone ? `+91${pDoc.phone}` : "");
+        orderObj.assignedPartner = {
+          ...(orderObj.assignedPartner || {}),
+          id: orderObj.assignedPartner?.id || String(pDoc._id),
+          partnerId: pDoc.partnerId,
+          name: orderObj.assignedPartner?.name || orderObj.deliveryInfo?.partnerName || pDoc.name,
+          phone: orderObj.assignedPartner?.phone || orderObj.deliveryInfo?.partnerPhone || partnerPhone,
+          vehicleType: orderObj.assignedPartner?.vehicleType || pDoc.vehicleType || "",
+          vehicleNumber:
+            orderObj.assignedPartner?.vehicleNumber ||
+            orderObj.deliveryInfo?.partnerVehicle ||
+            [pDoc.vehicleType, pDoc.vehicleNumber].filter(Boolean).join(" • "),
+          rating: Number(orderObj.assignedPartner?.rating ?? pDoc.rating ?? 0),
+        };
+      }
+      if (!hasRecentOrderGps) {
         const validLoc = getValidPartnerLocation(pDoc, true);
         orderObj.driverCoords = validLoc
           ? { latitude: validLoc.latitude, longitude: validLoc.longitude, heading: 0, updatedAt: validLoc.updatedAt }
           : undefined;
-      } else {
-        orderObj.driverCoords = undefined;
       }
+    } else if (!hasRecentOrderGps) {
+      orderObj.driverCoords = undefined;
     }
 
     if (orderObj.shopId) {

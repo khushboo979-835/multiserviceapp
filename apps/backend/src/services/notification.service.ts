@@ -95,12 +95,18 @@ export const sendExpoPushToRecipient = async (params: {
       try {
         const tickets = await expo.sendPushNotificationsAsync(chunk);
         tickets.forEach((ticket: any, idx: number) => {
-          if (
-            ticket?.status === "error" &&
-            (ticket?.details?.error === "DeviceNotRegistered" || ticket?.details?.error === "InvalidCredentials")
-          ) {
-            const badToken = String(chunk[idx]?.to || "");
-            if (badToken) invalidTokens.push(badToken);
+          if (ticket?.status === "error") {
+            console.warn(
+              `[PushService] Expo push error for ${params.recipientId || params.recipientPhone || "recipient"}:`,
+              ticket?.details?.error || ticket?.message
+            );
+            if (
+              ticket?.details?.error === "DeviceNotRegistered" ||
+              ticket?.details?.error === "InvalidCredentials"
+            ) {
+              const badToken = String(chunk[idx]?.to || "");
+              if (badToken) invalidTokens.push(badToken);
+            }
           }
         });
       } catch {

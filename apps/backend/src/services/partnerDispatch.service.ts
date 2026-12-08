@@ -652,8 +652,17 @@ export const assignBookingAtomic = async (params: {
       io.to(r).emit("booking:status", statusPayload);
     });
 
-    // Send Job Offer exclusively to assigned partner (NEVER include customer OTP!)
-    io.to(`partner:${acquiredPartner.partnerId}`).emit("partner:job-assigned", {
+    // Send Job Offer exclusively to assigned partner rooms (io.to(array) deduplicates per socket!)
+    const targetRooms = Array.from(
+      new Set(
+        [
+          `partner:${acquiredPartner.partnerId}`,
+          acquiredPartner.userId ? `partner:${acquiredPartner.userId}` : "",
+          acquiredPartner.phone ? `partner:${normalizePartnerPhone(acquiredPartner.phone)}` : "",
+        ].filter(Boolean)
+      )
+    );
+    io.to(targetRooms).emit("partner:job-assigned", {
       kind: "BOOKING",
       bookingId: refId,
       serviceName: updatedBooking.serviceTitle || updatedBooking.serviceName,
@@ -963,8 +972,17 @@ export const assignOrderRiderAtomic = async (params: {
     };
     orderRooms.forEach((r) => io.to(r).emit("order:status-changed", statusEvt));
 
-    // Emit offer ONLY to assigned rider (never expose deliveryOtp to rider!)
-    io.to(`partner:${acquiredRider.partnerId}`).emit("partner:job-assigned", {
+    // Emit offer ONLY to assigned rider rooms (io.to(array) deduplicates per socket!)
+    const targetRiderRooms = Array.from(
+      new Set(
+        [
+          `partner:${acquiredRider.partnerId}`,
+          acquiredRider.userId ? `partner:${acquiredRider.userId}` : "",
+          acquiredRider.phone ? `partner:${normalizePartnerPhone(acquiredRider.phone)}` : "",
+        ].filter(Boolean)
+      )
+    );
+    io.to(targetRiderRooms).emit("partner:job-assigned", {
       kind: "ORDER",
       orderId: updatedOrder.orderId,
       orderNumber: updatedOrder.orderNumber,

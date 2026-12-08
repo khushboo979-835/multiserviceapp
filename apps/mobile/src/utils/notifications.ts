@@ -117,6 +117,8 @@ export async function triggerLocalNotification(
 /**
  * Partner New Job Dispatch Alert (High-priority audio ringtone alert)
  */
+const recentDispatchAlerts = new Map<string, number>();
+
 export async function sendNewJobDispatchNotification(
   bookingId: string,
   serviceTitle: string,
@@ -124,6 +126,12 @@ export async function sendNewJobDispatchNotification(
   customerName?: string,
   orderTotal?: number
 ) {
+  const dedupKey = String(bookingId || "NEW");
+  const now = Date.now();
+  const prev = recentDispatchAlerts.get(dedupKey) || 0;
+  if (now - prev < 5000) return;
+  recentDispatchAlerts.set(dedupKey, now);
+
   const customerSegment = customerName ? `Customer: ${customerName} • ` : "";
   const totalSegment =
     typeof orderTotal === "number" && orderTotal > 0 ? `Order: ₹${orderTotal} • ` : "";

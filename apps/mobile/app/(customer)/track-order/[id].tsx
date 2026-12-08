@@ -120,14 +120,26 @@ export default function TrackOrderScreen() {
             } else {
               setShopCoords(null);
             }
-            const partnerSrc = o.assignedPartner?.name ? o.assignedPartner : null;
+            const partnerSrc = o.assignedPartner?.name
+              ? o.assignedPartner
+              : o.deliveryInfo?.partnerName
+              ? {
+                  id: o.deliveryInfo.partnerId,
+                  partnerId: o.deliveryInfo.partnerId,
+                  name: o.deliveryInfo.partnerName,
+                  phone: o.deliveryInfo.partnerPhone || "",
+                  vehicleNumber: o.deliveryInfo.partnerVehicle || "",
+                  photoUrl: "",
+                  rating: 0,
+                }
+              : null;
 
             const mappedPartner = partnerSrc
               ? {
                   id: partnerSrc.id || partnerSrc.partnerId,
                   name: partnerSrc.name,
-                  phone: partnerSrc.phone || "",
-                  vehicleNumber: partnerSrc.vehicleNumber || "",
+                  phone: partnerSrc.phone || o.deliveryInfo?.partnerPhone || "",
+                  vehicleNumber: partnerSrc.vehicleNumber || o.deliveryInfo?.partnerVehicle || "",
                   photoUrl: partnerSrc.photo || partnerSrc.photoUrl || "",
                   rating: Number(partnerSrc.rating) || 0,
                 }
@@ -195,13 +207,26 @@ export default function TrackOrderScreen() {
             (o: any) => o.orderId === id || o.orderNumber === id || o._id === id
           );
           if (match) {
-            const mappedPartner = match.assignedPartner?.name
+            const matchPartnerSrc = match.assignedPartner?.name
+              ? match.assignedPartner
+              : match.deliveryInfo?.partnerName
               ? {
-                  name: match.assignedPartner.name,
-                  phone: match.assignedPartner.phone || "",
-                  vehicleNumber: match.assignedPartner.vehicleNumber || "",
-                  photoUrl: match.assignedPartner.photo || match.assignedPartner.photoUrl || "",
-                  rating: Number(match.assignedPartner.rating) || 0,
+                  id: match.deliveryInfo.partnerId,
+                  name: match.deliveryInfo.partnerName,
+                  phone: match.deliveryInfo.partnerPhone || "",
+                  vehicleNumber: match.deliveryInfo.partnerVehicle || "",
+                  photoUrl: "",
+                  rating: 0,
+                }
+              : null;
+            const mappedPartner = matchPartnerSrc
+              ? {
+                  id: matchPartnerSrc.id || matchPartnerSrc.partnerId,
+                  name: matchPartnerSrc.name,
+                  phone: matchPartnerSrc.phone || match.deliveryInfo?.partnerPhone || "",
+                  vehicleNumber: matchPartnerSrc.vehicleNumber || match.deliveryInfo?.partnerVehicle || "",
+                  photoUrl: matchPartnerSrc.photo || matchPartnerSrc.photoUrl || "",
+                  rating: Number(matchPartnerSrc.rating) || 0,
                 }
               : null;
 
@@ -281,17 +306,27 @@ export default function TrackOrderScreen() {
         autoConnect: true,
       });
 
-      const handleOrderUpdate = (newStatus: StoreOrderStatus, assignedPartnerData?: any, deliveryOtp?: string) => {
+      const handleOrderUpdate = (newStatus: StoreOrderStatus, assignedPartnerData?: any, deliveryOtp?: string, deliveryInfoData?: any) => {
         setActiveOrder((prev) => {
           if (!prev) return prev;
-          const updatedPartner = assignedPartnerData?.name
+          const pData = assignedPartnerData?.name
+            ? assignedPartnerData
+            : deliveryInfoData?.partnerName
             ? {
-                id: assignedPartnerData.id || assignedPartnerData.partnerId,
-                name: assignedPartnerData.name,
-                phone: assignedPartnerData.phone || "",
-                vehicleNumber: assignedPartnerData.vehicleNumber || "",
-                photoUrl: assignedPartnerData.photo || assignedPartnerData.photoUrl || "",
-                rating: Number(assignedPartnerData.rating) || 0,
+                id: deliveryInfoData.partnerId,
+                name: deliveryInfoData.partnerName,
+                phone: deliveryInfoData.partnerPhone || "",
+                vehicleNumber: deliveryInfoData.partnerVehicle || "",
+              }
+            : null;
+          const updatedPartner = pData?.name
+            ? {
+                id: pData.id || pData.partnerId,
+                name: pData.name,
+                phone: pData.phone || deliveryInfoData?.partnerPhone || "",
+                vehicleNumber: pData.vehicleNumber || deliveryInfoData?.partnerVehicle || "",
+                photoUrl: pData.photo || pData.photoUrl || "",
+                rating: Number(pData.rating) || 0,
               }
             : prev.deliveryPartner;
 
@@ -319,15 +354,15 @@ export default function TrackOrderScreen() {
       });
 
       socketClient.on("order:status_update", (data: any) => {
-        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
+        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp, data.deliveryInfo);
       });
 
       socketClient.on("order:status-changed", (data: any) => {
-        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
+        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp, data.deliveryInfo);
       });
 
       socketClient.on(`order:${id}:status`, (data: any) => {
-        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp);
+        if (data.status) handleOrderUpdate(data.status, data.assignedPartner, data.deliveryOtp, data.deliveryInfo);
       });
 
       socketClient.on("order:location-changed", (data: any) => {
@@ -690,10 +725,21 @@ export default function TrackOrderScreen() {
           {order.deliveryPartner && (
             <View style={styles.driverProfileCard}>
               <View style={styles.driverInfoRow}>
-                <Image
-                  source={{ uri: order.deliveryPartner.photoUrl }}
-                  style={styles.driverAvatarImg}
-                />
+                {order.deliveryPartner.photoUrl ? (
+                  <Image
+                    source={{ uri: order.deliveryPartner.photoUrl }}
+                    style={styles.driverAvatarImg}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.driverAvatarImg,
+                      { backgroundColor: "#fef2f2", justifyContent: "center", alignItems: "center" },
+                    ]}
+                  >
+                    <Bike size={22} color="#ef4444" />
+                  </View>
+                )}
                 <View style={{ marginLeft: 12, flex: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center" }}>
                     <Text style={styles.driverName}>
@@ -707,11 +753,15 @@ export default function TrackOrderScreen() {
                     </View>
                   </View>
                   <Text style={styles.vehicleNoText}>
-                    Vehicle: {order.deliveryPartner.vehicleNumber}
+                    {order.deliveryPartner.vehicleNumber
+                      ? `Vehicle: ${order.deliveryPartner.vehicleNumber}`
+                      : "Verified Delivery Partner"}
                   </Text>
-                  <Text style={styles.phoneSubtext}>
-                    Inisha Verified Express Rider
-                  </Text>
+                  {order.deliveryPartner.phone ? (
+                    <Text style={[styles.phoneSubtext, { color: "#0f172a", fontWeight: "700", fontSize: 12 }]}>
+                      📞 {order.deliveryPartner.phone}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
 

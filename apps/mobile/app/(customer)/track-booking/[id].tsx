@@ -383,9 +383,25 @@ export default function TrackBookingScreen() {
       <View style={[styles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
           {/* Status Header Card */}
-          <View style={styles.ucConfirmedCard}>
+          <View
+            style={[
+              styles.ucConfirmedCard,
+              (activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS") && {
+                backgroundColor: "#f0fdf4",
+                borderColor: "#86efac",
+              },
+            ]}
+          >
             <View style={styles.ucConfirmedHeader}>
-              <View style={[styles.ucCheckCircle, isAwaitingOrApproved && { backgroundColor: "#d97706" }]}>
+              <View
+                style={[
+                  styles.ucCheckCircle,
+                  isAwaitingOrApproved && { backgroundColor: "#d97706" },
+                  (activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS") && {
+                    backgroundColor: "#16a34a",
+                  },
+                ]}
+              >
                 {isAwaitingOrApproved ? (
                   <Clock size={16} color="#ffffff" />
                 ) : (
@@ -393,24 +409,68 @@ export default function TrackBookingScreen() {
                 )}
               </View>
               <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={[styles.ucConfirmedBadge, isAwaitingOrApproved && { color: "#b45309" }]}>
+                <Text
+                  style={[
+                    styles.ucConfirmedBadge,
+                    isAwaitingOrApproved && { color: "#b45309" },
+                    (activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS") && {
+                      color: "#15803d",
+                    },
+                  ]}
+                >
                   {activeBooking.status === "CANCELLED"
                     ? "BOOKING CANCELLED"
+                    : activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS"
+                    ? "WORK DONE • SERVICE COMPLETED"
+                    : activeBooking.status === "IN_PROGRESS"
+                    ? "WORK IN PROGRESS"
+                    : activeBooking.status === "ARRIVED"
+                    ? "ARRIVED AT DOORSTEP"
+                    : activeBooking.status === "EN_ROUTE"
+                    ? "TECHNICIAN ON THE WAY"
+                    : activeBooking.status === "ACCEPTED"
+                    ? "TECHNICIAN CONFIRMED"
                     : activeBooking.status === "APPROVED"
                     ? "APPROVED — ASSIGNING PARTNER"
                     : isAwaitingOrApproved
                     ? "WAITING FOR ADMIN APPROVAL"
                     : "SPECIALIST ASSIGNED"}
                 </Text>
-                <Text style={[styles.ucConfirmedSubtitle, isAwaitingOrApproved && { color: "#92400e" }]}>
+                <Text
+                  style={[
+                    styles.ucConfirmedSubtitle,
+                    isAwaitingOrApproved && { color: "#92400e" },
+                    (activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS") && {
+                      color: "#166534",
+                    },
+                  ]}
+                >
                   {activeBooking.status === "CANCELLED"
                     ? "This service request has been cancelled"
+                    : activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS"
+                    ? `Completed by ${partnerName || "Verified Technician"} • ${
+                        ["SUCCESS", "PAID", "COMPLETED"].includes(String(activeBooking.paymentStatus || "").toUpperCase())
+                          ? "Payment Paid"
+                          : "Cash Collected"
+                      }`
+                    : activeBooking.status === "IN_PROGRESS"
+                    ? `${partnerName || "Verified Technician"} has started work at your location`
+                    : activeBooking.status === "ARRIVED"
+                    ? `Share your 4-digit Start OTP with ${partnerName || "Technician"}`
+                    : activeBooking.status === "EN_ROUTE"
+                    ? `${partnerName || "Verified Technician"} is on the way`
+                    : activeBooking.status === "ACCEPTED"
+                    ? `${partnerName || "Verified Technician"} accepted & preparing to depart`
                     : isAwaitingOrApproved
                     ? "Admin will confirm & assign a verified specialist shortly"
-                    : `${partnerName || "Verified Technician"} is on the way`}
+                    : `${partnerName || "Verified Technician"} assigned • Awaiting confirmation`}
                 </Text>
               </View>
-              {hasAssignedPartner && !isAwaitingOrApproved && activeBooking.status !== "CANCELLED" && (
+              {hasAssignedPartner &&
+                !isAwaitingOrApproved &&
+                activeBooking.status !== "CANCELLED" &&
+                activeBooking.status !== "COMPLETED" &&
+                (activeBooking.status as any) !== "SUCCESS" && (
                 <View style={styles.ucEtaPill}>
                   <Sparkles size={11} color="#dc2626" />
                   <Text style={styles.ucEtaText}>

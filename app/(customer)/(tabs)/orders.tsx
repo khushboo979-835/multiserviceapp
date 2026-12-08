@@ -73,7 +73,19 @@ export default function OrdersScreen() {
       const res = await apiClient.get("/orders/my-orders");
       if (res.data?.success && Array.isArray(res.data.orders)) {
         const mappedOrders: StoreOrder[] = res.data.orders.map((o: any) => {
-          const partnerSrc = o.assignedPartner?.name ? o.assignedPartner : null;
+          const partnerSrc = o.assignedPartner?.name
+            ? o.assignedPartner
+            : o.deliveryInfo?.partnerName
+            ? {
+                id: o.deliveryInfo.partnerId,
+                partnerId: o.deliveryInfo.partnerId,
+                name: o.deliveryInfo.partnerName,
+                phone: o.deliveryInfo.partnerPhone || "",
+                vehicleNumber: o.deliveryInfo.partnerVehicle || "",
+                photoUrl: "",
+                rating: 0,
+              }
+            : null;
 
           return {
             id: o.orderId || o._id,
@@ -540,6 +552,8 @@ export default function OrdersScreen() {
                         >
                           {isAwaiting
                             ? "Waiting Approval"
+                            : isDone
+                            ? "Work Done • Completed"
                             : st === "APPROVED"
                             ? "Approved"
                             : st.replace(/_/g, " ")}
@@ -556,7 +570,9 @@ export default function OrdersScreen() {
                           {b.serviceName || b.serviceTitle || b.categoryName || b.subcategoryId || "Service details unavailable"}
                         </Text>
                         <Text style={styles.orderItemQty} numberOfLines={1}>
-                          {partnerName ? `Specialist: ${partnerName}` : "No partner assigned"}
+                          {partnerName
+                            ? `Specialist: ${partnerName}${partnerPhone ? ` (${partnerPhone})` : ""}`
+                            : "No partner assigned"}
                         </Text>
                       </View>
                     </View>

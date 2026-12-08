@@ -145,7 +145,10 @@ export const dispatchNotification = async (input: DispatchNotificationInput): Pr
       customerPhone: input.customerPhone || "",
       amount: Number(input.amount || 0),
       isRead: false,
-    }).catch(() => null);
+    }).catch((err) => {
+      console.warn("[Notification] failed to persist notification:", err?.message || err);
+      return null;
+    });
 
     if (input.io) {
       const payload = {

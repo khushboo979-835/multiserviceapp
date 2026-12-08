@@ -1389,7 +1389,11 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                                           : "bg-blue-100 text-blue-800 border border-blue-200"
                                       }`}
                                     >
-                                      {item.status}
+                                      {item.status === "COMPLETED"
+                                        ? "WORK DONE • COMPLETED"
+                                        : item.status === "DELIVERED"
+                                        ? "DELIVERED"
+                                        : item.status}
                                     </span>
                                   </td>
                                   <td className="py-3 px-3.5 text-right whitespace-nowrap">

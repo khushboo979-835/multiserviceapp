@@ -819,7 +819,7 @@ export default function ProviderOrdersScreen() {
                 <ActivityIndicator color="#fff" />
               ) : (
                 <>
-                  <Text style={styles.primaryActionText}>Complete & Claim Earnings</Text>
+                  <Text style={styles.primaryActionText}>Mark Work Done & Complete</Text>
                   <CheckCircle2 size={18} color="#fff" style={{ marginLeft: 8 }} />
                 </>
               )}

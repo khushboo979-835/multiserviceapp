@@ -115,6 +115,8 @@ export default function App({ Component, pageProps }: AppProps) {
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const lastProcessedBookingIdRef = useRef<string>("");
   const lastProcessedOrderIdRef = useRef<string>("");
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const initializedNotificationsRef = useRef<boolean>(false);
 
   const fetchLiveNotifications = async () => {
     try {
@@ -137,6 +139,54 @@ export default function App({ Component, pageProps }: AppProps) {
         setUnreadNotifCount(totalUnread);
         setUnreadBookings(bkUnread);
         setUnreadOrders(ordUnread);
+
+        if (!initializedNotificationsRef.current) {
+          list.forEach((n: any) => {
+            if (n?._id) seenNotificationIdsRef.current.add(String(n._id));
+          });
+          initializedNotificationsRef.current = true;
+        } else {
+          const newestUnseen = list.find(
+            (n: any) => !n?.isRead && n?._id && !seenNotificationIdsRef.current.has(String(n._id))
+          );
+          list.forEach((n: any) => {
+            if (n?._id) seenNotificationIdsRef.current.add(String(n._id));
+          });
+          if (newestUnseen) {
+            const isOrderNotif =
+              newestUnseen.kind === "ORDER" || String(newestUnseen.type || "").includes("ORDER");
+            const refKey = `${newestUnseen.type || ""}:${newestUnseen.referenceId || newestUnseen._id}`;
+            if (
+              refKey !== lastProcessedBookingIdRef.current &&
+              refKey !== lastProcessedOrderIdRef.current
+            ) {
+              if (isOrderNotif) lastProcessedOrderIdRef.current = refKey;
+              else lastProcessedBookingIdRef.current = refKey;
+              triggerLiveAlert(
+                {
+                  id: `alert_poll_${newestUnseen._id}`,
+                  type: isOrderNotif ? "ORDER" : "BOOKING",
+                  title: newestUnseen.title || (isOrderNotif ? "Order Update" : "Booking Update"),
+                  bookingOrOrderId: newestUnseen.referenceId || newestUnseen.entityId || "",
+                  customerName: newestUnseen.customerName || "Customer",
+                  customerPhone: newestUnseen.customerPhone,
+                  serviceOrItems: newestUnseen.message || newestUnseen.title || "Update",
+                  amount: Number(newestUnseen.amount || 0),
+                  paymentMethod: isOrderNotif ? "ORDER" : "SERVICE",
+                  time: newestUnseen.createdAt
+                    ? new Date(newestUnseen.createdAt).toLocaleTimeString("en-IN", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                  link: newestUnseen.link || (isOrderNotif ? "/orders" : "/bookings"),
+                  timestamp: Date.now(),
+                },
+                true
+              );
+            }
+          }
+        }
       }
     } catch {}
   };
@@ -192,19 +242,20 @@ export default function App({ Component, pageProps }: AppProps) {
     }
   };
 
-  const triggerLiveAlert = (alert: LiveAdminAlert) => {
+  const triggerLiveAlert = (alert: LiveAdminAlert, skipRefetch = false) => {
     setActiveToast(alert);
     if (soundEnabled) {
       playNotificationChime();
     }
 
-    if (alert.type === "BOOKING") {
-      setUnreadBookings((prev) => prev + 1);
-    } else {
-      setUnreadOrders((prev) => prev + 1);
+    if (!skipRefetch) {
+      if (alert.type === "BOOKING") {
+        setUnreadBookings((prev) => prev + 1);
+      } else {
+        setUnreadOrders((prev) => prev + 1);
+      }
+      fetchLiveNotifications();
     }
-
-    fetchLiveNotifications();
 
     // Persist to local alerts storage for the Notifications page
     if (typeof window !== "undefined") {
@@ -258,9 +309,11 @@ export default function App({ Component, pageProps }: AppProps) {
       socket.on("connect_error", () => setSocketStatus("POLLING"));
 
       socket.on("admin:booking:new", (data: any) => {
-        if (!data || data.id === lastProcessedBookingIdRef.current) return;
-        lastProcessedBookingIdRef.current = data.id || data.bookingId;
+        if (!data) return;
         const refId = data.bookingId || data.id || "";
+        const dedupKey = `NEW_BOOKING:${refId}`;
+        if (dedupKey === lastProcessedBookingIdRef.current) return;
+        lastProcessedBookingIdRef.current = dedupKey;
         triggerLiveAlert({
           id: `alert_bk_${Date.now()}`,
           type: "BOOKING",
@@ -277,14 +330,41 @@ export default function App({ Component, pageProps }: AppProps) {
         });
       });
 
-      socket.on("admin:booking:status", () => {
+      socket.on("admin:booking:status", (data: any) => {
+        const st = String(data?.status || "").toUpperCase();
+        const refId = data?.bookingId || data?.referenceId || "";
+        if (st === "COMPLETED" || st === "CANCELLED") {
+          const typeKey = st === "COMPLETED" ? "BOOKING_COMPLETED" : "BOOKING_CANCELLED";
+          const dedupKey = `${typeKey}:${refId}`;
+          if (dedupKey !== lastProcessedBookingIdRef.current) {
+            lastProcessedBookingIdRef.current = dedupKey;
+            triggerLiveAlert({
+              id: `alert_bkst_${Date.now()}`,
+              type: "BOOKING",
+              title: st === "COMPLETED" ? "Work Done • Service Completed" : "Booking Cancelled",
+              bookingOrOrderId: refId,
+              customerName: data?.customerName || "Customer",
+              customerPhone: data?.customerPhone,
+              serviceOrItems:
+                data?.message || data?.serviceTitle || `Booking #${refId} (${st})`,
+              amount: Number(data?.amount || 0),
+              paymentMethod: data?.paymentMethod || "SERVICE",
+              time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+              link: refId ? `/bookings?search=${encodeURIComponent(refId)}` : "/bookings",
+              timestamp: Date.now(),
+            });
+            return;
+          }
+        }
         fetchLiveNotifications();
       });
 
       socket.on("admin:order:new", (data: any) => {
-        if (!data || data.id === lastProcessedOrderIdRef.current) return;
-        lastProcessedOrderIdRef.current = data.id || data.orderId;
+        if (!data) return;
         const refId = data.orderNumber || data.orderId || data.id || "";
+        const dedupKey = `NEW_ORDER:${refId}`;
+        if (dedupKey === lastProcessedOrderIdRef.current) return;
+        lastProcessedOrderIdRef.current = dedupKey;
         triggerLiveAlert({
           id: `alert_ord_${Date.now()}`,
           type: "ORDER",
@@ -301,7 +381,32 @@ export default function App({ Component, pageProps }: AppProps) {
         });
       });
 
-      socket.on("admin:order:status", () => {
+      socket.on("admin:order:status", (data: any) => {
+        const st = String(data?.status || "").toUpperCase();
+        const refId = data?.orderNumber || data?.referenceId || data?.orderId || "";
+        if (st === "DELIVERED" || st === "CANCELLED") {
+          const typeKey = st === "DELIVERED" ? "ORDER_DELIVERED" : "ORDER_CANCELLED";
+          const dedupKey = `${typeKey}:${refId}`;
+          if (dedupKey !== lastProcessedOrderIdRef.current) {
+            lastProcessedOrderIdRef.current = dedupKey;
+            triggerLiveAlert({
+              id: `alert_ordst_${Date.now()}`,
+              type: "ORDER",
+              title: st === "DELIVERED" ? "Work Done • Order Delivered" : "Order Cancelled",
+              bookingOrOrderId: refId,
+              customerName: data?.customerName || "Customer",
+              customerPhone: data?.customerPhone,
+              serviceOrItems:
+                data?.message || data?.service || `Order #${refId} (${st})`,
+              amount: Number(data?.amount || 0),
+              paymentMethod: data?.paymentMethod || "COD",
+              time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+              link: refId ? `/orders?search=${encodeURIComponent(refId)}` : "/orders",
+              timestamp: Date.now(),
+            });
+            return;
+          }
+        }
         fetchLiveNotifications();
       });
     } catch (e) {
@@ -708,7 +813,7 @@ export default function App({ Component, pageProps }: AppProps) {
                           : "bg-emerald-100 text-emerald-800"
                       }`}
                     >
-                      {activeToast.type === "BOOKING" ? "New Service Booking" : "New Store Order"}
+                      {activeToast.title || (activeToast.type === "BOOKING" ? "New Service Booking" : "New Store Order")}
                     </span>
                     <span className="text-[10px] text-slate-400 font-bold">{activeToast.time}</span>
                   </div>

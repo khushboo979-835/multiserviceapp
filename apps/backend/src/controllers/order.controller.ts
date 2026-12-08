@@ -1092,6 +1092,37 @@ export const updateOrderStatus = async (req: AuthenticatedRequest, res: Response
       socketEvent: "order:status-changed",
       socketPayload: { orderId: order.orderId, status: order.status },
     });
+    if (["DELIVERED", "CANCELLED", "OUT_FOR_DELIVERY", "PICKED_UP"].includes(nextStatus)) {
+      await dispatchNotification({
+        io,
+        kind: "ORDER",
+        recipientRole: "ADMIN",
+        recipientId: "admin",
+        type: nextStatus === "DELIVERED" ? "ORDER_DELIVERED" : nextStatus === "CANCELLED" ? "ORDER_CANCELLED" : "ORDER_STATUS",
+        title:
+          nextStatus === "DELIVERED"
+            ? "Order Delivered!"
+            : nextStatus === "CANCELLED"
+            ? "Order Cancelled"
+            : `Order ${nextStatus.replace(/_/g, " ")}`,
+        message: `Order #${order.orderNumber} (${order.shopName}) is now ${nextStatus.replace(/_/g, " ")}. Customer: ${order.customerName || "Customer"}.`,
+        referenceId: order.orderNumber,
+        entityId: order.orderId,
+        link: `/orders?search=${encodeURIComponent(order.orderNumber)}`,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        amount: order.pricing?.total || 0,
+        socketEvent: "admin:order:status",
+        socketPayload: {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: order.status,
+          service: `${(order.items || []).length} Items from ${order.shopName}`,
+          paymentMethod: order.paymentMethod,
+          partnerName: order.deliveryInfo?.partnerName || "",
+        },
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -1222,6 +1253,30 @@ export const verifyDeliveryOtp = async (req: AuthenticatedRequest, res: Response
       amount: order.pricing?.total || 0,
       socketEvent: "order:status-changed",
       socketPayload: { orderId: order.orderId, status: "DELIVERED" },
+    });
+    await dispatchNotification({
+      io,
+      kind: "ORDER",
+      recipientRole: "ADMIN",
+      recipientId: "admin",
+      type: "ORDER_DELIVERED",
+      title: "Work Done • Order Delivered!",
+      message: `Order #${order.orderNumber} (${order.shopName}) delivered to ${order.customerName || "Customer"} by ${order.deliveryInfo?.partnerName || "Rider"}.`,
+      referenceId: order.orderNumber,
+      entityId: order.orderId,
+      link: `/orders?search=${encodeURIComponent(order.orderNumber)}`,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      amount: order.pricing?.total || 0,
+      socketEvent: "admin:order:status",
+      socketPayload: {
+        orderId: order.orderId,
+        orderNumber: order.orderNumber,
+        status: "DELIVERED",
+        service: `${(order.items || []).length} Items from ${order.shopName}`,
+        paymentMethod: order.paymentMethod,
+        partnerName: order.deliveryInfo?.partnerName || "",
+      },
     });
 
     await Delivery.findOneAndUpdate(

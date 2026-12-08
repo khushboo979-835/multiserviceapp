@@ -12,6 +12,7 @@ import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { Booking } from "../models/Booking";
 import Order from "../models/Order";
+import Shop from "../models/Shop";
 import { buildExactPhoneVariants } from "../utils/bookingLifecycle";
 import { dispatchNotification, sendExpoPushToRecipient } from "./notification.service";
 
@@ -982,17 +983,69 @@ export const assignOrderRiderAtomic = async (params: {
         ].filter(Boolean)
       )
     );
+    const orderShopDoc = updatedOrder.shopId
+      ? await Shop.findOne({ shopId: updatedOrder.shopId }).lean<any>().catch(() => null)
+      : null;
+    const orderShopCoords =
+      orderShopDoc?.location?.coordinates?.length === 2 ? orderShopDoc.location.coordinates : null;
+    const orderDropCoords =
+      updatedOrder.deliveryAddress?.coordinates?.length === 2
+        ? updatedOrder.deliveryAddress.coordinates
+        : null;
+    const riderEarn = Number(updatedOrder.pricing?.deliveryFee ?? 35);
+    const codCollect =
+      String(updatedOrder.paymentMethod || "").toUpperCase() === "COD" &&
+      String(updatedOrder.paymentStatus || "").toUpperCase() !== "COMPLETED"
+        ? Number(updatedOrder.pricing?.total || 0)
+        : 0;
+
     io.to(targetRiderRooms).emit("partner:job-assigned", {
       kind: "ORDER",
       orderId: updatedOrder.orderId,
       orderNumber: updatedOrder.orderNumber,
       shopId: updatedOrder.shopId,
       shopName: updatedOrder.shopName,
+      pickupShop: orderShopDoc
+        ? {
+            shopId: orderShopDoc.shopId,
+            name: orderShopDoc.name || updatedOrder.shopName,
+            phone: orderShopDoc.phone || "",
+            address: [orderShopDoc.address?.street, orderShopDoc.address?.city, orderShopDoc.address?.pincode]
+              .filter(Boolean)
+              .join(", "),
+            latitude: orderShopCoords ? Number(orderShopCoords[1]) : null,
+            longitude: orderShopCoords ? Number(orderShopCoords[0]) : null,
+          }
+        : {
+            shopId: updatedOrder.shopId,
+            name: updatedOrder.shopName || "Partner Shop",
+            phone: "",
+            address: "",
+            latitude: null,
+            longitude: null,
+          },
+      dropLocation: {
+        customerName: updatedOrder.customerName || "Customer",
+        customerPhone: updatedOrder.customerPhone || updatedOrder.deliveryAddress?.phone || "",
+        address: [
+          updatedOrder.deliveryAddress?.street,
+          updatedOrder.deliveryAddress?.landmark,
+          updatedOrder.deliveryAddress?.city,
+          updatedOrder.deliveryAddress?.pincode,
+        ]
+          .filter(Boolean)
+          .join(", "),
+        latitude: orderDropCoords ? Number(orderDropCoords[1]) : null,
+        longitude: orderDropCoords ? Number(orderDropCoords[0]) : null,
+      },
       items: updatedOrder.items,
       customerName: updatedOrder.customerName,
       customerPhone: updatedOrder.customerPhone,
       deliveryAddress: updatedOrder.deliveryAddress,
       pricing: updatedOrder.pricing,
+      riderEarning: riderEarn,
+      partnerEarning: riderEarn,
+      amountToCollect: codCollect,
       paymentMethod: updatedOrder.paymentMethod,
       paymentStatus: updatedOrder.paymentStatus,
       promisedDeliveryTime: updatedOrder.promisedDeliveryTime,

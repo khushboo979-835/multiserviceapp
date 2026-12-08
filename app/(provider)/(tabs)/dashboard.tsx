@@ -359,7 +359,7 @@ export default function ProviderDashboardScreen() {
         socketClient?.disconnect();
       } catch {}
     };
-  }, [isAvailable, providerProfile, user, token]);
+  }, [token]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;

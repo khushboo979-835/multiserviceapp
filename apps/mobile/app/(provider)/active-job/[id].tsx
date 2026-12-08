@@ -444,8 +444,32 @@ export default function ProviderActiveJobScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Doorstep Start OTP Section */}
-        {booking.status !== "IN_PROGRESS" && booking.status !== "COMPLETED" ? (
+        {/* Doorstep Start OTP Section / Active Progress / Work Done */}
+        {booking.status === "COMPLETED" ? (
+          <View
+            style={[
+              styles.workProgressCard,
+              { backgroundColor: "#f0fdf4", borderColor: "#86efac", borderWidth: 1.5 },
+            ]}
+          >
+            <View style={styles.verifiedRow}>
+              <CheckCircle2 size={24} color="#16a34a" />
+              <Text style={[styles.verifiedText, { color: "#15803d" }]}>
+                Work Done • Service Completed ✅
+              </Text>
+            </View>
+            <Text style={styles.workSub}>
+              Customer and Admin have been notified. Your earnings have been credited to your Partner Wallet.
+            </Text>
+            <TouchableOpacity
+              onPress={() => router.replace("/(provider)/(tabs)/dashboard")}
+              style={[styles.completeJobButton, { backgroundColor: "#0f172a" }]}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.completeJobText}>Back to Partner Dashboard</Text>
+            </TouchableOpacity>
+          </View>
+        ) : booking.status !== "IN_PROGRESS" ? (
           <View style={styles.otpSectionCard}>
             <View style={styles.otpHeaderRow}>
               <Key size={20} color="#ef4444" />
@@ -517,7 +541,7 @@ export default function ProviderActiveJobScreen() {
               activeOpacity={0.85}
             >
               <CheckCircle2 size={20} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text style={styles.completeJobText}>Mark Service Completed (₹{booking.amount})</Text>
+              <Text style={styles.completeJobText}>Mark Work Done & Complete (₹{booking.amount})</Text>
             </TouchableOpacity>
           </View>
         )}

@@ -1631,8 +1631,11 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
         recipientRole: "ADMIN",
         recipientId: "admin",
         type: nextStatus === "COMPLETED" ? "BOOKING_COMPLETED" : "BOOKING_CANCELLED",
-        title: nextStatus === "COMPLETED" ? "Service Completed" : "Booking Cancelled",
-        message: `Booking #${refId} is now ${nextStatus}. Payment: ${booking.paymentStatus}.`,
+        title: nextStatus === "COMPLETED" ? "Work Done • Service Completed!" : "Booking Cancelled",
+        message:
+          nextStatus === "COMPLETED"
+            ? `${booking.providerName || "Technician"} completed booking #${refId} (${booking.serviceTitle || booking.serviceName || "Service"}) for ${booking.customerName || "Customer"}. Payment: ${booking.paymentStatus}.`
+            : `Booking #${refId} is now ${nextStatus}. Payment: ${booking.paymentStatus}.`,
         referenceId: refId,
         entityId: booking._id.toString(),
         link: `/bookings?search=${encodeURIComponent(refId)}`,
@@ -1640,7 +1643,14 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
         customerPhone: booking.customerPhone,
         amount: booking.pricing?.finalAmount || 0,
         socketEvent: "admin:booking:status",
-        socketPayload: statusPayload,
+        socketPayload: {
+          ...statusPayload,
+          customerName: booking.customerName,
+          serviceTitle: booking.serviceTitle || booking.serviceName,
+          amount: booking.pricing?.finalAmount || 0,
+          paymentMethod: booking.paymentMethod,
+          partnerName: booking.providerName || "",
+        },
       });
     }
 

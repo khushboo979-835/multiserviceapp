@@ -531,7 +531,30 @@ export default function DynamicFormBuilder({
                     longitude: value?.longitude,
                   });
                 }}
-                placeholder="Tap 'Auto-Detect GPS' or enter street, house/flat no."
+                onEndEditing={async () => {
+                  const rawTxt = String(value?.formattedAddress || "").trim();
+                  if (rawTxt.length < 5) return;
+                  const seq = (geocodeSequenceRef.current[field.id] || 0) + 1;
+                  geocodeSequenceRef.current[field.id] = seq;
+                  try {
+                    const loc = await LocationService.geocodeAddress(rawTxt);
+                    if (geocodeSequenceRef.current[field.id] !== seq) return;
+                    if (isValidMapCoordinate(loc.latitude, loc.longitude)) {
+                      setFormValues((prev) => ({
+                        ...prev,
+                        [field.id]: {
+                          ...(prev[field.id] || {}),
+                          formattedAddress: rawTxt,
+                          latitude: loc.latitude,
+                          longitude: loc.longitude,
+                          city: loc.city || prev[field.id]?.city || "",
+                          postalCode: loc.postalCode || prev[field.id]?.postalCode || "",
+                        },
+                      }));
+                    }
+                  } catch {}
+                }}
+                placeholder="Tap 'Change', 'GPS' or enter street, house/flat no."
                 placeholderTextColor="#94a3b8"
                 multiline
                 numberOfLines={2}

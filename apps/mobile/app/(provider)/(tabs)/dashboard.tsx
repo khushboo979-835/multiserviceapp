@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import * as Location from "expo-location";
 import {
   View,
@@ -39,7 +39,7 @@ import {
   Phone,
   Truck,
 } from "lucide-react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import { sendNewJobDispatchNotification } from "../../../src/utils/notifications";
@@ -170,11 +170,44 @@ export default function ProviderDashboardScreen() {
   };
 
   useEffect(() => {
+    if (!token) return;
     setActiveBooking(null);
     syncPartnerOverview();
-    const timer = setInterval(syncPartnerOverview, 15000);
+    const timer = setInterval(syncPartnerOverview, 12000);
     return () => clearInterval(timer);
-  }, []);
+  }, [token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (token) {
+        void syncPartnerOverview();
+      }
+    }, [token])
+  );
+
+  // Stream partner GPS heartbeat to backend every 20s while ONLINE so Admin Live Radar always sees location
+  useEffect(() => {
+    if (!token || !serverAvailability) return;
+    let cancelled = false;
+    const sendGpsHeartbeat = async () => {
+      if (cancelled) return;
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status !== "granted") return;
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { latitude, longitude } = pos.coords;
+        if (Number.isFinite(latitude) && Number.isFinite(longitude) && (latitude !== 0 || longitude !== 0)) {
+          await apiClient.post("/partner/location", { latitude, longitude }).catch(() => {});
+        }
+      } catch {}
+    };
+    void sendGpsHeartbeat();
+    const gpsTimer = setInterval(sendGpsHeartbeat, 20000);
+    return () => {
+      cancelled = true;
+      clearInterval(gpsTimer);
+    };
+  }, [token, serverAvailability]);
 
   const handleToggleOnline = async (nextOnline: boolean) => {
     setAvailabilityUpdating(true);
@@ -336,11 +369,28 @@ export default function ProviderDashboardScreen() {
         syncPartnerOverview();
       };
 
+      socketClient.on("connect", () => {
+        socketClient.emit("partner:join-room");
+        syncPartnerOverview();
+      });
       socketClient.on("partner:job-assigned", handleDispatchEvent);
       socketClient.on("job:dispatch", handleDispatchEvent);
       socketClient.on("partner:booking:assigned", handleDispatchEvent);
-      socketClient.on("booking:assigned", handleDispatchEvent);
       socketClient.on("order:assigned", (orderData: any) => handleDispatchEvent({ ...orderData, kind: "ORDER" }));
+      socketClient.on("partner:notification", (notif: any) => {
+        if (notif && (notif.type === "ORDER_ASSIGNED" || notif.type === "BOOKING_ASSIGNED")) {
+          handleDispatchEvent({
+            kind: notif.kind,
+            orderNumber: notif.referenceId,
+            orderId: notif.entityId,
+            bookingId: notif.referenceId,
+            serviceTitle: notif.title,
+            customerName: notif.customerName,
+            partnerEarning: notif.amount,
+            amount: notif.amount,
+          });
+        }
+      });
 
       socketClient.on("partner:job-withdrawn", (wData: any) => {
         setShowIncoming(false);
@@ -562,37 +612,46 @@ export default function ProviderDashboardScreen() {
         {/* New Offers & Active Jobs Queue Summary */}
         {offeredJobsList.length > 0 && (
           <View style={{ marginBottom: 14 }}>
-            <Text style={styles.sectionHeaderTitle}>New Offers ({offeredJobsList.length})</Text>
+            <Text style={styles.sectionHeaderTitle}>New Dispatched Offers ({offeredJobsList.length})</Text>
             {offeredJobsList.map((offer: any, idx: number) => (
-              <TouchableOpacity
+              <View
                 key={offer.id || idx}
-                onPress={() => {
-                  setCountdown(Math.max(1, offer.remainingOfferSeconds ?? 90));
-                  if (offer.kind === "ORDER") {
-                    setIncomingDelivery(offer);
-                    setIncomingBooking(null);
-                  } else {
-                    setIncomingBooking({ ...offer, id: offer.bookingId || offer._id });
-                    setIncomingDelivery(null);
-                  }
-                  setShowIncoming(true);
-                }}
                 style={{
                   backgroundColor: "#fffbeb",
                   borderWidth: 1.5,
-                  borderColor: "#fcd34d",
+                  borderColor: "#f59e0b",
                   borderRadius: 16,
                   padding: 14,
                   marginBottom: 8,
                 }}
               >
                 <Text style={{ fontWeight: "900", color: "#92400e", fontSize: 13 }}>
-                  {offer.kind === "ORDER" ? `Delivery #${offer.orderNumber} (${offer.shopName})` : `${offer.readableTitle || offer.serviceTitle} (#${offer.bookingId})`}
+                  {offer.kind === "ORDER"
+                    ? `Delivery #${offer.orderNumber} (${offer.shopName || "Inisha Store"})`
+                    : `${offer.readableTitle || offer.serviceTitle || "Service Job"} (#${offer.bookingId})`}
                 </Text>
                 <Text style={{ fontSize: 11, color: "#78350f", marginTop: 3 }}>
-                  Tap to review pickup/drop & Accept ({offer.remainingOfferSeconds ?? 90}s left)
+                  {offer.customerName || "Customer"} • Earning: ₹{offer.riderEarning ?? offer.partnerEarning ?? offer.pricing?.providerEarnings ?? 35}
                 </Text>
-              </TouchableOpacity>
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setCountdown(Math.max(30, offer.remainingOfferSeconds ?? 600));
+                      if (offer.kind === "ORDER") {
+                        setIncomingDelivery(offer);
+                        setIncomingBooking(null);
+                      } else {
+                        setIncomingBooking({ ...offer, id: offer.bookingId || offer._id });
+                        setIncomingDelivery(null);
+                      }
+                      setShowIncoming(true);
+                    }}
+                    style={{ flex: 1, backgroundColor: "#16a34a", borderRadius: 10, paddingVertical: 8, alignItems: "center" }}
+                  >
+                    <Text style={{ color: "#ffffff", fontWeight: "800", fontSize: 12 }}>Review & Accept</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
             ))}
           </View>
         )}
@@ -688,7 +747,7 @@ export default function ProviderDashboardScreen() {
           <Text style={styles.guidelinesTitle}>Partner Availability Guidelines</Text>
           <Text style={styles.guidelinesText}>
             Keep your status <Text style={{ color: "#ef4444", fontWeight: "800" }}>ONLINE</Text> to receive incoming job requests across your city.
-            When a customer books, you will have 30 seconds to review the address and payout before accepting.
+            When a job or delivery is assigned to you, review pickup/drop details and tap Accept promptly.
           </Text>
         </View>
       </ScrollView>

@@ -111,10 +111,10 @@ export default function LiveTrackingMap({
   };
 
   useEffect(() => {
-    if (mapReady && validProviderCoords && validCustomerCoords) {
+    if (mapReady && validCustomerCoords) {
       handleRecenter();
     }
-  }, [mapReady, validProviderCoords?.latitude, validProviderCoords?.longitude, validCustomerCoords]);
+  }, [mapReady, validProviderCoords?.latitude, validProviderCoords?.longitude, validCustomerCoords?.latitude, validCustomerCoords?.longitude]);
 
   if (isLoading) {
     return (
@@ -245,7 +245,8 @@ export default function LiveTrackingMap({
             {hasAssignedPartner ? (
               <View style={styles.hudDistanceRow}>
                 <Text style={styles.hudDistanceText}>
-                  {distanceFormatted || "Partner location not available yet"}
+                  {distanceFormatted ||
+                    (/delivered|cancelled/i.test(statusText) ? statusText : "Partner location not available yet")}
                 </Text>
                 {distanceKm !== null && etaMins !== null && (
                   <View style={styles.etaPill}>
@@ -256,7 +257,9 @@ export default function LiveTrackingMap({
                 )}
               </View>
             ) : (
-              <Text style={styles.hudDistanceText}>Awaiting partner assignment</Text>
+              <Text style={styles.hudDistanceText}>
+                {/delivered|cancelled|approved/i.test(statusText) ? statusText : "Awaiting partner assignment"}
+              </Text>
             )}
             <Text style={styles.hudStatusText} numberOfLines={1}>
               {hasAssignedPartner && Array.isArray(directionsInfo?.legs) && directionsInfo!.legs!.length > 1

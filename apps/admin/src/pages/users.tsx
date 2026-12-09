@@ -48,6 +48,9 @@ interface UserProfile {
   status: "ACTIVE" | "BLOCKED";
   createdAt: number | string;
   totalBookings?: number;
+  totalOrders?: number;
+  totalSpend?: number;
+  lastOrderAt?: string | null;
   city?: string;
   address?: string;
   password?: string;
@@ -476,19 +479,55 @@ Book 15+ verified home repair & doorstep services anytime.`;
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 flex items-center gap-3 shadow-sm">
-        <Search size={18} className="text-slate-400 shrink-0" />
-        <input
-          type="text"
-          placeholder="Search customer by name, mobile number (+91 98765...), email or UID..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="bg-transparent border-none text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none w-full font-medium"
-        />
-        {searchQuery && (
-          <button onClick={() => setSearchQuery("")} className="text-slate-400 hover:text-slate-700">
-            <X size={16} />
+      {/* Search Bar & Instant Phone History Lookup */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shadow-sm">
+        <div className="flex items-center gap-3 flex-1">
+          <Search size={18} className="text-slate-400 shrink-0" />
+          <input
+            type="text"
+            placeholder="Search customer by name, mobile number (+91 98765...), email or UID..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                const digits = searchQuery.replace(/\D/g, "").slice(-10);
+                if (digits.length === 10) {
+                  setCustomer360User({
+                    id: digits,
+                    name: `Customer (+91${digits})`,
+                    phone: `+91${digits}`,
+                    walletBalance: 0,
+                    status: "ACTIVE",
+                    createdAt: Date.now(),
+                  });
+                }
+              }
+            }}
+            className="bg-transparent border-none text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none w-full font-medium"
+          />
+          {searchQuery && (
+            <button onClick={() => setSearchQuery("")} className="text-slate-400 hover:text-slate-700">
+              <X size={16} />
+            </button>
+          )}
+        </div>
+        {searchQuery.replace(/\D/g, "").length >= 10 && (
+          <button
+            onClick={() => {
+              const digits = searchQuery.replace(/\D/g, "").slice(-10);
+              setCustomer360User({
+                id: digits,
+                name: filteredUsers[0]?.name || `Customer (+91${digits})`,
+                phone: filteredUsers[0]?.phone || `+91${digits}`,
+                walletBalance: filteredUsers[0]?.walletBalance || 0,
+                status: filteredUsers[0]?.status || "ACTIVE",
+                createdAt: filteredUsers[0]?.createdAt || Date.now(),
+              });
+            }}
+            className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+          >
+            <History size={14} />
+            <span>Open Full Phone History</span>
           </button>
         )}
       </div>
@@ -524,6 +563,7 @@ Book 15+ verified home repair & doorstep services anytime.`;
                   <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider font-black text-slate-500 bg-slate-50">
                     <th className="py-3.5 px-3 rounded-l-xl">Customer Details</th>
                     <th className="py-3.5 px-3">Contact</th>
+                    <th className="py-3.5 px-3">Orders & Activity</th>
                     <th className="py-3.5 px-3">Wallet Balance</th>
                     <th className="py-3.5 px-3 text-center">Status</th>
                     <th className="py-3.5 px-3 text-right rounded-r-xl">Actions</th>
@@ -565,6 +605,21 @@ Book 15+ verified home repair & doorstep services anytime.`;
                               {user.email}
                             </div>
                           )}
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black">
+                              {user.totalOrders ?? 0} Orders
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-black">
+                              {user.totalBookings ?? 0} Jobs
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-1 font-mono">
+                            {user.lastOrderAt
+                              ? `Last: ${new Date(user.lastOrderAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`
+                              : "No orders yet"}
+                          </div>
                         </td>
                         <td className="py-3.5 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
@@ -1331,7 +1386,9 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                               {customer360Data.history.map((item) => (
                                 <tr key={item.id} className="hover:bg-slate-50 transition">
                                   <td className="py-3 px-3.5 whitespace-nowrap">
-                                    <div className="font-mono font-black text-slate-900">{item.id}</div>
+                                    <div className="font-mono font-black text-slate-900">
+                                      {(item as any).referenceNumber || item.id}
+                                    </div>
                                     <span
                                       className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-black uppercase mt-0.5 ${
                                         item.type === "BOOKING"
@@ -1345,9 +1402,24 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                                   <td className="py-3 px-3.5 max-w-xs">
                                     <div className="font-bold text-slate-900 truncate">{item.title}</div>
                                     <div className="text-[10px] text-slate-400">{item.category}</div>
+                                    {(item as any).address ? (
+                                      <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                                        {(item as any).address}
+                                      </div>
+                                    ) : null}
                                   </td>
                                   <td className="py-3 px-3.5 whitespace-nowrap">
-                                    <div className="text-slate-900 font-medium">{item.date}</div>
+                                    <div className="text-slate-900 font-medium">
+                                      {item.createdAt
+                                        ? new Date(item.createdAt).toLocaleString("en-IN", {
+                                            day: "2-digit",
+                                            month: "short",
+                                            year: "numeric",
+                                            hour: "2-digit",
+                                            minute: "2-digit",
+                                          })
+                                        : item.date}
+                                    </div>
                                     <div className="text-[10px] text-slate-400 font-mono">{item.timeSlot}</div>
                                   </td>
                                   <td className="py-3 px-3.5 whitespace-nowrap font-mono font-black text-slate-900">

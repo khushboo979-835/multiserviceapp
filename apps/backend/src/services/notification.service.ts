@@ -173,12 +173,18 @@ export const dispatchNotification = async (input: DispatchNotificationInput): Pr
           input.io.to("admins").emit("admin:notification", payload);
         }
       } else if (input.recipientRole === "CUSTOMER") {
+        const custRooms = new Set<string>([`user:${input.recipientId}`]);
+        const custPhone = normalizePhoneLast10(input.recipientPhone || "");
+        if (custPhone) custRooms.add(`user:${custPhone}`);
         input.io
-          .to(`user:${input.recipientId}`)
+          .to(Array.from(custRooms))
           .emit(input.socketEvent || "customer:notification", payload);
       } else if (input.recipientRole === "PARTNER") {
+        const partnerRooms = new Set<string>([`partner:${input.recipientId}`]);
+        const partPhone = normalizePhoneLast10(input.recipientPhone || "");
+        if (partPhone) partnerRooms.add(`partner:${partPhone}`);
         input.io
-          .to(`partner:${input.recipientId}`)
+          .to(Array.from(partnerRooms))
           .emit(input.socketEvent || "partner:notification", payload);
       }
     }

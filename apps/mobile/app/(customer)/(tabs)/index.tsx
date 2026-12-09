@@ -281,9 +281,39 @@ export default function CustomerHomeScreen() {
     setActiveBannerIndex((index) => Math.min(index, Math.max(0, banners.length - 1)));
   }, [banners.length]);
 
-  // Fetch real device GPS coordinates on mount
+  // Restore user's chosen delivery address/coords or fetch live GPS on mount
   useEffect(() => {
-    fetchLiveGps();
+    const hydrateHomeLocation = async () => {
+      try {
+        const AsyncStorage = require("@react-native-async-storage/async-storage").default;
+        const [savedAddr, savedCoordsRaw, savedCity] = await Promise.all([
+          AsyncStorage.getItem("@user_delivery_address"),
+          AsyncStorage.getItem("@user_delivery_coords"),
+          AsyncStorage.getItem("@user_selected_city"),
+        ]);
+        if (savedCity) setSelectedCity(savedCity);
+        if (savedAddr && savedCoordsRaw) {
+          const parsed = JSON.parse(savedCoordsRaw);
+          if (
+            Array.isArray(parsed) &&
+            parsed.length === 2 &&
+            Number.isFinite(Number(parsed[0])) &&
+            Number.isFinite(Number(parsed[1])) &&
+            (Number(parsed[0]) !== 0 || Number(parsed[1]) !== 0)
+          ) {
+            setLiveLocation({
+              formattedAddress: savedAddr,
+              city: savedCity || "",
+              latitude: Number(parsed[1]),
+              longitude: Number(parsed[0]),
+            });
+            return;
+          }
+        }
+      } catch {}
+      fetchLiveGps();
+    };
+    hydrateHomeLocation();
   }, []);
 
   const fetchLiveGps = async () => {
@@ -1666,7 +1696,17 @@ export default function CustomerHomeScreen() {
           if (loc.formattedAddress) {
             const AsyncStorage = require("@react-native-async-storage/async-storage").default;
             AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});
-            AsyncStorage.setItem("@user_selected_city", loc.city || "Bhagalpur").catch(() => {});
+            AsyncStorage.setItem("@user_selected_city", loc.city || "").catch(() => {});
+            if (
+              Number.isFinite(Number(loc.latitude)) &&
+              Number.isFinite(Number(loc.longitude)) &&
+              (Number(loc.latitude) !== 0 || Number(loc.longitude) !== 0)
+            ) {
+              AsyncStorage.setItem(
+                "@user_delivery_coords",
+                JSON.stringify([Number(loc.longitude), Number(loc.latitude)])
+              ).catch(() => {});
+            }
             useAuthStore.getState().updateUser({
               address: loc.formattedAddress,
               city: loc.city || selectedCity,

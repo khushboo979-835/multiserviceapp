@@ -59,6 +59,7 @@ export default function LiveOrdersMapPage() {
   const [activeBookings, setActiveBookings] = useState<any[]>([]);
   const [onlineRiders, setOnlineRiders] = useState<any[]>([]);
   const [onlineProviders, setOnlineProviders] = useState<any[]>([]);
+  const [recentCompleted, setRecentCompleted] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPin, setSelectedPin] = useState<{ label: string; lat: number; lng: number } | null>(null);
   const [activeRouteOverlay, setActiveRouteOverlay] = useState<{
@@ -89,6 +90,7 @@ export default function LiveOrdersMapPage() {
         setActiveBookings(res.data.activeBookings || []);
         setOnlineRiders(res.data.onlineRiders || []);
         setOnlineProviders(res.data.onlineProviders || []);
+        setRecentCompleted(res.data.recentCompleted || []);
       }
     } catch (err) {
       console.error("Failed to fetch live tracking snapshot:", err);
@@ -305,7 +307,18 @@ export default function LiveOrdersMapPage() {
         const latlng: [number, number] = [Number(c[1]), Number(c[0])];
         bounds.push(latlng);
         L.circleMarker(latlng, { radius: 6, color: "#0284c7", fillColor: "#38bdf8", fillOpacity: 0.85 })
-          .bindPopup(`<b>Online Rider: ${r.name}</b><br/>${r.phone}`)
+          .bindPopup(`<b>Online Rider: ${r.name}</b><br/>${r.phone}<br/>Active Jobs: ${r.activeJobCount ?? 0}/${r.maxActiveJobs ?? 3}`)
+          .addTo(layer);
+      }
+    });
+
+    onlineProviders.forEach((p) => {
+      const c = p.currentLocation?.coordinates;
+      if (Array.isArray(c) && c.length === 2 && Number(c[1]) && Number(c[0])) {
+        const latlng: [number, number] = [Number(c[1]), Number(c[0])];
+        bounds.push(latlng);
+        L.circleMarker(latlng, { radius: 6, color: "#059669", fillColor: "#34d399", fillOpacity: 0.85 })
+          .bindPopup(`<b>Online Technician: ${p.name}</b><br/>${p.phone}<br/>Active Jobs: ${p.activeJobCount ?? 0}/${p.maxActiveJobs ?? 1}`)
           .addTo(layer);
       }
     });
@@ -538,6 +551,41 @@ export default function LiveOrdersMapPage() {
               ))
             )}
           </div>
+        </div>
+
+        {/* Recently Completed Work / Delivered Feed (Past 12 Hours) */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <h2 className="font-black text-sm text-slate-900 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            Recent Work Completed & Delivered (Last 12 Hours: {recentCompleted.length})
+          </h2>
+          {recentCompleted.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">No completed jobs or deliveries in the last 12 hours.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {recentCompleted.map((item, idx) => (
+                <div key={`${item.referenceId}-${idx}`} className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-200 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-black text-slate-900">{item.referenceId}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                      {item.status}
+                    </span>
+                  </div>
+                  <div className="font-bold text-slate-800 truncate">{item.title}</div>
+                  <div className="text-slate-600">
+                    Customer: {item.customerName} ({item.customerPhone})
+                  </div>
+                  <div className="text-emerald-800 font-bold">
+                    Completed by: {item.partnerName} {item.partnerPhone ? `(${item.partnerPhone})` : ""}
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-500 pt-1">
+                    <span className="font-mono font-bold text-slate-800">₹{item.amount}</span>
+                    <span>{item.completedAt ? new Date(item.completedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

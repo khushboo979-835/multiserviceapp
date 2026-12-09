@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -34,7 +34,7 @@ import {
   Clock,
   Check,
 } from "lucide-react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
@@ -91,32 +91,70 @@ export default function CartScreen() {
     setCheckoutError("");
   }, [items.length, paymentMethod]);
 
-  // Load saved address from storage or user profile on mount
-  useEffect(() => {
-    async function loadAddress() {
-      try {
-        const stored = await AsyncStorage.getItem("@user_delivery_address");
-        await useAddressStore.getState().initAddresses(user);
-        const savedAddress = useAddressStore.getState().getActiveAddress();
-        if (
-          savedAddress &&
-          typeof savedAddress.latitude === "number" &&
-          typeof savedAddress.longitude === "number" &&
-          isValidMapCoordinate(savedAddress.latitude, savedAddress.longitude)
-        ) {
-          setDeliveryAddress(savedAddress.formattedAddress);
-          setDeliveryCoords([savedAddress.longitude, savedAddress.latitude]);
-          return;
-        }
-        const address = stored?.trim() || user?.address?.trim() || "";
-        setDeliveryAddress(address);
-        setDeliveryCoords(null);
-      } catch (error) {
-        console.warn("Failed to load saved delivery address:", error);
+  // Load & re-sync saved address + coordinates whenever profile or tab focus changes
+  const syncSavedCartAddress = useCallback(async () => {
+    try {
+      const [storedAddr, storedCoordsRaw] = await Promise.all([
+        AsyncStorage.getItem("@user_delivery_address"),
+        AsyncStorage.getItem("@user_delivery_coords"),
+      ]);
+      await useAddressStore.getState().initAddresses(user);
+      const savedAddress = useAddressStore.getState().getActiveAddress();
+
+      const addrStr = storedAddr?.trim() || savedAddress?.formattedAddress?.trim() || user?.address?.trim() || "";
+      let resolvedCoords: [number, number] | null = null;
+
+      if (storedCoordsRaw) {
+        try {
+          const parsed = JSON.parse(storedCoordsRaw);
+          if (
+            Array.isArray(parsed) &&
+            parsed.length === 2 &&
+            isValidMapCoordinate(Number(parsed[1]), Number(parsed[0]))
+          ) {
+            resolvedCoords = [Number(parsed[0]), Number(parsed[1])];
+          }
+        } catch {}
       }
+
+      if (
+        !resolvedCoords &&
+        savedAddress &&
+        typeof savedAddress.latitude === "number" &&
+        typeof savedAddress.longitude === "number" &&
+        isValidMapCoordinate(savedAddress.latitude, savedAddress.longitude)
+      ) {
+        resolvedCoords = [savedAddress.longitude, savedAddress.latitude];
+      }
+
+      if (addrStr) setDeliveryAddress(addrStr);
+
+      if (resolvedCoords) {
+        setDeliveryCoords(resolvedCoords);
+      } else if (addrStr) {
+        try {
+          const geocoded = await LocationService.geocodeAddress(addrStr);
+          if (isValidMapCoordinate(geocoded.latitude, geocoded.longitude)) {
+            const nextCoords: [number, number] = [geocoded.longitude, geocoded.latitude];
+            setDeliveryCoords(nextCoords);
+            void AsyncStorage.setItem("@user_delivery_coords", JSON.stringify(nextCoords)).catch(() => {});
+          }
+        } catch {}
+      }
+    } catch (error) {
+      console.warn("Failed to load saved delivery address:", error);
     }
-    loadAddress();
-  }, [user?.address]);
+  }, [user?.address, user?.id]);
+
+  useEffect(() => {
+    void syncSavedCartAddress();
+  }, [syncSavedCartAddress]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void syncSavedCartAddress();
+    }, [syncSavedCartAddress])
+  );
 
   const subtotal = getSubtotal();
   const discount = getDiscount();
@@ -728,6 +766,10 @@ export default function CartScreen() {
             setDeliveryCoords([loc.longitude, loc.latitude]);
             void AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress)
               .catch((error) => console.warn("Failed to cache delivery address:", error));
+            void AsyncStorage.setItem(
+              "@user_delivery_coords",
+              JSON.stringify([Number(loc.longitude), Number(loc.latitude)])
+            ).catch(() => {});
             if (loc.city) {
               void AsyncStorage.setItem("@user_selected_city", loc.city)
                 .catch((error) => console.warn("Failed to cache selected city:", error));

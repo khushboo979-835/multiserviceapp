@@ -646,23 +646,103 @@ router.get("/users", async (req: Request, res: Response) => {
       }
     }
 
-    const users = await User.find(query).sort({ createdAt: -1 }).limit(100);
+    const users = await User.find(query).sort({ createdAt: -1 }).limit(100).lean<any[]>();
 
-    const formattedUsers = users.map((u: any) => ({
-      id: u._id.toString(),
-      name: u.name || "Customer",
-      phone: u.phoneNumber || u.phone || "",
-      email: u.email || "",
-      dob: u.dob || "",
-      age: u.age,
-      role: (u.role || "CUSTOMER").toLowerCase(),
-      walletBalance: u.walletBalance || 0,
-      status: u.isBlocked ? "BLOCKED" : "ACTIVE",
-      joinedDate: u.createdAt,
-      createdAt: u.createdAt,
-      address: u.address || "",
-      city: u.city || "",
-    }));
+    const userObjectIds = users.map((u) => u._id).filter(Boolean);
+    const userIdStrings = users.map((u) => u._id.toString());
+    const userPhoneVariants = Array.from(
+      new Set(
+        users.flatMap((u) => {
+          const last10 = normalizePhoneLast10(u.phoneNumber || u.phone || "");
+          return last10.length === 10 ? buildExactPhoneVariants(last10) : [];
+        })
+      )
+    );
+
+    const [recentOrders, recentBookings] = users.length
+      ? await Promise.all([
+          Order.find({
+            $or: [
+              { userId: { $in: userObjectIds } },
+              { customerId: { $in: userIdStrings } },
+              ...(userPhoneVariants.length ? [{ customerPhone: { $in: userPhoneVariants } }] : []),
+            ],
+          })
+            .select("userId customerId customerPhone status pricing.total createdAt")
+            .lean<any[]>(),
+          Booking.find({
+            $or: [
+              { userId: { $in: userObjectIds } },
+              { customerId: { $in: userIdStrings } },
+              ...(userPhoneVariants.length ? [{ customerPhone: { $in: userPhoneVariants } }] : []),
+            ],
+          })
+            .select("userId customerId customerPhone status pricing.finalAmount createdAt")
+            .lean<any[]>(),
+        ])
+      : [[], []];
+
+    const statsMap = new Map<string, { orders: number; bookings: number; spend: number; lastAt: number }>();
+    const bumpStat = (key: string, kind: "ORDER" | "BOOKING", status: string, amt: number, createdAt: any) => {
+      if (!key) return;
+      const cur = statsMap.get(key) || { orders: 0, bookings: 0, spend: 0, lastAt: 0 };
+      if (kind === "ORDER") cur.orders += 1;
+      else cur.bookings += 1;
+      if (["DELIVERED", "COMPLETED", "SUCCESS"].includes(String(status || "").toUpperCase())) {
+        cur.spend += Number(amt || 0);
+      }
+      const ts = createdAt ? new Date(createdAt).getTime() : 0;
+      if (ts > cur.lastAt) cur.lastAt = ts;
+      statsMap.set(key, cur);
+    };
+
+    for (const o of recentOrders) {
+      const p10 = normalizePhoneLast10(o.customerPhone || "");
+      const keys = new Set([
+        o.userId ? String(o.userId) : "",
+        o.customerId ? String(o.customerId) : "",
+        p10 ? `ph:${p10}` : "",
+      ]);
+      keys.forEach((k) => bumpStat(k, "ORDER", o.status, o.pricing?.total || 0, o.createdAt));
+    }
+    for (const b of recentBookings) {
+      const p10 = normalizePhoneLast10(b.customerPhone || "");
+      const keys = new Set([
+        b.userId ? String(b.userId) : "",
+        b.customerId ? String(b.customerId) : "",
+        p10 ? `ph:${p10}` : "",
+      ]);
+      keys.forEach((k) => bumpStat(k, "BOOKING", b.status, b.pricing?.finalAmount || 0, b.createdAt));
+    }
+
+    const formattedUsers = users.map((u: any) => {
+      const uid = u._id.toString();
+      const p10 = normalizePhoneLast10(u.phoneNumber || u.phone || "");
+      const byId = statsMap.get(uid);
+      const byPhone = p10 ? statsMap.get(`ph:${p10}`) : undefined;
+      const totalOrders = Math.max(byId?.orders || 0, byPhone?.orders || 0);
+      const totalBookings = Math.max(byId?.bookings || 0, byPhone?.bookings || 0);
+      const lastTs = Math.max(byId?.lastAt || 0, byPhone?.lastAt || 0);
+      return {
+        id: uid,
+        name: u.name || "Customer",
+        phone: u.phoneNumber || u.phone || "",
+        email: u.email || "",
+        dob: u.dob || "",
+        age: u.age,
+        role: (u.role || "CUSTOMER").toLowerCase(),
+        walletBalance: u.walletBalance || 0,
+        status: u.isBlocked ? "BLOCKED" : "ACTIVE",
+        joinedDate: u.createdAt,
+        createdAt: u.createdAt,
+        address: u.address || "",
+        city: u.city || "",
+        totalOrders,
+        totalBookings,
+        totalSpend: Math.max(byId?.spend || 0, byPhone?.spend || 0),
+        lastOrderAt: lastTs ? new Date(lastTs).toISOString() : null,
+      };
+    });
 
     return res.status(200).json({
       success: true,
@@ -894,10 +974,12 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
       const readableCategory = formatHumanServiceLabel(b.categoryName || b.categoryId);
       history.push({
         id: b.bookingId || b._id?.toString(),
+        referenceNumber: b.bookingId || b._id?.toString(),
         mongoId: b._id?.toString(),
         type: "BOOKING",
         title: readableTitle,
         category: readableCategory,
+        address: b.selectedAddress?.formattedAddress || "",
         date: b.scheduledDate || (b.createdAt ? new Date(b.createdAt).toLocaleDateString("en-IN") : ""),
         timeSlot: b.scheduledTime || "",
         amount: b.pricing?.finalAmount || 0,
@@ -920,10 +1002,12 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
           : "Store Order";
       history.push({
         id: o.orderId || o._id?.toString(),
+        referenceNumber: o.orderNumber || o.orderId || o._id?.toString(),
         mongoId: o._id?.toString(),
         type: "ORDER",
         title: itemsDesc,
         category: o.shopName || "Inisha Store",
+        address: [o.deliveryAddress?.street, o.deliveryAddress?.city].filter(Boolean).join(", "),
         date: o.createdAt ? new Date(o.createdAt).toLocaleDateString("en-IN") : "",
         timeSlot: o.estimatedDeliveryTime || "",
         amount: o.pricing?.total || 0,
@@ -1751,7 +1835,8 @@ router.put("/payouts/:id", async (req: Request, res: Response) => {
  */
 router.get("/live-tracking", async (_req: Request, res: Response) => {
   try {
-    const [activeOrdersRaw, activeBookingsRaw, onlinePartners] = await Promise.all([
+    const recentCutoff = new Date(Date.now() - 12 * 3600 * 1000);
+    const [activeOrdersRaw, activeBookingsRaw, onlinePartners, completedOrdersRaw, completedBookingsRaw] = await Promise.all([
       Order.find({
         status: {
           $in: [
@@ -1779,6 +1864,14 @@ router.get("/live-tracking", async (_req: Request, res: Response) => {
         .lean<any[]>(),
       Partner.find({ isDeleted: { $ne: true }, isVerified: true, isBlocked: { $ne: true }, isOnline: true })
         .select("-passwordHash")
+        .lean<any[]>(),
+      Order.find({ status: "DELIVERED", updatedAt: { $gte: recentCutoff } })
+        .sort({ updatedAt: -1 })
+        .limit(15)
+        .lean<any[]>(),
+      Booking.find({ status: "COMPLETED", updatedAt: { $gte: recentCutoff } })
+        .sort({ updatedAt: -1 })
+        .limit(15)
         .lean<any[]>(),
     ]);
 
@@ -1882,6 +1975,32 @@ router.get("/live-tracking", async (_req: Request, res: Response) => {
 
     const onlineRiders = onlinePartners.filter((p) => p.type === "DELIVERY_RIDER").map(sanitizePartnerGps);
     const onlineProviders = onlinePartners.filter((p) => p.type === "TECHNICIAN").map(sanitizePartnerGps);
+    const recentCompleted = [
+      ...completedOrdersRaw.map((o) => ({
+        kind: "ORDER",
+        referenceId: o.orderNumber || o.orderId,
+        title: `${o.shopName || "Store"} (${(o.items || []).length} items)`,
+        customerName: o.customerName,
+        customerPhone: o.customerPhone,
+        partnerName: o.assignedPartner?.name || o.deliveryInfo?.partnerName || "Partner / Admin",
+        partnerPhone: o.assignedPartner?.phone || o.deliveryInfo?.partnerPhone || "",
+        amount: o.pricing?.total || 0,
+        status: "DELIVERED",
+        completedAt: o.deliveryInfo?.deliveredAt || o.updatedAt,
+      })),
+      ...completedBookingsRaw.map((b) => ({
+        kind: "BOOKING",
+        referenceId: b.bookingId || String(b._id),
+        title: b.serviceTitle || b.serviceName || "Service Job",
+        customerName: b.customerName,
+        customerPhone: b.customerPhone,
+        partnerName: b.assignedPartner?.name || b.providerName || "Technician / Admin",
+        partnerPhone: b.assignedPartner?.phone || b.providerPhone || "",
+        amount: b.pricing?.finalAmount || 0,
+        status: "COMPLETED",
+        completedAt: b.updatedAt,
+      })),
+    ].sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
 
     return res.status(200).json({
       success: true,
@@ -1889,6 +2008,7 @@ router.get("/live-tracking", async (_req: Request, res: Response) => {
       activeBookings,
       onlineRiders,
       onlineProviders,
+      recentCompleted,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });

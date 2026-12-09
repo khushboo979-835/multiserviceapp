@@ -80,6 +80,16 @@ export const initTrackingSocket = (io: Server) => {
       }
     }
 
+    socket.on("partner:join-room", () => {
+      if (!user) return;
+      if (["PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY"].includes(user.role)) {
+        if (user.id) socket.join(`partner:${user.id}`);
+        if (user.assignedPartnerId) socket.join(`partner:${user.assignedPartnerId}`);
+        const cleanPhone = normalizePhoneLast10(user.phoneNumber);
+        if (cleanPhone) socket.join(`partner:${cleanPhone}`);
+      }
+    });
+
     socket.on("booking:join-room", async (data: { bookingId?: string }) => {
       const bookingId = data?.bookingId;
       if (!bookingId || !user) return;

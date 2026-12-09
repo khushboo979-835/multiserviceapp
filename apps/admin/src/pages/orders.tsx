@@ -168,15 +168,16 @@ export default function MarketplaceOrdersPage() {
       setUpdatingStatus(true);
       const res = await apiClient.put(`/orders/${orderId}/approve`);
       if (res.data?.success) {
+        const nextStatus = res.data?.order?.status || "ADMIN_APPROVED";
         setOrders((prev) =>
           prev.map((o) =>
-            o.orderId === orderId || o._id === orderId ? { ...o, status: "APPROVED" } : o
+            o.orderId === orderId || o._id === orderId ? { ...o, status: nextStatus } : o
           )
         );
         if (selectedOrder && (selectedOrder.orderId === orderId || selectedOrder._id === orderId)) {
-          setSelectedOrder((prev) => (prev ? { ...prev, status: "APPROVED" } : null));
+          setSelectedOrder((prev) => (prev ? { ...prev, status: nextStatus } : null));
         }
-        setToastMessage(`Order approved! You can now assign a delivery rider.`);
+        setToastMessage(`Order approved (${nextStatus})! You can now assign a delivery rider.`);
       }
       setTimeout(() => setToastMessage(""), 4000);
     } catch (err: any) {
@@ -565,7 +566,19 @@ export default function MarketplaceOrdersPage() {
                       <div className="flex items-center gap-2 text-xs text-slate-500">
                         <User className="w-3.5 h-3.5 text-slate-400" />
                         <span>{order.customerName}</span>
-                        <span>({order.customerPhone})</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (order.customerPhone) {
+                              router.push(`/users?phone=${encodeURIComponent(order.customerPhone)}`);
+                            }
+                          }}
+                          className="text-red-600 font-bold hover:underline"
+                          title="View full order history for this phone number"
+                        >
+                          ({order.customerPhone})
+                        </button>
                       </div>
                     </div>
 
@@ -941,6 +954,12 @@ export default function MarketplaceOrdersPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {overrideModal.targetStatus === "DELIVERED" && !selectedOrder?.deliveryInfo?.partnerName && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 font-semibold">
+                Warning: No Delivery Rider is assigned to this order yet. Prefer assigning a Rider first so the Rider completes delivery with Customer OTP, unless overriding manually.
+              </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">

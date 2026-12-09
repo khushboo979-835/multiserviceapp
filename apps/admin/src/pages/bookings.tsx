@@ -641,7 +641,18 @@ export default function BookingsManagementPage() {
                       </td>
                       <td className="py-3.5 px-3 max-w-xs">
                         <div className="text-slate-900 font-bold">{b.customerName}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">{b.customerPhone}</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (b.customerPhone) {
+                              router.push(`/users?phone=${encodeURIComponent(b.customerPhone)}`);
+                            }
+                          }}
+                          className="text-[10px] text-red-600 hover:underline font-mono font-bold text-left"
+                          title="View full booking & order history for this number"
+                        >
+                          {b.customerPhone}
+                        </button>
                         <div className="text-[10px] text-slate-400 truncate flex items-center gap-1 mt-0.5">
                           <MapPin size={10} className="shrink-0 text-slate-400" />
                           <span className="truncate">{b.customerAddress}</span>

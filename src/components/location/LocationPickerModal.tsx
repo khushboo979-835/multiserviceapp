@@ -208,20 +208,6 @@ export default function LocationPickerModal({
       Alert.alert("City Required", "Please enter your city.");
       return;
     }
-    if (
-      typeof formLat !== "number" ||
-      typeof formLng !== "number" ||
-      !Number.isFinite(formLat) ||
-      !Number.isFinite(formLng) ||
-      Math.abs(formLat) > 90 ||
-      Math.abs(formLng) > 180 ||
-      (formLat === 0 && formLng === 0)
-    ) {
-      Alert.alert("Pin Required", "Use device GPS to place a valid map pin before saving this address.");
-      return;
-    }
-    const latitude = formLat;
-    const longitude = formLng;
 
     const cleanParts = [
       houseNo.trim(),
@@ -232,8 +218,52 @@ export default function LocationPickerModal({
     ].filter(Boolean);
     const formattedAddress = cleanParts.join(", ");
 
+    let latitude = formLat;
+    let longitude = formLng;
+    const hasCoords =
+      typeof latitude === "number" &&
+      typeof longitude === "number" &&
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude) &&
+      Math.abs(latitude) <= 90 &&
+      Math.abs(longitude) <= 180 &&
+      !(latitude === 0 && longitude === 0);
+
     setSavingAddr(true);
     try {
+      if (!hasCoords) {
+        try {
+          const geocoded = await LocationService.geocodeAddress(
+            [street.trim(), city.trim(), pincode.trim(), "India"].filter(Boolean).join(", ")
+          );
+          latitude = geocoded.latitude;
+          longitude = geocoded.longitude;
+        } catch {
+          try {
+            const cityGeocoded = await LocationService.geocodeAddress(`${city.trim()}, India`);
+            latitude = cityGeocoded.latitude;
+            longitude = cityGeocoded.longitude;
+          } catch {
+            try {
+              const gpsLoc = await LocationService.getCurrentLocation();
+              latitude = gpsLoc.latitude;
+              longitude = gpsLoc.longitude;
+            } catch {
+              setSavingAddr(false);
+              Alert.alert("Pin Required", "Could not locate this address automatically. Please tap 'GPS' to place a map pin.");
+              return;
+            }
+          }
+        }
+        setFormLat(latitude);
+        setFormLng(longitude);
+      }
+
+      if (typeof latitude !== "number" || typeof longitude !== "number") {
+        setSavingAddr(false);
+        Alert.alert("Pin Required", "Use device GPS or enter a valid city/area before saving.");
+        return;
+      }
       if (editingId) {
         await updateAddress(editingId, {
           tag,

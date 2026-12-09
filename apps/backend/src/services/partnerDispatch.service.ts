@@ -17,8 +17,8 @@ import { buildExactPhoneVariants } from "../utils/bookingLifecycle";
 import { dispatchNotification, sendExpoPushToRecipient } from "./notification.service";
 
 export const DEFAULT_OFFER_TIMEOUT_SECONDS = Math.max(
-  15,
-  Number(process.env.PARTNER_OFFER_TIMEOUT_SECONDS || 90)
+  60,
+  Number(process.env.PARTNER_OFFER_TIMEOUT_SECONDS || 900)
 );
 export const LOCATION_FRESHNESS_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -696,14 +696,14 @@ export const assignBookingAtomic = async (params: {
   const bookingPartnerEarn = Number(updatedBooking.pricing?.providerEarnings ?? 0);
 
   await dispatchNotification({
-    io: undefined,
+    io,
     kind: "BOOKING",
     recipientRole: "PARTNER",
     recipientId: acquiredPartner.partnerId,
     recipientPhone: acquiredPartner.phone,
     type: "BOOKING_ASSIGNED",
     title: "New Service Job Offer!",
-    message: `${serviceLabel} for ${bookingCustName} (#${refId}) • Price ₹${bookingTotalAmt} • Earning ₹${bookingPartnerEarn}. Accept within ${DEFAULT_OFFER_TIMEOUT_SECONDS}s.`,
+    message: `${serviceLabel} for ${bookingCustName} (#${refId}) • Price ₹${bookingTotalAmt} • Earning ₹${bookingPartnerEarn}. Tap to Accept.`,
     referenceId: refId,
     entityId: String(updatedBooking._id),
     customerName: bookingCustName,
@@ -1064,14 +1064,14 @@ export const assignOrderRiderAtomic = async (params: {
       : `Prepaid ₹${orderTotalAmt}`;
 
   await dispatchNotification({
-    io: undefined,
+    io,
     kind: "ORDER",
     recipientRole: "PARTNER",
     recipientId: acquiredRider.partnerId,
     recipientPhone: acquiredRider.phone,
     type: "ORDER_ASSIGNED",
     title: "New Delivery Order Offer!",
-    message: `Order #${updatedOrder.orderNumber} (${updatedOrder.shopName}) for ${orderCustName} • ${orderItemsCount} item(s) • ${orderPayLabel} • Fee ₹${riderFeeAmt}. Accept within ${DEFAULT_OFFER_TIMEOUT_SECONDS}s.`,
+    message: `Order #${updatedOrder.orderNumber} (${updatedOrder.shopName}) for ${orderCustName} • ${orderItemsCount} item(s) • ${orderPayLabel} • Fee ₹${riderFeeAmt}. Tap to Accept.`,
     referenceId: updatedOrder.orderNumber,
     entityId: updatedOrder.orderId,
     customerName: orderCustName,

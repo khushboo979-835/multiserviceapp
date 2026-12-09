@@ -493,20 +493,26 @@ export default function TrackOrderScreen() {
   ];
 
   const getStepIndex = (status: string) => {
-    switch (status) {
+    switch (String(status || "").toUpperCase()) {
       case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
       case "PLACED":
       case "PENDING":
         return 0;
+      case "ADMIN_APPROVED":
       case "APPROVED":
+      case "SHOP_ACCEPTED":
       case "ACCEPTED":
         return 1;
+      case "RIDER_ASSIGNED":
       case "ASSIGNED":
+      case "RIDER_ACCEPTED":
       case "PACKED":
       case "PREPARING":
       case "READY_FOR_PICKUP":
+      case "REACHED_SHOP":
         return 2;
+      case "PICKED_UP":
       case "OUT_FOR_DELIVERY":
         return 3;
       case "DELIVERED":
@@ -516,8 +522,34 @@ export default function TrackOrderScreen() {
     }
   };
 
+  const normalizedOrderStatus = String(order.status || "").toUpperCase();
+  const isWaitingAdminApproval = [
+    "AWAITING_APPROVAL",
+    "PENDING_ADMIN_APPROVAL",
+    "PENDING",
+    "PLACED",
+  ].includes(normalizedOrderStatus);
+  const isApprovedAwaitingPartner = [
+    "ADMIN_APPROVED",
+    "APPROVED",
+    "SHOP_ACCEPTED",
+    "ACCEPTED",
+    "PREPARING",
+    "PACKED",
+    "READY_FOR_PICKUP",
+  ].includes(normalizedOrderStatus);
+  const isOutForDeliveryPhase = ["PICKED_UP", "OUT_FOR_DELIVERY"].includes(normalizedOrderStatus);
+  const isDeliveredPhase = normalizedOrderStatus === "DELIVERED";
+  const isCancelledPhase = normalizedOrderStatus === "CANCELLED";
   const currentStepIdx = getStepIndex(order.status);
-  const canCancel = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "APPROVED"].includes(order.status);
+  const canCancel = [
+    "AWAITING_APPROVAL",
+    "PENDING_ADMIN_APPROVAL",
+    "PENDING",
+    "PLACED",
+    "ADMIN_APPROVED",
+    "APPROVED",
+  ].includes(normalizedOrderStatus);
 
   const handleCancelOrder = () => {
     Alert.alert(
@@ -634,15 +666,21 @@ export default function TrackOrderScreen() {
           directionsInfo={directionsInfo}
           hasAssignedPartner={hasAssignedRider}
           statusText={
-            order.status === "DELIVERED"
+            isDeliveredPhase
               ? "Order Delivered"
-              : order.status === "CANCELLED"
+              : isCancelledPhase
               ? "Order Cancelled"
-              : ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
+              : isWaitingAdminApproval
               ? "Waiting for Admin Approval"
-              : order.status === "APPROVED" || order.status === "ADMIN_APPROVED"
+              : isApprovedAwaitingPartner && !hasAssignedRider
               ? "Approved — Assigning Delivery Partner"
-              : "Driver is on the way"
+              : normalizedOrderStatus === "RIDER_ASSIGNED"
+              ? "Delivery Partner Assigned"
+              : normalizedOrderStatus === "RIDER_ACCEPTED" || normalizedOrderStatus === "REACHED_SHOP"
+              ? "Rider At Store Pickup"
+              : isOutForDeliveryPhase
+              ? "Driver is on the way"
+              : "Order in progress"
           }
           vehicleNumber={order.deliveryPartner?.vehicleNumber || ""}
         />
@@ -660,7 +698,7 @@ export default function TrackOrderScreen() {
           contentContainerStyle={{ paddingBottom: 28 }}
         >
           {/* Status Banner when awaiting admin approval or unassigned */}
-          {order.status === "CANCELLED" ? (
+          {isCancelledPhase ? (
             <View style={[styles.pendingCard, { backgroundColor: "#fef2f2", borderColor: "#fecaca" }]}>
               <View style={styles.pendingHeader}>
                 <Clock size={20} color="#dc2626" />
@@ -670,18 +708,32 @@ export default function TrackOrderScreen() {
                 This order has been cancelled. You can place a new order anytime from the store.
               </Text>
             </View>
-          ) : (!order.deliveryPartner || ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "APPROVED"].includes(order.status)) && (
+          ) : isDeliveredPhase ? (
+            <View style={[styles.pendingCard, { backgroundColor: "#f0fdf4", borderColor: "#86efac" }]}>
+              <View style={styles.pendingHeader}>
+                <CheckCircle2 size={20} color="#16a34a" />
+                <Text style={[styles.pendingTitle, { color: "#15803d" }]}>Order Delivered</Text>
+              </View>
+              <Text style={[styles.pendingSubtitle, { color: "#166534" }]}>
+                {order.deliveryPartner?.name
+                  ? `Delivered safely by ${order.deliveryPartner.name}.`
+                  : "Order marked delivered safely at your doorstep."}
+              </Text>
+            </View>
+          ) : (isWaitingAdminApproval || (isApprovedAwaitingPartner && !order.deliveryPartner)) && (
             <View style={styles.pendingCard}>
               <View style={styles.pendingHeader}>
                 <Clock size={20} color="#d97706" />
                 <Text style={styles.pendingTitle}>
-                  {order.status === "APPROVED"
+                  {isApprovedAwaitingPartner
                     ? "Order Approved — Assigning Partner"
                     : "Waiting for Admin Approval"}
                 </Text>
               </View>
               <Text style={styles.pendingSubtitle}>
-                We have received your request. A verified delivery rider will be assigned shortly.
+                {isApprovedAwaitingPartner
+                  ? "Admin has approved your order. A verified delivery rider is being assigned."
+                  : "We have received your request. Awaiting admin confirmation."}
               </Text>
               {canCancel && (
                 <TouchableOpacity

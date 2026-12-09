@@ -146,7 +146,12 @@ function CatalogSocketBridge() {
       } catch {}
     };
 
-    socket.on("connect", refreshAll);
+    socket.on("connect", () => {
+      refreshAll();
+      if (token && PARTNER_ROLES.has(userRole)) {
+        socket.emit("partner:join-room");
+      }
+    });
     socket.on("category:updated", () => scheduleInvalidation("categories"));
     socket.on("service:updated", () => scheduleInvalidation("categories"));
     socket.on("product:updated", () => scheduleInvalidation("products"));
@@ -155,10 +160,25 @@ function CatalogSocketBridge() {
 
     if (token && PARTNER_ROLES.has(userRole)) {
       socket.on("partner:job-assigned", handleGlobalPartnerDispatch);
+      socket.on("job:dispatch", handleGlobalPartnerDispatch);
       socket.on("partner:booking:assigned", handleGlobalPartnerDispatch);
       socket.on("order:assigned", (orderData: any) =>
         handleGlobalPartnerDispatch({ ...orderData, kind: "ORDER" })
       );
+      socket.on("partner:notification", (notif: any) => {
+        if (notif && (notif.type === "ORDER_ASSIGNED" || notif.type === "BOOKING_ASSIGNED")) {
+          handleGlobalPartnerDispatch({
+            kind: notif.kind,
+            orderNumber: notif.referenceId,
+            orderId: notif.entityId,
+            bookingId: notif.referenceId,
+            serviceTitle: notif.title,
+            customerName: notif.customerName,
+            partnerEarning: notif.amount,
+            amount: notif.amount,
+          });
+        }
+      });
     }
 
     const appStateSubscription = AppState.addEventListener("change", (state) => {

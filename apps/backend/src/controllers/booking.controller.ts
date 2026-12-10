@@ -7,7 +7,12 @@ import { DeliveryPartner } from "../models/DeliveryPartner";
 import { Partner } from "../models/Partner";
 import { User } from "../models/User";
 import { dispatchNotification } from "../services/notification.service";
-import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { AuthenticatedRequest, verifyJwtToken } from "../middleware/auth.middleware";
+import {
+  generateTaxInvoicePdf,
+  signInvoiceDownloadToken,
+  verifyInvoiceDownloadToken,
+} from "../utils/pdfInvoice";
 import {
   assignBookingAtomic,
   getValidPartnerLocation,
@@ -1759,5 +1764,140 @@ export const getMyBookings = async (req: AuthenticatedRequest, res: Response) =>
       message: "Failed to fetch bookings",
       error: error?.message,
     });
+  }
+};
+
+/**
+ * POST /api/bookings/:id/invoice-token
+ */
+export const createBookingInvoiceToken = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const booking = await Booking.findOne({
+      $or: [{ bookingId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    }).lean<any>();
+    if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
+    if (!isBookingParticipantOrAdmin(req, booking)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized for booking invoice" });
+    }
+    const refId = String(booking.bookingId || booking._id);
+    const dt = signInvoiceDownloadToken({
+      kind: "BOOKING",
+      refId,
+      userId: String(req.user?.id || req.user?.userId || "user"),
+      role: String(req.user?.role || "CUSTOMER"),
+    });
+    const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() || req.protocol || "https";
+    const baseUrl = `${proto}://${req.get("host")}`;
+    return res.status(200).json({
+      success: true,
+      invoiceNumber: `INV-${refId}`,
+      downloadUrl: `${baseUrl}/api/bookings/${encodeURIComponent(refId)}/invoice.pdf?dt=${encodeURIComponent(dt)}`,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to generate booking invoice link" });
+  }
+};
+
+/**
+ * GET /api/bookings/:id/invoice.pdf
+ */
+export const downloadBookingInvoicePdf = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const booking = await Booking.findOne({
+      $or: [{ bookingId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    }).lean<any>();
+    if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
+
+    const candidateIds = [String(booking.bookingId || ""), String(booking._id || "")].filter(Boolean);
+    const dtParam = String(req.query?.dt || "").trim();
+    const bearerRaw = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+
+    let authorized = false;
+    if (dtParam) {
+      const verified = verifyInvoiceDownloadToken(dtParam, "BOOKING", candidateIds);
+      if (verified) authorized = true;
+    }
+    if (!authorized && bearerRaw) {
+      const decoded = verifyJwtToken(bearerRaw);
+      if (decoded) {
+        const fakeReq = {
+          user: {
+            id: String(decoded.userId || decoded.id || (decoded.role === "ADMIN" ? "admin" : "")),
+            userId: String(decoded.userId || decoded.id || ""),
+            role: decoded.sub === "admin" || decoded.iss === "inisha-admin" ? "ADMIN" : String(decoded.role || "CUSTOMER").toUpperCase(),
+            phoneNumber: decoded.phoneNumber || decoded.phone || "",
+            assignedPartnerId: decoded.assignedPartnerId || "",
+          },
+        } as AuthenticatedRequest;
+        authorized = isBookingParticipantOrAdmin(fakeReq, booking);
+      }
+    }
+    if (!authorized) {
+      return res.status(401).json({ success: false, message: "Unauthorized to download booking invoice PDF." });
+    }
+
+    const refId = String(booking.bookingId || booking._id);
+    const serviceLabel =
+      formatHumanServiceLabel(booking.serviceTitle || booking.serviceName || booking.categoryName) ||
+      "Doorstep Certified Service";
+    const basePrice = Number(booking.pricing?.basePrice || 0);
+    const addOnPrice = Number(booking.pricing?.addOnPrice || 0);
+    const taxAmount = Number(booking.pricing?.tax || 0);
+    const discount = Number(booking.pricing?.couponDiscount || 0);
+    const finalAmount = Number(booking.pricing?.finalAmount || Math.max(0, basePrice + addOnPrice + taxAmount - discount));
+
+    const pdfBuffer = generateTaxInvoicePdf({
+      invoiceNumber: `INV-${refId}`,
+      referenceId: refId,
+      kind: "BOOKING",
+      issuedAt: booking.createdAt || new Date(),
+      customerName: booking.customerName || "Customer",
+      customerPhone: booking.customerPhone || "",
+      customerAddress: booking.selectedAddress?.formattedAddress || "Patna, Bihar",
+      sellerOrShopName: "Inisha City Service",
+      partnerName: booking.assignedPartner?.name || booking.providerName || "",
+      partnerPhone: booking.assignedPartner?.phone || booking.providerPhone || "",
+      paymentMethod: booking.paymentMethod || "CASH_AFTER_SERVICE",
+      paymentStatus: booking.paymentStatus || "PENDING",
+      orderStatus: booking.status || "PLACED",
+      items: [
+        {
+          description: serviceLabel,
+          subText: [booking.scheduledDate, booking.scheduledTime].filter(Boolean).join(" - ") || undefined,
+          hsnOrSac: "998713",
+          quantity: 1,
+          unitPrice: basePrice,
+          totalPrice: basePrice,
+        },
+        ...(addOnPrice > 0
+          ? [
+              {
+                description: "Selected Service Add-ons / Extras",
+                hsnOrSac: "998713",
+                quantity: 1,
+                unitPrice: addOnPrice,
+                totalPrice: addOnPrice,
+              },
+            ]
+          : []),
+      ],
+      subtotal: basePrice,
+      addOnPrice,
+      discount,
+      taxLabel: "GST (18.0%)",
+      taxAmount,
+      grandTotal: finalAmount,
+    });
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="Invoice-${refId.replace(/[^A-Za-z0-9_-]/g, "_")}.pdf"`
+    );
+    return res.status(200).send(pdfBuffer);
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to build PDF invoice" });
   }
 };

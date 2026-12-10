@@ -41,6 +41,7 @@ import { LocationService } from "../../../src/services/location.service";
 import SafeImage from "../../../src/components/common/SafeImage";
 import { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import { apiClient } from "../../../src/api/apiClient";
+import { downloadInvoicePdf } from "../../../src/utils/invoiceDownload";
 import { io, Socket } from "socket.io-client";
 import {
   sendOrderAcceptedNotification,
@@ -173,6 +174,7 @@ export default function TrackOrderScreen() {
               deliveryFee: o.pricing?.deliveryFee || 0,
               discountAmount: o.pricing?.discount || 0,
               giftWrapFee: o.pricing?.packagingFee || 0,
+              taxAmount: o.pricing?.tax || 0,
               totalAmount: o.pricing?.total || 0,
               status: (o.status as StoreOrderStatus) || "PLACED",
               otp: o.deliveryInfo?.deliveryOtp || "",
@@ -258,6 +260,7 @@ export default function TrackOrderScreen() {
               deliveryFee: match.pricing?.deliveryFee || 0,
               discountAmount: match.pricing?.discount || 0,
               giftWrapFee: match.pricing?.packagingFee || 0,
+              taxAmount: match.pricing?.tax || 0,
               totalAmount: match.pricing?.total || 0,
               status: (match.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
               otp: match.deliveryInfo?.deliveryOtp || "---",
@@ -586,17 +589,18 @@ export default function TrackOrderScreen() {
   };
 
   const handleDownloadInvoice = async () => {
-    try {
-      const itemsText = order.items
-        .map((it) => `- ${it.product.name} x${it.quantity}: ₹${it.product.price * it.quantity}`)
-        .join("\n");
-      const gst = Math.round(order.totalAmount * 0.05);
-      await Share.share({
-        title: `GST Invoice - ${order.orderNumber}`,
-        message: `INISHA CITY SERVICE — GST TAX INVOICE\nOrder No: ${order.orderNumber}\nDate: ${order.placedAt}\nPayment Mode: ${order.paymentMethod}\nDelivery Address: ${order.deliveryAddress}\n\nItems:\n${itemsText}\n\nItem Total: ₹${order.itemTotal}\nDelivery Fee: ₹${order.deliveryFee}\nDiscount: -₹${order.discountAmount}\nIncl. GST (5%): ₹${gst}\nTotal Paid: ₹${order.totalAmount}`,
-      });
-    } catch {
-      Alert.alert("Invoice Ready", `Tax Invoice for #${order.orderNumber} (₹${order.totalAmount}) generated cleanly.`);
+    const ok = await downloadInvoicePdf("ORDER", order.id);
+    if (!ok) {
+      try {
+        const itemsText = order.items
+          .map((it) => `- ${it.product.name} x${it.quantity}: ₹${it.product.price * it.quantity}`)
+          .join("\n");
+        const gst = order.taxAmount ?? Math.round(order.itemTotal * 0.05);
+        await Share.share({
+          title: `GST Invoice - ${order.orderNumber}`,
+          message: `INISHA CITY SERVICE — GST TAX INVOICE\nOrder No: ${order.orderNumber}\nDate: ${order.placedAt}\nPayment Mode: ${order.paymentMethod}\nDelivery Address: ${order.deliveryAddress}\n\nItems:\n${itemsText}\n\nItem Total: ₹${order.itemTotal}\nDelivery Fee: ₹${order.deliveryFee}\nPackaging/Gift Fee: ₹${order.giftWrapFee}\nGST (5%): ₹${gst}\nDiscount: -₹${order.discountAmount}\nTotal Payable: ₹${order.totalAmount}`,
+        });
+      } catch {}
     }
   };
 
@@ -970,9 +974,9 @@ export default function TrackOrderScreen() {
               </View>
             )}
 
-            {order.isGift && (
+            {(order.giftWrapFee > 0 || order.isGift) && (
               <View style={styles.billRow}>
-                <Text style={styles.billLabel}>🎁 Gift Packing</Text>
+                <Text style={styles.billLabel}>Packaging / Gift Fee</Text>
                 <Text style={styles.billValue}>₹{order.giftWrapFee}</Text>
               </View>
             )}
@@ -987,6 +991,11 @@ export default function TrackOrderScreen() {
               >
                 {order.deliveryFee === 0 ? "FREE" : `₹${order.deliveryFee}`}
               </Text>
+            </View>
+
+            <View style={styles.billRow}>
+              <Text style={styles.billLabel}>GST (5%)</Text>
+              <Text style={styles.billValue}>₹{order.taxAmount ?? Math.round(order.itemTotal * 0.05)}</Text>
             </View>
 
             <View style={styles.summaryDivider} />

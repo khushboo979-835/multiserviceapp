@@ -5,9 +5,15 @@ import Order, { IOrder, OrderStatus } from "../models/Order";
 import Shop from "../models/Shop";
 import Product from "../models/Product";
 import Delivery from "../models/Delivery";
+import Coupon from "../models/Coupon";
 import { User } from "../models/User";
 import { dispatchNotification } from "../services/notification.service";
-import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { AuthenticatedRequest, verifyJwtToken } from "../middleware/auth.middleware";
+import {
+  generateTaxInvoicePdf,
+  signInvoiceDownloadToken,
+  verifyInvoiceDownloadToken,
+} from "../utils/pdfInvoice";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { Partner } from "../models/Partner";
 import {
@@ -92,6 +98,10 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       deliveryAddress,
       paymentMethod = "COD",
       orderNotes = "",
+      couponCode = "",
+      isGift = false,
+      giftRecipientName = "",
+      giftMessage = "",
       idempotencyKey: rawBodyKey,
     } = req.body;
 
@@ -342,13 +352,35 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
-    // Calculate delivery and total
+    // Calculate delivery, packaging/gift, coupon discount, 5% GST & final total (Single Source of Truth)
     const freeDeliveryThreshold = shop.deliverySettings?.freeDeliveryThreshold || 499;
     const baseDeliveryFee = shop.deliverySettings?.baseDeliveryFee ?? 25;
     const deliveryFee = subtotal >= freeDeliveryThreshold ? 0 : baseDeliveryFee;
-    const packagingFee = shop.category === "RESTAURANT" ? 15 : 0;
-    const tax = Math.round(subtotal * 0.05); // 5% GST
-    const total = subtotal + deliveryFee + packagingFee + tax;
+    const packagingFee = (shop.category === "RESTAURANT" ? 15 : 0) + (Boolean(isGift) ? 30 : 0);
+
+    let discount = 0;
+    const cleanCoupon = String(couponCode || "").trim().toUpperCase();
+    if (cleanCoupon) {
+      const couponDoc = await Coupon.findOne({ code: cleanCoupon, isActive: true }).lean<any>().catch(() => null);
+      if (couponDoc && (!couponDoc.expiresAt || new Date() <= new Date(couponDoc.expiresAt))) {
+        const minVal = Number(couponDoc.minOrderValue || 0);
+        if (subtotal >= minVal) {
+          if (couponDoc.discountType === "PERCENTAGE") {
+            discount = Math.round((subtotal * Number(couponDoc.discountValue || 0)) / 100);
+            if (couponDoc.maxDiscount) {
+              discount = Math.min(discount, Number(couponDoc.maxDiscount));
+            }
+          } else {
+            discount = Number(couponDoc.discountValue || 0);
+          }
+          discount = Math.max(0, Math.min(discount, subtotal));
+        }
+      }
+    }
+
+    const taxableAmount = Math.max(0, subtotal - discount);
+    const tax = Math.round(taxableAmount * 0.05); // 5% GST
+    const total = Math.max(0, taxableAmount + deliveryFee + packagingFee + tax);
 
     // OTPs will ONLY be generated once Admin assigns a real partner
     const pickupOtp = "";
@@ -411,7 +443,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         deliveryFee,
         packagingFee,
         tax,
-        discount: 0,
+        discount,
         total,
       },
       deliveryAddress: {
@@ -433,7 +465,10 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       paymentStatus: paymentMethod === "COD" ? "PENDING" : paymentMethod === "UPI" ? "UNDER_REVIEW" : "COMPLETED",
       cashCollected: false,
       ...(idempotencyKey ? { idempotencyKey } : {}),
-      orderNotes,
+      orderNotes:
+        Boolean(isGift) && giftRecipientName
+          ? `${orderNotes ? `${orderNotes} | ` : ""}Gift for ${giftRecipientName}${giftMessage ? `: ${giftMessage}` : ""}`
+          : orderNotes,
       estimatedDeliveryTime: "Waiting for shop confirmation",
       statusHistory: [
         {
@@ -1816,5 +1851,227 @@ export const updateOrderTelemetry = async (req: AuthenticatedRequest, res: Respo
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error?.message || "Failed to update order telemetry" });
+  }
+};
+
+/**
+ * POST /api/orders/quote
+ * Exact server-verified pricing preview so Customer Cart matches Checkout/Admin/Rider 1-to-1
+ */
+export const getOrderQuote = async (req: Request, res: Response) => {
+  try {
+    const { shopId = "inisha_official", items, couponCode = "", isGift = false } = req.body || {};
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(200).json({
+        success: true,
+        pricing: { subtotal: 0, deliveryFee: 0, packagingFee: 0, tax: 0, discount: 0, total: 0, freeDeliveryThreshold: 499 },
+      });
+    }
+
+    const isPlatformShopId = (id?: string | null) =>
+      !id || ["inisha_official", "inisha_retail", "default"].includes(String(id));
+
+    const shop = await Shop.findOne({ shopId: String(shopId) }).lean<any>().catch(() => null);
+    const freeDeliveryThreshold = shop?.deliverySettings?.freeDeliveryThreshold ?? 499;
+    const baseDeliveryFee = shop?.deliverySettings?.baseDeliveryFee ?? 25;
+    const shopCategory = shop?.category || "MOBILE_ELECTRONICS";
+
+    let subtotal = 0;
+    for (const item of items) {
+      if (!item?.productId) continue;
+      const prodOr: any[] = [{ id: String(item.productId) }];
+      if (mongoose.Types.ObjectId.isValid(String(item.productId))) {
+        prodOr.push({ _id: String(item.productId) });
+      }
+      const prod = await Product.findOne({ $or: prodOr }).lean<any>().catch(() => null);
+      if (
+        prod &&
+        (!prod.shopId ||
+          String(prod.shopId) === String(shopId) ||
+          (isPlatformShopId(prod.shopId) && isPlatformShopId(String(shopId))))
+      ) {
+        const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+        subtotal += Number(prod.price || 0) * qty;
+      } else if (Number(item.price) > 0) {
+        const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+        subtotal += Number(item.price) * qty;
+      }
+    }
+
+    const deliveryFee = subtotal > 0 && subtotal < freeDeliveryThreshold ? baseDeliveryFee : 0;
+    const packagingFee = (shopCategory === "RESTAURANT" ? 15 : 0) + (Boolean(isGift) ? 30 : 0);
+
+    let discount = 0;
+    const cleanCoupon = String(couponCode || "").trim().toUpperCase();
+    if (cleanCoupon) {
+      const couponDoc = await Coupon.findOne({ code: cleanCoupon, isActive: true }).lean<any>().catch(() => null);
+      if (couponDoc && (!couponDoc.expiresAt || new Date() <= new Date(couponDoc.expiresAt))) {
+        if (subtotal >= Number(couponDoc.minOrderValue || 0)) {
+          if (couponDoc.discountType === "PERCENTAGE") {
+            discount = Math.round((subtotal * Number(couponDoc.discountValue || 0)) / 100);
+            if (couponDoc.maxDiscount) discount = Math.min(discount, Number(couponDoc.maxDiscount));
+          } else {
+            discount = Number(couponDoc.discountValue || 0);
+          }
+          discount = Math.max(0, Math.min(discount, subtotal));
+        }
+      }
+    }
+
+    const taxable = Math.max(0, subtotal - discount);
+    const tax = Math.round(taxable * 0.05);
+    const total = Math.max(0, taxable + deliveryFee + packagingFee + tax);
+
+    return res.status(200).json({
+      success: true,
+      pricing: {
+        subtotal,
+        deliveryFee,
+        packagingFee,
+        tax,
+        discount,
+        total,
+        freeDeliveryThreshold,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to calculate order quote" });
+  }
+};
+
+const isOrderAuthorizedForInvoice = (user: any, order: any): boolean => {
+  if (!user) return false;
+  if (user.role === "ADMIN") return true;
+  const rawUserId = String(user.id || user.userId || user.uid || "");
+  const cleanPhone = String(user.phoneNumber || user.phone || "").replace(/\D/g, "").slice(-10);
+  const orderPhone = String(order.customerPhone || order.deliveryAddress?.phone || "").replace(/\D/g, "").slice(-10);
+  const isOwner =
+    (rawUserId && (order.customerId === rawUserId || String(order.userId) === rawUserId)) ||
+    (cleanPhone && orderPhone === cleanPhone);
+  const isShopOwner = user.role === "SHOP_OWNER" && user.shopId === order.shopId;
+  const isAssignedRider =
+    (rawUserId && (order.assignedPartner?.id === rawUserId || order.deliveryInfo?.partnerId === rawUserId)) ||
+    (user.assignedPartnerId &&
+      (order.assignedPartner?.partnerId === user.assignedPartnerId ||
+        order.deliveryInfo?.partnerId === user.assignedPartnerId));
+  return Boolean(isOwner || isShopOwner || isAssignedRider);
+};
+
+/**
+ * POST /api/orders/:id/invoice-token
+ */
+export const createOrderInvoiceToken = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    }).lean<any>();
+    if (!order) return res.status(404).json({ success: false, message: "Order not found" });
+    if (!isOrderAuthorizedForInvoice(req.user, order)) {
+      return res.status(403).json({ success: false, message: "Forbidden: unauthorized for invoice" });
+    }
+    const refId = String(order.orderId || order._id);
+    const dt = signInvoiceDownloadToken({
+      kind: "ORDER",
+      refId,
+      userId: String(req.user?.id || req.user?.userId || "user"),
+      role: String(req.user?.role || "CUSTOMER"),
+    });
+    const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() || req.protocol || "https";
+    const baseUrl = `${proto}://${req.get("host")}`;
+    return res.status(200).json({
+      success: true,
+      invoiceNumber: `INV-${order.orderNumber || refId}`,
+      downloadUrl: `${baseUrl}/api/orders/${encodeURIComponent(refId)}/invoice.pdf?dt=${encodeURIComponent(dt)}`,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to generate invoice link" });
+  }
+};
+
+/**
+ * GET /api/orders/:id/invoice.pdf
+ */
+export const downloadOrderInvoicePdf = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const order = await Order.findOne({
+      $or: [{ orderId: id }, { orderNumber: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+    }).lean<any>();
+    if (!order) return res.status(404).json({ success: false, message: "Order not found" });
+
+    const candidateIds = [String(order.orderId || ""), String(order.orderNumber || ""), String(order._id || "")].filter(Boolean);
+    const dtParam = String(req.query?.dt || "").trim();
+    const bearerRaw = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+
+    let authorized = false;
+    if (dtParam) {
+      const verified = verifyInvoiceDownloadToken(dtParam, "ORDER", candidateIds);
+      if (verified) authorized = true;
+    }
+    if (!authorized && bearerRaw) {
+      const decoded = verifyJwtToken(bearerRaw);
+      if (decoded) {
+        const mappedUser = {
+          id: String(decoded.userId || decoded.id || (decoded.role === "ADMIN" ? "admin" : "")),
+          userId: String(decoded.userId || decoded.id || ""),
+          role: decoded.sub === "admin" || decoded.iss === "inisha-admin" ? "ADMIN" : String(decoded.role || "CUSTOMER").toUpperCase(),
+          phoneNumber: decoded.phoneNumber || decoded.phone || "",
+          shopId: decoded.shopId || "",
+          assignedPartnerId: decoded.assignedPartnerId || "",
+        };
+        authorized = isOrderAuthorizedForInvoice(mappedUser, order);
+      }
+    }
+    if (!authorized) {
+      return res.status(401).json({ success: false, message: "Unauthorized to download invoice PDF." });
+    }
+
+    const invoiceNum = `INV-${order.orderNumber || order.orderId}`;
+    const addr = order.deliveryAddress
+      ? [order.deliveryAddress.street, order.deliveryAddress.landmark, order.deliveryAddress.city, order.deliveryAddress.pincode]
+          .filter(Boolean)
+          .join(", ")
+      : "Address not available";
+
+    const pdfBuffer = generateTaxInvoicePdf({
+      invoiceNumber: invoiceNum,
+      referenceId: order.orderNumber || order.orderId,
+      kind: "ORDER",
+      issuedAt: order.createdAt || new Date(),
+      customerName: order.customerName || "Customer",
+      customerPhone: order.customerPhone || order.deliveryAddress?.phone || "",
+      customerAddress: addr,
+      sellerOrShopName: order.shopName || "Inisha Retail Partner",
+      partnerName: order.assignedPartner?.name || order.deliveryInfo?.partnerName || "",
+      partnerPhone: order.assignedPartner?.phone || order.deliveryInfo?.partnerPhone || "",
+      paymentMethod: order.paymentMethod || "COD",
+      paymentStatus: order.paymentStatus || "PENDING",
+      orderStatus: order.status || "PLACED",
+      items: (order.items || []).map((it: any) => ({
+        description: it.name || "Store Item",
+        subText: it.variant ? `Variant: ${it.variant}` : undefined,
+        hsnOrSac: "996511",
+        quantity: Number(it.quantity || 1),
+        unitPrice: Number(it.price || 0),
+        totalPrice: Number(it.price || 0) * Number(it.quantity || 1),
+      })),
+      subtotal: Number(order.pricing?.subtotal || 0),
+      discount: Number(order.pricing?.discount || 0),
+      deliveryFee: Number(order.pricing?.deliveryFee || 0),
+      packagingFee: Number(order.pricing?.packagingFee || 0),
+      taxLabel: "GST (5.0%)",
+      taxAmount: Number(order.pricing?.tax || 0),
+      grandTotal: Number(order.pricing?.total || 0),
+    });
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="Invoice-${(order.orderNumber || order.orderId).replace(/[^A-Za-z0-9_-]/g, "_")}.pdf"`
+    );
+    return res.status(200).send(pdfBuffer);
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to build PDF invoice" });
   }
 };

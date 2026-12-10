@@ -537,12 +537,40 @@ export default function ProviderOrdersScreen() {
           </TouchableOpacity>
         </View>
 
+          {activeDelivery.pricing ? (
+            <View style={{ backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 12, padding: 12, marginBottom: 10 }}>
+              <Text style={{ fontSize: 10, fontWeight: "900", color: "#64748b", letterSpacing: 0.8, marginBottom: 6 }}>
+                ORDER BILL SUMMARY (CUSTOMER RECEIPT)
+              </Text>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
+                <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>Items Subtotal</Text>
+                <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>₹{activeDelivery.pricing?.subtotal || 0}</Text>
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
+                <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>Delivery + Packaging + GST</Text>
+                <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>
+                  ₹{(activeDelivery.pricing?.deliveryFee || 0) + (activeDelivery.pricing?.packagingFee || 0) + (activeDelivery.pricing?.tax || 0)}
+                </Text>
+              </View>
+              {Number((activeDelivery.pricing as any)?.discount || 0) > 0 ? (
+                <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
+                  <Text style={{ fontSize: 12, color: "#16a34a", fontWeight: "600" }}>Coupon Discount</Text>
+                  <Text style={{ fontSize: 12, color: "#16a34a", fontWeight: "700" }}>-₹{(activeDelivery.pricing as any)?.discount || 0}</Text>
+                </View>
+              ) : null}
+              <View style={{ flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "#e2e8f0", paddingTop: 6, marginTop: 4 }}>
+                <Text style={{ fontSize: 13, fontWeight: "900", color: "#0f172a" }}>Customer Total Bill</Text>
+                <Text style={{ fontSize: 14, fontWeight: "900", color: "#dc2626" }}>₹{activeDelivery.pricing?.total || 0}</Text>
+              </View>
+            </View>
+          ) : null}
+
         <View style={styles.payoutStrip}>
           <Text style={styles.timeTagText}>
             {isCod ? `Collect Cash: ₹${activeDelivery.pricing?.total || 0}` : "Prepaid UPI Order"}
           </Text>
           <Text style={styles.payoutValue}>
-            Your Fee: ₹
+            Your Payout: +₹
             {Number(
               activeDelivery.riderEarning ??
                 activeDelivery.partnerEarning ??
@@ -728,6 +756,27 @@ export default function ProviderOrdersScreen() {
                 📍 {(activeBooking as any).liveDistanceKm} km away from your GPS
               </Text>
             ) : null}
+          </View>
+        </View>
+
+        {/* Service Bill Breakdown */}
+        <View style={{ backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 12, padding: 12, marginBottom: 10 }}>
+          <Text style={{ fontSize: 10, fontWeight: "900", color: "#64748b", letterSpacing: 0.8, marginBottom: 6 }}>
+            SERVICE BILL BREAKDOWN
+          </Text>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
+            <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>Base Service + Add-ons</Text>
+            <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>
+              ₹{Number(pricing.basePrice || 0) + Number(pricing.addOnPrice || 0)}
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
+            <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>GST (18%)</Text>
+            <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>₹{Number(pricing.tax || 0)}</Text>
+          </View>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "#e2e8f0", paddingTop: 6, marginTop: 4 }}>
+            <Text style={{ fontSize: 13, fontWeight: "900", color: "#0f172a" }}>Customer Total Bill</Text>
+            <Text style={{ fontSize: 14, fontWeight: "900", color: "#dc2626" }}>₹{Number(pricing.finalAmount || 0)}</Text>
           </View>
         </View>
 

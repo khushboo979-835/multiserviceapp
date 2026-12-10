@@ -43,6 +43,7 @@ import { useAuthStore } from "../../../src/store/useAuthStore";
 import { apiClient } from "../../../src/api/apiClient";
 import { StoreOrder } from "../../../src/types";
 import InishaHeader from "../../../src/components/common/InishaHeader";
+import { downloadInvoicePdf } from "../../../src/utils/invoiceDownload";
 import SafeImage from "../../../src/components/common/SafeImage";
 
 const { width } = Dimensions.get("window");
@@ -105,12 +106,13 @@ export default function OrdersScreen() {
             })),
             itemTotal: o.pricing?.subtotal || 0,
             deliveryFee: o.pricing?.deliveryFee || 0,
+            taxAmount: o.pricing?.tax || 0,
             discountAmount: o.pricing?.discount || 0,
             giftWrapFee: o.pricing?.packagingFee || 0,
             totalAmount: o.pricing?.total || 0,
             status: o.status || "AWAITING_APPROVAL",
             otp: o.deliveryInfo?.deliveryOtp || "",
-            isGift: false,
+            isGift: Number(o.pricing?.packagingFee || 0) > 0,
             deliveryAddress:
               typeof o.deliveryAddress === "string"
                 ? o.deliveryAddress
@@ -468,6 +470,17 @@ export default function OrdersScreen() {
                         </TouchableOpacity>
                       )}
 
+                      <TouchableOpacity
+                        style={[styles.cancelOrderBtn, { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" }]}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          downloadInvoicePdf("ORDER", order.id);
+                        }}
+                      >
+                        <Download size={13} color="#2563eb" />
+                        <Text style={[styles.cancelOrderBtnText, { color: "#2563eb" }]}>PDF</Text>
+                      </TouchableOpacity>
+
                       <View style={styles.viewDetailsPill}>
                         <Text style={styles.viewDetailsText}>View Details</Text>
                         <ChevronRight size={14} color="#ffffff" />
@@ -599,6 +612,17 @@ export default function OrdersScreen() {
                           </TouchableOpacity>
                         )}
 
+                        <TouchableOpacity
+                          style={[styles.cancelOrderBtn, { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" }]}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            downloadInvoicePdf("BOOKING", bId);
+                          }}
+                        >
+                          <Download size={13} color="#2563eb" />
+                          <Text style={[styles.cancelOrderBtnText, { color: "#2563eb" }]}>PDF</Text>
+                        </TouchableOpacity>
+
                         <View style={styles.viewDetailsPill}>
                           <Text style={styles.viewDetailsText}>View Details</Text>
                           <ChevronRight size={14} color="#ffffff" />
@@ -721,15 +745,15 @@ export default function OrdersScreen() {
                     </View>
                   )}
                   <View style={styles.invSumRow}>
-                    <Text style={styles.invSumLabel}>CGST (9%)</Text>
+                    <Text style={styles.invSumLabel}>Delivery Fee</Text>
                     <Text style={styles.invSumVal}>
-                      ₹{Math.round(selectedInvoiceOrder.totalAmount * 0.09)}
+                      {selectedInvoiceOrder.deliveryFee === 0 ? "FREE" : `₹${selectedInvoiceOrder.deliveryFee}`}
                     </Text>
                   </View>
                   <View style={styles.invSumRow}>
-                    <Text style={styles.invSumLabel}>SGST (9%)</Text>
+                    <Text style={styles.invSumLabel}>GST (5%)</Text>
                     <Text style={styles.invSumVal}>
-                      ₹{Math.round(selectedInvoiceOrder.totalAmount * 0.09)}
+                      ₹{selectedInvoiceOrder.taxAmount ?? 0}
                     </Text>
                   </View>
                   <View style={[styles.invSumRow, styles.invTotalBorder]}>
@@ -751,8 +775,9 @@ export default function OrdersScreen() {
                 <TouchableOpacity
                   style={styles.invDownloadBtn}
                   onPress={() => {
-                    handleShareInvoice(selectedInvoiceOrder);
+                    const oid = selectedInvoiceOrder.id;
                     setSelectedInvoiceOrder(null);
+                    downloadInvoicePdf("ORDER", oid);
                   }}
                 >
                   <Download size={16} color="#ffffff" />

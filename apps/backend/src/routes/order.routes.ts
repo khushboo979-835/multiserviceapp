@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   createOrder,
+  getOrderQuote,
   getMyOrders,
   getShopOrders,
   getOrderById,
@@ -13,12 +14,15 @@ import {
   shopOrderResponse,
   riderOrderResponse,
   updateOrderTelemetry,
+  createOrderInvoiceToken,
+  downloadOrderInvoicePdf,
 } from "../controllers/order.controller";
 import { requireAuth, requireRole } from "../middleware/auth.middleware";
 
 const router = Router();
 
-// Customer checkout & orders
+// Customer checkout, quote & orders
+router.post("/quote", getOrderQuote);
 router.post("/checkout", requireAuth, createOrder);
 router.post("/", requireAuth, createOrder);
 router.get("/my-orders", requireAuth, getMyOrders);
@@ -26,7 +30,9 @@ router.get("/my-orders", requireAuth, getMyOrders);
 // Shop Orders (Shop Owner or Admin)
 router.get("/shop/:shopId", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), getShopOrders);
 
-// Order lookup & status
+// Order Invoice PDF & lookup & status
+router.post("/:id/invoice-token", requireAuth, createOrderInvoiceToken);
+router.get("/:id/invoice.pdf", downloadOrderInvoicePdf);
 router.get("/:id", requireAuth, getOrderById);
 router.put("/:id/approve", requireAuth, requireRole("ADMIN"), approveOrder);
 router.put("/:id/shop-response", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), shopOrderResponse);

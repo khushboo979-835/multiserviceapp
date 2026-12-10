@@ -21,10 +21,12 @@ import {
   ChevronRight,
   History,
   X,
+  Download,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
 import { io } from "socket.io-client";
 import { haversineKm, estimateEtaMins } from "../utils/geo";
+import { downloadAdminInvoicePdf } from "../utils/invoiceDownload";
 
 interface OrderItem {
   productId: string;
@@ -50,6 +52,7 @@ interface OrderData {
     subtotal: number;
     deliveryFee: number;
     packagingFee: number;
+    discount?: number;
     tax: number;
     total: number;
   };
@@ -612,13 +615,28 @@ export default function MarketplaceOrdersPage() {
                       ID: {selectedOrder.orderId}
                     </span>
                   </div>
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-bold border ${getStatusBadge(
-                      selectedOrder.status
-                    )}`}
-                  >
-                    {selectedOrder.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() =>
+                        downloadAdminInvoicePdf(
+                          "ORDER",
+                          selectedOrder._id || selectedOrder.orderId,
+                          selectedOrder.orderNumber || selectedOrder.orderId
+                        ).catch((err) => alert(err?.message || "Failed to download PDF invoice"))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      PDF Invoice
+                    </button>
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-bold border ${getStatusBadge(
+                        selectedOrder.status
+                      )}`}
+                    >
+                      {selectedOrder.status}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Admin Approval Decision Box */}
@@ -887,19 +905,29 @@ export default function MarketplaceOrdersPage() {
                 <div className="p-3 bg-slate-50 rounded-xl space-y-1 text-xs">
                   <div className="flex justify-between text-slate-600">
                     <span>Subtotal</span>
-                    <span>₹{selectedOrder.pricing?.subtotal}</span>
+                    <span>₹{selectedOrder.pricing?.subtotal || 0}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
                     <span>Delivery Fee</span>
-                    <span>₹{selectedOrder.pricing?.deliveryFee}</span>
+                    <span>₹{selectedOrder.pricing?.deliveryFee || 0}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
-                    <span>Tax & Packaging</span>
-                    <span>₹{(selectedOrder.pricing?.tax || 0) + (selectedOrder.pricing?.packagingFee || 0)}</span>
+                    <span>Packaging / Gift Fee</span>
+                    <span>₹{selectedOrder.pricing?.packagingFee || 0}</span>
                   </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>GST (5%)</span>
+                    <span>₹{selectedOrder.pricing?.tax || 0}</span>
+                  </div>
+                  {Number(selectedOrder.pricing?.discount || 0) > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-semibold">
+                      <span>Coupon Discount</span>
+                      <span>-₹{selectedOrder.pricing?.discount || 0}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-bold text-slate-900 border-t border-slate-200 pt-1 text-sm">
                     <span>Total Amount</span>
-                    <span>₹{selectedOrder.pricing?.total}</span>
+                    <span>₹{selectedOrder.pricing?.total || 0}</span>
                   </div>
                 </div>
 

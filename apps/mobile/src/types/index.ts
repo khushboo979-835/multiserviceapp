@@ -486,6 +486,7 @@ export interface StoreOrder {
   deliveryFee: number;
   discountAmount: number;
   giftWrapFee: number;
+  taxAmount?: number;
   totalAmount: number;
   status: StoreOrderStatus;
   otp: string;

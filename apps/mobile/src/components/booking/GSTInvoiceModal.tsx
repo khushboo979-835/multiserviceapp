@@ -20,6 +20,8 @@ import {
   Building,
 } from "lucide-react-native";
 
+import { downloadInvoicePdf } from "../../utils/invoiceDownload";
+
 interface GSTInvoiceModalProps {
   visible: boolean;
   onClose: () => void;
@@ -33,22 +35,27 @@ export default function GSTInvoiceModal({
 }: GSTInvoiceModalProps) {
   if (!booking) return null;
 
-  const invoiceNumber = `INV-${booking.id.replace("bk_", "")}-2026`;
-  const invoiceDate = new Date(booking.createdAt).toLocaleDateString("en-IN", {
+  const invoiceNumber = `INV-${String((booking as any).bookingId || booking.id).replace("bk_", "")}`;
+  const invoiceDate = new Date(booking.createdAt || Date.now()).toLocaleDateString("en-IN", {
     day: "numeric",
     month: "short",
     year: "numeric",
   });
 
-  const basePrice = booking.pricing?.basePrice || 499;
-  const cgst = Math.round(basePrice * 0.09);
-  const sgst = Math.round(basePrice * 0.09);
-  const convenienceFee = 29;
-  const discount = booking.pricing?.couponDiscount || 0;
-  const totalAmount = basePrice + cgst + sgst + convenienceFee - discount;
+  const basePrice = Number(booking.pricing?.basePrice || 0);
+  const addOnPrice = Number(booking.pricing?.addOnPrice || 0);
+  const totalTax = Number(booking.pricing?.tax || 0);
+  const cgst = Math.floor(totalTax / 2);
+  const sgst = totalTax - cgst;
+  const discount = Number(booking.pricing?.couponDiscount || 0);
+  const totalAmount = Number(
+    booking.pricing?.finalAmount || Math.max(0, basePrice + addOnPrice + totalTax - discount)
+  );
+  const serviceDisplay =
+    (booking as any).serviceTitle || (booking as any).serviceName || "Doorstep Certified Work";
 
   const generateInvoiceText = () => {
-    return `=========================================\n       INISHA CITY SERVICE PVT. LTD.\n  Main Road, Kankarbagh, Patna, Bihar - 800020\n          GSTIN: 10AAACI9876C1Z5\n=========================================\nTAX INVOICE: ${invoiceNumber}\nDATE: ${invoiceDate}\n\nBILLED TO (CUSTOMER):\nName: ${booking.customerName || "Customer"}\nPhone: ${booking.customerPhone || "Verified"}\nAddress: ${booking.selectedAddress?.formattedAddress || "Patna, Bihar"}\n\n-----------------------------------------\nSERVICE DESCRIPTION       SAC      AMOUNT\n-----------------------------------------\nDoorstep Certified Work   998713   ₹${basePrice}\nTaxable Value                      ₹${basePrice}\nCGST (9.0%)                        ₹${cgst}\nSGST / UTGST (9.0%)                ₹${sgst}\nPlatform Convenience Fee           ₹${convenienceFee}\n-----------------------------------------\nTOTAL INVOICE AMOUNT               ₹${totalAmount}\nPAYMENT STATUS: ${booking.paymentStatus || "COMPLETED"}\n=========================================\nThank you for choosing Inisha City Service!`;
+    return `=========================================\n       INISHA CITY SERVICE PVT. LTD.\n  Main Road, Kankarbagh, Patna, Bihar - 800020\n          GSTIN: 10AAACI9876C1Z5\n=========================================\nTAX INVOICE: ${invoiceNumber}\nDATE: ${invoiceDate}\n\nBILLED TO (CUSTOMER):\nName: ${booking.customerName || "Customer"}\nPhone: ${booking.customerPhone || "Verified"}\nAddress: ${booking.selectedAddress?.formattedAddress || "Patna, Bihar"}\n\n-----------------------------------------\nSERVICE DESCRIPTION       SAC      AMOUNT\n-----------------------------------------\n${serviceDisplay}   998713   ₹${basePrice}${addOnPrice > 0 ? `\nSelected Add-ons                   ₹${addOnPrice}` : ""}\nTaxable Value                      ₹${basePrice + addOnPrice}\nCGST (9.0%)                        ₹${cgst}\nSGST / UTGST (9.0%)                ₹${sgst}${discount > 0 ? `\nDiscount                          -₹${discount}` : ""}\n-----------------------------------------\nTOTAL INVOICE AMOUNT               ₹${totalAmount}\nPAYMENT STATUS: ${booking.paymentStatus || "PENDING"}\n=========================================\nThank you for choosing Inisha City Service!`;
   };
 
   const handleShare = async () => {
@@ -61,16 +68,16 @@ export default function GSTInvoiceModal({
   };
 
   const handleDownload = async () => {
-    try {
-      await Share.share({
-        title: `Download GST Invoice #${invoiceNumber}`,
-        message: generateInvoiceText(),
-      });
-      Alert.alert(
-        "Invoice Exported 📄",
-        `Tax Invoice #${invoiceNumber} is ready! You can save as PDF, print, or share via Drive/WhatsApp.`
-      );
-    } catch {}
+    const targetId = String((booking as any).bookingId || booking.id || "");
+    const ok = await downloadInvoicePdf("BOOKING", targetId);
+    if (!ok) {
+      try {
+        await Share.share({
+          title: `GST Invoice #${invoiceNumber}`,
+          message: generateInvoiceText(),
+        });
+      } catch {}
+    }
   };
 
   return (
@@ -132,8 +139,8 @@ export default function GSTInvoiceModal({
 
               <View style={styles.tableRow}>
                 <View style={{ flex: 2 }}>
-                  <Text style={styles.itemTitle}>Doorstep Certified Service</Text>
-                  <Text style={styles.itemSub}>Booking ID: #{booking.id}</Text>
+                  <Text style={styles.itemTitle}>{serviceDisplay}</Text>
+                  <Text style={styles.itemSub}>Booking ID: #{String((booking as any).bookingId || booking.id)}</Text>
                 </View>
                 <Text style={[styles.itemText, { flex: 1, textAlign: "center" }]}>998713</Text>
                 <Text style={[styles.itemText, { flex: 1, textAlign: "right", fontWeight: "700" }]}>
@@ -144,9 +151,15 @@ export default function GSTInvoiceModal({
               {/* Tax Calculations */}
               <View style={styles.divider} />
               <View style={styles.calcRow}>
-                <Text style={styles.calcLabel}>Taxable Base Value</Text>
+                <Text style={styles.calcLabel}>Service Base Charge</Text>
                 <Text style={styles.calcVal}>₹{basePrice}</Text>
               </View>
+              {addOnPrice > 0 && (
+                <View style={styles.calcRow}>
+                  <Text style={styles.calcLabel}>Selected Add-ons</Text>
+                  <Text style={styles.calcVal}>+₹{addOnPrice}</Text>
+                </View>
+              )}
               <View style={styles.calcRow}>
                 <Text style={styles.calcLabel}>CGST (9.0%)</Text>
                 <Text style={styles.calcVal}>₹{cgst}</Text>
@@ -154,10 +167,6 @@ export default function GSTInvoiceModal({
               <View style={styles.calcRow}>
                 <Text style={styles.calcLabel}>SGST / UTGST (9.0%)</Text>
                 <Text style={styles.calcVal}>₹{sgst}</Text>
-              </View>
-              <View style={styles.calcRow}>
-                <Text style={styles.calcLabel}>Platform Convenience Fee</Text>
-                <Text style={styles.calcVal}>₹{convenienceFee}</Text>
               </View>
               {discount > 0 && (
                 <View style={styles.calcRow}>

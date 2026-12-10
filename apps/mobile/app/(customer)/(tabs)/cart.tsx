@@ -70,6 +70,7 @@ export default function CartScreen() {
     getDiscount,
     getGiftWrapFee,
     getDeliveryFee,
+    getTax,
     getFinalTotal,
   } = useCartStore();
 
@@ -84,6 +85,14 @@ export default function CartScreen() {
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "COD" | "WALLET">("UPI");
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [serverQuote, setServerQuote] = useState<{
+    subtotal: number;
+    deliveryFee: number;
+    packagingFee: number;
+    tax: number;
+    discount: number;
+    total: number;
+  } | null>(null);
 
   // Reset idempotency key whenever cart contents change
   useEffect(() => {
@@ -156,11 +165,44 @@ export default function CartScreen() {
     }, [syncSavedCartAddress])
   );
 
-  const subtotal = getSubtotal();
-  const discount = getDiscount();
-  const giftWrapFee = getGiftWrapFee();
-  const deliveryFee = getDeliveryFee();
-  const finalTotal = getFinalTotal();
+  const localSubtotal = getSubtotal();
+  const localDiscount = getDiscount();
+  const localGiftWrapFee = getGiftWrapFee();
+  const localDeliveryFee = getDeliveryFee();
+  const localTax = getTax();
+  const localTotal = getFinalTotal();
+
+  useEffect(() => {
+    if (items.length === 0) {
+      setServerQuote(null);
+      return;
+    }
+    let cancelled = false;
+    const shopId = useCartStore.getState().currentShopId || (items[0]?.product as any)?.shopId || "inisha_official";
+    apiClient
+      .post("/orders/quote", {
+        shopId,
+        items: items.map((i) => ({ productId: i.product.id, price: i.product.price, quantity: i.quantity })),
+        couponCode: appliedCoupon?.code || "",
+        isGift,
+      })
+      .then((res) => {
+        if (!cancelled && res.data?.success && res.data.pricing) {
+          setServerQuote(res.data.pricing);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [items, appliedCoupon?.code, isGift]);
+
+  const subtotal = serverQuote ? serverQuote.subtotal : localSubtotal;
+  const discount = serverQuote ? serverQuote.discount : localDiscount;
+  const packagingAndGiftFee = serverQuote ? serverQuote.packagingFee : localGiftWrapFee;
+  const deliveryFee = serverQuote ? serverQuote.deliveryFee : localDeliveryFee;
+  const taxAmount = serverQuote ? serverQuote.tax : localTax;
+  const finalTotal = serverQuote ? serverQuote.total : localTotal;
 
   const handleApplyCoupon = async (codeToApply?: string) => {
     const code = (codeToApply || couponInput).trim().toUpperCase();
@@ -291,6 +333,10 @@ export default function CartScreen() {
                 phone: user.phoneNumber,
               },
               paymentMethod: paymentMethod === "COD" ? "COD" : paymentMethod === "WALLET" ? "WALLET" : "UPI",
+              couponCode: appliedCoupon?.code || "",
+              isGift,
+              giftRecipientName: isGift ? giftRecipientName : "",
+              giftMessage: isGift ? giftMessage : "",
             },
             { timeout: 20000, headers: { "X-Idempotency-Key": idempotencyKey } }
           );
@@ -667,10 +713,10 @@ export default function CartScreen() {
             </Text>
           </View>
 
-          {isGift && (
+          {packagingAndGiftFee > 0 && (
             <View style={styles.billRow}>
-              <Text style={styles.billLabel}>🎁 Gift Packaging & Card</Text>
-              <Text style={styles.billValue}>₹{giftWrapFee}</Text>
+              <Text style={styles.billLabel}>{isGift ? "🎁 Gift & Packaging Fee" : "Packaging Fee"}</Text>
+              <Text style={styles.billValue}>₹{packagingAndGiftFee}</Text>
             </View>
           )}
 
@@ -680,6 +726,11 @@ export default function CartScreen() {
               <Text style={[styles.billValue, { color: "#16a34a" }]}>-₹{discount}</Text>
             </View>
           )}
+
+          <View style={styles.billRow}>
+            <Text style={styles.billLabel}>GST (5%)</Text>
+            <Text style={styles.billValue}>₹{taxAmount}</Text>
+          </View>
 
           <View style={styles.billDivider} />
 

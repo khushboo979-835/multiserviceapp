@@ -62,6 +62,7 @@ export default function DynamicFormBuilder({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [gpsLoading, setGpsLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"CASH_AFTER_SERVICE" | "UPI">("CASH_AFTER_SERVICE");
+  const [addOnSum, setAddOnSum] = useState(0);
   const geocodeSequenceRef = useRef<Record<string, number>>({});
 
   // Pre-fill date, time, contact phone, and selected address when form opens or location changes
@@ -146,7 +147,10 @@ export default function DynamicFormBuilder({
       }
     });
 
-    onPriceChange(basePrice + priceModifierSum);
+    setAddOnSum(priceModifierSum);
+    const serviceSubtotal = Math.round(basePrice + priceModifierSum);
+    const serviceTax = Math.round(serviceSubtotal * 0.18);
+    onPriceChange(serviceSubtotal + serviceTax);
   }, [formValues, formConfig?.fields, basePrice, onPriceChange]);
 
   const handleInputChange = (fieldId: string, value: any) => {
@@ -681,6 +685,46 @@ export default function DynamicFormBuilder({
             </View>
             <Text style={styles.paymentOptionSubtitle}>Pay cash or scan QR after doorstep service is completed</Text>
           </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Transparent Price & 18% GST Breakdown (matches backend booking.pricing 1-to-1) */}
+      <View
+        style={{
+          backgroundColor: "#f8fafc",
+          borderWidth: 1,
+          borderColor: "#e2e8f0",
+          borderRadius: 16,
+          padding: 14,
+          marginBottom: 14,
+          gap: 6,
+        }}
+      >
+        <Text style={{ fontSize: 12, fontWeight: "800", color: "#0f172a", marginBottom: 2 }}>
+          Booking Bill Summary
+        </Text>
+        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>Service Base Charge</Text>
+          <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>₹{Math.round(basePrice)}</Text>
+        </View>
+        {addOnSum > 0 && (
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>Selected Add-ons</Text>
+            <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>+₹{Math.round(addOnSum)}</Text>
+          </View>
+        )}
+        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text style={{ fontSize: 12, color: "#475569", fontWeight: "600" }}>GST (18%)</Text>
+          <Text style={{ fontSize: 12, color: "#0f172a", fontWeight: "700" }}>
+            ₹{Math.round(Math.round(basePrice + addOnSum) * 0.18)}
+          </Text>
+        </View>
+        <View style={{ height: 1, backgroundColor: "#e2e8f0", marginVertical: 4 }} />
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text style={{ fontSize: 13, color: "#0f172a", fontWeight: "900" }}>Total Payable</Text>
+          <Text style={{ fontSize: 15, color: "#dc2626", fontWeight: "900" }}>
+            ₹{Math.round(basePrice + addOnSum) + Math.round(Math.round(basePrice + addOnSum) * 0.18)}
+          </Text>
         </View>
       </View>
 

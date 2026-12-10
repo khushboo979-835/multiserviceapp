@@ -50,6 +50,7 @@ import Order from "../src/models/Order";
 import { CategoryModel } from "../src/models/Category";
 import Shop from "../src/models/Shop";
 import Product from "../src/models/Product";
+import Coupon from "../src/models/Coupon";
 import { Notification } from "../src/models/Notification";
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
@@ -670,7 +671,107 @@ async function runPhase3Tests() {
     assert.ok(newOrderNotif, "NEW_ORDER Admin notification must be persisted");
     console.log("  ✓ Test 8 passed (official catalog checkout provisions inisha_official & notifies Admin)");
 
-    console.log("\n[Phase3 E2E] ALL 8 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 9: Pricing quote 1-to-1 checkout parity + Customer & Admin PDF Invoices
+    // =========================================================================
+    await Coupon.create({
+      code: "SAVE50",
+      discountType: "FLAT",
+      discountValue: 50,
+      minOrderValue: 200,
+      description: "Test Flat 50 Off",
+      isActive: true,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    const quoteRes = await api.post(
+      "/orders/quote",
+      {
+        shopId: "inisha_official",
+        items: [{ productId: "prod_air_fryer_test", quantity: 1 }],
+        couponCode: "SAVE50",
+        isGift: true,
+      },
+      custHdr
+    );
+    assert.equal(quoteRes.status, 200, JSON.stringify(quoteRes.data));
+    assert.equal(quoteRes.data.pricing.subtotal, 3199);
+    assert.equal(quoteRes.data.pricing.discount, 50);
+    assert.equal(quoteRes.data.pricing.packagingFee, 30);
+
+    const quotedOrderRes = await api.post(
+      "/orders/checkout",
+      {
+        shopId: "inisha_official",
+        items: [{ productId: "prod_air_fryer_test", quantity: 1 }],
+        couponCode: "SAVE50",
+        isGift: true,
+        deliveryAddress: {
+          street: "Moti Tola, Sultanganj",
+          city: "Bhagalpur",
+          coordinates: [86.737, 25.241],
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(quotedOrderRes.status, 201, JSON.stringify(quotedOrderRes.data));
+    assert.equal(quotedOrderRes.data.order.pricing.subtotal, quoteRes.data.pricing.subtotal);
+    assert.equal(quotedOrderRes.data.order.pricing.discount, quoteRes.data.pricing.discount);
+    assert.equal(quotedOrderRes.data.order.pricing.deliveryFee, quoteRes.data.pricing.deliveryFee);
+    assert.equal(quotedOrderRes.data.order.pricing.packagingFee, quoteRes.data.pricing.packagingFee);
+    assert.equal(quotedOrderRes.data.order.pricing.tax, quoteRes.data.pricing.tax);
+    assert.equal(quotedOrderRes.data.order.pricing.total, quoteRes.data.pricing.total);
+
+    const qOrderId = quotedOrderRes.data.order.orderId;
+    const qOrderNum = quotedOrderRes.data.order.orderNumber;
+    const qTotal = quotedOrderRes.data.order.pricing.total;
+
+    // Non-owner partner must be rejected from minting invoice download token
+    const forbiddenTok = await api.post(`/orders/${qOrderId}/invoice-token`, {}, techHdr);
+    assert.equal(forbiddenTok.status, 403);
+
+    // Customer mints short-lived PDF download URL and fetches PDF binary
+    const custOrdTok = await api.post(`/orders/${qOrderId}/invoice-token`, {}, custHdr);
+    assert.equal(custOrdTok.status, 200, JSON.stringify(custOrdTok.data));
+    assert.ok(custOrdTok.data.downloadUrl);
+
+    const ordPdfRes = await axios.get(custOrdTok.data.downloadUrl, {
+      responseType: "arraybuffer",
+      validateStatus: () => true,
+    });
+    assert.equal(ordPdfRes.status, 200);
+    assert.match(String(ordPdfRes.headers["content-type"] || ""), /application\/pdf/i);
+    const ordPdfStr = Buffer.from(ordPdfRes.data).toString("latin1");
+    assert.ok(ordPdfStr.startsWith("%PDF-1.4"), "Order invoice must be a valid %PDF-1.4 document");
+    assert.ok(ordPdfStr.includes(qOrderNum), "Order invoice PDF must include order number");
+    assert.ok(ordPdfStr.includes(`Rs. ${Number(qTotal).toLocaleString("en-IN")}`), `Order invoice PDF must include exact Rs. ${qTotal}`);
+
+    // Admin fetches Booking PDF directly via Bearer token
+    const adminBkPdfRes = await api.get(`/bookings/${bookingId}/invoice.pdf`, {
+      ...adminHdr,
+      responseType: "arraybuffer",
+    });
+    assert.equal(adminBkPdfRes.status, 200);
+    assert.match(String(adminBkPdfRes.headers["content-type"] || ""), /application\/pdf/i);
+    const bkPdfStr = Buffer.from(adminBkPdfRes.data).toString("latin1");
+    assert.ok(bkPdfStr.startsWith("%PDF-1.4"), "Booking invoice must be a valid %PDF-1.4 document");
+    assert.ok(bkPdfStr.includes(bookingId), "Booking invoice PDF must include bookingId");
+
+    // Customer mints Booking PDF URL and fetches PDF
+    const custBkTok = await api.post(`/bookings/${bookingId}/invoice-token`, {}, custHdr);
+    assert.equal(custBkTok.status, 200, JSON.stringify(custBkTok.data));
+    assert.ok(custBkTok.data.downloadUrl);
+    const custBkPdfRes = await axios.get(custBkTok.data.downloadUrl, {
+      responseType: "arraybuffer",
+      validateStatus: () => true,
+    });
+    assert.equal(custBkPdfRes.status, 200);
+    assert.ok(Buffer.from(custBkPdfRes.data).toString("latin1").startsWith("%PDF-1.4"));
+    console.log("  ✓ Test 9 passed (Order Quote/Checkout 1:1 parity + Order & Booking PDF Invoices)");
+
+    console.log("\n[Phase3 E2E] ALL 9 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

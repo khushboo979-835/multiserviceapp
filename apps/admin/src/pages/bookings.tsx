@@ -23,10 +23,12 @@ import {
   Send,
   CreditCard,
   History,
+  Download,
 } from "lucide-react";
 import { apiClient } from "../api/apiClient";
 import { io } from "socket.io-client";
 import { haversineKm, estimateEtaMins } from "../utils/geo";
+import { downloadAdminInvoicePdf } from "../utils/invoiceDownload";
 
 function formatReadableCategory(raw?: string): string {
   if (!raw) return "Home Service";
@@ -64,6 +66,14 @@ interface BookingItem {
   amount: number;
   convenienceFee: number;
   discount?: number;
+  pricing?: {
+    basePrice?: number;
+    addOnPrice?: number;
+    tax?: number;
+    finalAmount?: number;
+    providerEarnings?: number;
+    commission?: number;
+  };
   paymentMethod?: string;
   paymentStatus?: string;
   status: string;
@@ -161,9 +171,10 @@ export default function BookingsManagementPage() {
               partnerName: b.assignedPartner?.name || b.providerName || b.partnerName || null,
               partnerPhone: b.assignedPartner?.phone || b.providerPhone || b.partnerPhone || null,
               partnerId: b.assignedPartner?.id || b.providerId || b.partnerId || null,
-              amount: Number(b.amount ?? b.pricing?.finalAmount ?? 0),
+              amount: Number(b.pricing?.finalAmount ?? b.amount ?? 0),
               convenienceFee: Number(b.convenienceFee ?? b.pricing?.convenienceFee ?? 0),
               discount: Number(b.discount || 0),
+              pricing: b.pricing || undefined,
               paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
               paymentStatus: b.paymentStatus || "PENDING",
               status: (b.status || "PLACED").toUpperCase(),
@@ -768,12 +779,27 @@ export default function BookingsManagementPage() {
                   {selectedBooking.serviceTitle}
                 </h3>
               </div>
-              <button
-                onClick={() => setSelectedBooking(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
-              >
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() =>
+                    downloadAdminInvoicePdf(
+                      "BOOKING",
+                      selectedBooking.id,
+                      selectedBooking.bookingId
+                    ).catch((err) => alert(err?.message || "Failed to download PDF invoice"))
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+                >
+                  <Download size={14} />
+                  PDF Invoice
+                </button>
+                <button
+                  onClick={() => setSelectedBooking(null)}
+                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
             {/* Admin Approval Decision Box */}
@@ -878,15 +904,29 @@ export default function BookingsManagementPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600 font-sans">Base Service Charge:</span>
-                <span>₹{Math.max(0, selectedBooking.amount - (selectedBooking.convenienceFee ?? 0))}</span>
+                <span>
+                  ₹{selectedBooking.pricing?.basePrice ?? Math.max(0, selectedBooking.amount - Number(selectedBooking.pricing?.tax ?? selectedBooking.convenienceFee ?? 0))}
+                </span>
               </div>
+              {Number(selectedBooking.pricing?.addOnPrice || 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-slate-600 font-sans">Add-on Services:</span>
+                  <span>₹{selectedBooking.pricing?.addOnPrice || 0}</span>
+                </div>
+              )}
               <div className="flex justify-between">
-                <span className="text-slate-600 font-sans">Platform & Convenience Fee:</span>
-                <span>₹{selectedBooking.convenienceFee ?? 0}</span>
+                <span className="text-slate-600 font-sans">GST (18%):</span>
+                <span>₹{selectedBooking.pricing?.tax ?? 0}</span>
               </div>
+              {selectedBooking.pricing?.providerEarnings != null && (
+                <div className="flex justify-between text-emerald-700">
+                  <span className="font-sans">Technician Payout / Commission:</span>
+                  <span>₹{selectedBooking.pricing.providerEarnings} / ₹{selectedBooking.pricing.commission ?? 0}</span>
+                </div>
+              )}
               <div className="border-t border-slate-200 pt-1.5 flex justify-between font-black text-sm text-slate-900 font-sans">
                 <span>Total Amount:</span>
-                <span className="text-red-600 font-mono">₹{selectedBooking.amount}</span>
+                <span className="text-red-600 font-mono">₹{selectedBooking.pricing?.finalAmount ?? selectedBooking.amount}</span>
               </div>
               <div className="flex justify-between text-[11px] pt-1">
                 <span className="text-slate-500 font-sans">Payment Method / Status:</span>

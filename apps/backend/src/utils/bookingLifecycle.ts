@@ -168,13 +168,18 @@ export const resolveServiceAndPricing = async (params: {
 }): Promise<CatalogPricingResolution | null> => {
   const { categoryId, subcategoryId, serviceId, serviceName, serviceTitle, formValues = {} } = params;
 
+  const rawInputName = String(serviceName || serviceTitle || "").trim();
+  const baseServiceNameOnly = rawInputName.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const candidateNames = Array.from(new Set([rawInputName, baseServiceNameOnly].filter(Boolean)));
+
   const candidateService = await Service.findOne({
     isActive: true,
     $or: [
       ...(serviceId ? [{ serviceId }, ...(serviceId.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: serviceId }] : [])] : []),
       ...(subcategoryId ? [{ serviceId: subcategoryId }] : []),
-      ...(serviceName ? [{ serviceName: new RegExp(`^${String(serviceName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }] : []),
-      ...(serviceTitle ? [{ serviceName: new RegExp(`^${String(serviceTitle).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }] : []),
+      ...candidateNames.map((n) => ({
+        serviceName: new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+      })),
     ].filter(Boolean),
   })
     .lean<any>()
@@ -185,7 +190,7 @@ export const resolveServiceAndPricing = async (params: {
     const tax = Math.round(basePrice * 0.18);
     const commission = Math.round(basePrice * 0.15);
     return {
-      serviceTitle: candidateService.serviceName,
+      serviceTitle: rawInputName || candidateService.serviceName,
       categoryName: candidateService.category || candidateService.subCategory || "Home Services",
       categorySlug: String(candidateService.category || "services").toLowerCase().replace(/\s+/g, "-"),
       basePrice,
@@ -207,10 +212,9 @@ export const resolveServiceAndPricing = async (params: {
     catConditions.push({ "subcategories.id": subcategoryId });
     catConditions.push({ "subcategories.slug": subcategoryId });
   }
-  if (serviceName || serviceTitle) {
-    const nameStr = String(serviceName || serviceTitle).trim();
-    catConditions.push({ name: new RegExp(nameStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") });
-    catConditions.push({ "subcategories.name": new RegExp(nameStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") });
+  for (const n of candidateNames) {
+    catConditions.push({ name: new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") });
+    catConditions.push({ "subcategories.name": new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") });
   }
 
   const categoryDoc =
@@ -222,10 +226,11 @@ export const resolveServiceAndPricing = async (params: {
     const subs: any[] = Array.isArray(categoryDoc.subcategories) ? categoryDoc.subcategories : [];
     const matchedSub =
       subs.find((s) => s.id === subcategoryId || s.slug === subcategoryId) ||
-      subs.find(
-        (s) =>
-          (serviceName && s.name?.toLowerCase() === serviceName.toLowerCase()) ||
-          (serviceTitle && s.name?.toLowerCase() === serviceTitle.toLowerCase())
+      subs.find((s) =>
+        candidateNames.some((n) => s.name?.toLowerCase() === n.toLowerCase())
+      ) ||
+      subs.find((s) =>
+        candidateNames.some((n) => s.name?.toLowerCase().includes(n.toLowerCase()) || n.toLowerCase().includes(s.name?.toLowerCase() || ""))
       ) ||
       subs[0];
 

@@ -14,6 +14,7 @@ import { ArrowLeft, Phone, MessageSquare, ShieldCheck, Star, CheckCircle2, Bike,
 import { LocationService } from "../../../src/services/location.service";
 import PaymentModal from "../../../src/components/payment/PaymentModal";
 import { apiClient } from "../../../src/api/apiClient";
+import { downloadInvoicePdf } from "../../../src/utils/invoiceDownload";
 import {
   sendProviderAssignedNotification,
   sendProviderArrivedNotification,
@@ -740,14 +741,18 @@ export default function TrackBookingScreen() {
           <View style={{ gap: 10, marginTop: 18 }}>
             <TouchableOpacity
               onPress={async () => {
-                const svc = (activeBooking as any).serviceTitle || (activeBooking as any).serviceName || "Doorstep Service";
-                const amt = activeBooking.pricing?.finalAmount ?? 0;
-                try {
-                  await Share.share({
-                    title: `GST Service Invoice - #${String(activeBooking.id).slice(-6)}`,
-                    message: `INISHA CITY SERVICE — SERVICE TAX INVOICE\nBooking ID: #${activeBooking.id}\nService: ${svc}\nSlot: ${activeBooking.scheduledDate || "Today"} • ${activeBooking.scheduledTime || "Flexible"}\nStatus: ${activeBooking.status}\nAmount: ₹${amt}`,
-                  });
-                } catch {}
+                const targetId = String((activeBooking as any).bookingId || activeBooking.id || "");
+                const ok = await downloadInvoicePdf("BOOKING", targetId);
+                if (!ok) {
+                  const svc = (activeBooking as any).serviceTitle || (activeBooking as any).serviceName || "Doorstep Service";
+                  const amt = activeBooking.pricing?.finalAmount ?? 0;
+                  try {
+                    await Share.share({
+                      title: `GST Service Invoice - #${String(activeBooking.id).slice(-6)}`,
+                      message: `INISHA CITY SERVICE — SERVICE TAX INVOICE\nBooking ID: #${activeBooking.id}\nService: ${svc}\nSlot: ${activeBooking.scheduledDate || "Today"} • ${activeBooking.scheduledTime || "Flexible"}\nStatus: ${activeBooking.status}\nAmount: ₹${amt}`,
+                    });
+                  } catch {}
+                }
               }}
               style={{
                 flexDirection: "row",
@@ -763,7 +768,7 @@ export default function TrackBookingScreen() {
             >
               <Download size={16} color="#0f172a" />
               <Text style={{ fontSize: 13, fontWeight: "800", color: "#0f172a" }}>
-                Download GST Invoice
+                Download GST Invoice PDF
               </Text>
             </TouchableOpacity>
 

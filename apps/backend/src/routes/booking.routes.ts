@@ -13,6 +13,8 @@ import {
   partnerResponse,
   approveBooking,
   cancelBooking,
+  createBookingInvoiceToken,
+  downloadBookingInvoicePdf,
 } from "../controllers/booking.controller";
 import { requireAuth, requireRole } from "../middleware/auth.middleware";
 
@@ -23,6 +25,8 @@ router.post("/repair", requireAuth, createRepairBooking);
 router.get("/my-bookings", requireAuth, getMyBookings);
 router.get("/admin/all", requireAuth, requireRole("ADMIN"), getAllBookings);
 router.get("/all", requireAuth, requireRole("ADMIN"), getAllBookings);
+router.post("/:id/invoice-token", requireAuth, createBookingInvoiceToken);
+router.get("/:id/invoice.pdf", downloadBookingInvoicePdf);
 router.get("/:id", requireAuth, getBookingById);
 router.post(
   "/:id/telemetry",

@@ -38,6 +38,7 @@ interface CartStore {
   getDiscount: () => number;
   getGiftWrapFee: () => number;
   getDeliveryFee: () => number;
+  getTax: () => number;
   getFinalTotal: () => number;
 }
 
@@ -185,7 +186,14 @@ export const useCartStore = create<CartStore>((set, get) => ({
   getDeliveryFee: () => {
     const subtotal = get().getSubtotal();
     if (subtotal === 0) return 0;
-    return subtotal >= 299 ? 0 : 25;
+    return subtotal >= 499 ? 0 : 25;
+  },
+
+  getTax: () => {
+    const subtotal = get().getSubtotal();
+    const discount = get().getDiscount();
+    const taxable = Math.max(0, subtotal - discount);
+    return Math.round(taxable * 0.05);
   },
 
   getFinalTotal: () => {
@@ -193,7 +201,8 @@ export const useCartStore = create<CartStore>((set, get) => ({
     const discount = get().getDiscount();
     const giftFee = get().getGiftWrapFee();
     const delivery = get().getDeliveryFee();
-    return Math.max(0, subtotal - discount + giftFee + delivery);
+    const tax = get().getTax();
+    return Math.max(0, subtotal - discount + giftFee + delivery + tax);
   },
 
   placeOrder: (deliveryAddress: string, paymentMethod: string, backendOrder?: any) => {
@@ -206,6 +215,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
     const discount = backendOrder.pricing?.discount ?? state.getDiscount();
     const giftWrap = backendOrder.pricing?.packagingFee ?? state.getGiftWrapFee();
     const delivery = backendOrder.pricing?.deliveryFee ?? state.getDeliveryFee();
+    const tax = backendOrder.pricing?.tax ?? state.getTax();
     const total = backendOrder.pricing?.total ?? state.getFinalTotal();
 
     const newOrder: StoreOrder = {
@@ -218,6 +228,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
       deliveryFee: delivery,
       discountAmount: discount,
       giftWrapFee: giftWrap,
+      taxAmount: tax,
       totalAmount: total,
       status: (backendOrder.status as StoreOrderStatus) || "PLACED",
       otp: backendOrder.deliveryInfo?.deliveryOtp || "",

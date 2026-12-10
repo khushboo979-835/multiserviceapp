@@ -25,6 +25,25 @@ export const PaymentService = {
   COMPANY_UPI_ID: "9507860048@ybl",
   MERCHANT_NAME: "Inisha",
   BANK_NAME: "Punjab National Bank",
+  SUPPORT_CONTACT: "+91 95078 60048",
+  SUPPORT_EMAIL: "support@inishacityservice.com",
+
+  async fetchPublicConfig() {
+    try {
+      const res = await apiClient.get("/payment/config", { timeout: 8000 });
+      const cfg = res.data?.config;
+      if (cfg) {
+        if (cfg.companyUpiId) this.COMPANY_UPI_ID = cfg.companyUpiId;
+        if (cfg.merchantName) this.MERCHANT_NAME = cfg.merchantName;
+        if (cfg.bankName) this.BANK_NAME = cfg.bankName;
+        if (cfg.supportContact) this.SUPPORT_CONTACT = cfg.supportContact;
+        if (cfg.supportEmail) this.SUPPORT_EMAIL = cfg.supportEmail;
+      }
+      return cfg || null;
+    } catch {
+      return null;
+    }
+  },
 
   /**
    * Generate standard NPCI UPI Deep Link Intent

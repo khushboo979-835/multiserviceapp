@@ -33,15 +33,6 @@ import {
   Tag,
   Package,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  onSnapshot,
-  doc,
-  setDoc,
-  deleteDoc,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import apiClient from "../api/apiClient";
 import ImageUploadPicker from "../components/ImageUploadPicker";
 
@@ -342,9 +333,9 @@ export default function AdminCategoriesAndServices() {
     },
   ];
 
-  const [services, setServices] = useState<ServiceCategory[]>(defaultServices);
-  const [selectedService, setSelectedService] = useState<ServiceCategory | null>(defaultServices[0]);
-  const [editingPrice, setEditingPrice] = useState<number>(defaultServices[0].basePrice);
+  const [services, setServices] = useState<ServiceCategory[]>([]);
+  const [selectedService, setSelectedService] = useState<ServiceCategory | null>(null);
+  const [editingPrice, setEditingPrice] = useState<number>(0);
 
   // Modals state
   const [newServiceModalOpen, setNewServiceModalOpen] = useState(false);
@@ -363,8 +354,8 @@ export default function AdminCategoriesAndServices() {
   const [newFieldType, setNewFieldType] = useState("TEXT");
   const [newFieldRequired, setNewFieldRequired] = useState(true);
 
-  // Store Products state
-  const [storeProducts, setStoreProducts] = useState<StoreProduct[]>(defaultStoreProducts);
+  // Store Products state (loaded live from MongoDB)
+  const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
 
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editProductModalOpen, setEditProductModalOpen] = useState(false);
@@ -379,38 +370,13 @@ export default function AdminCategoriesAndServices() {
     imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
   });
 
-  // Sync with Backend MongoDB & localStorage on mount
+  // Load Live Backend Data directly from MongoDB (no localStorage/dummy fallback)
   useEffect(() => {
-    // 1. Instantly load from localStorage for zero flash
-    if (typeof window !== "undefined") {
-      try {
-        const cachedServices = localStorage.getItem("inisha_admin_services");
-        if (cachedServices) {
-          const parsed = JSON.parse(cachedServices);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setServices(parsed);
-            setSelectedService(parsed[0]);
-            setEditingPrice(parsed[0].basePrice);
-          }
-        }
-        const cachedProds = localStorage.getItem("inisha_admin_products");
-        if (cachedProds) {
-          const parsedP = JSON.parse(cachedProds);
-          if (Array.isArray(parsedP) && parsedP.length > 0) {
-            setStoreProducts(parsedP);
-          }
-        }
-      } catch (err) {
-        console.warn("Local storage cache read error:", err);
-      }
-    }
-
-    // 2. Fetch Live from Backend REST API (MongoDB)
     const loadLiveBackendData = async () => {
       try {
         const resCat = await apiClient.get("/categories");
         const apiCats = resCat.data?.categories || resCat.data;
-        if (Array.isArray(apiCats) && apiCats.length > 0) {
+        if (Array.isArray(apiCats)) {
           const formatted: ServiceCategory[] = apiCats.map((c: any) => {
             const firstSub = c.subcategories?.[0];
             const formFields = firstSub?.formConfig?.fields || c.fields || [];
@@ -434,12 +400,11 @@ export default function AdminCategoriesAndServices() {
           });
 
           setServices(formatted);
-          if (typeof window !== "undefined") {
-            localStorage.setItem("inisha_admin_services", JSON.stringify(formatted));
-          }
-          setSelectedService((prev) =>
-            prev ? formatted.find((s) => s.id === prev.id) || formatted[0] : formatted[0]
-          );
+          setSelectedService((prev) => {
+            const next = prev ? formatted.find((s) => s.id === prev.id) || formatted[0] || null : formatted[0] || null;
+            if (next) setEditingPrice(next.basePrice);
+            return next;
+          });
         }
       } catch (catErr) {
         console.warn("Categories backend load error:", catErr);
@@ -448,21 +413,16 @@ export default function AdminCategoriesAndServices() {
       try {
         const resProd = await apiClient.get("/ecommerce/products");
         const prods = Array.isArray(resProd.data) ? resProd.data : [];
-        if (prods.length > 0) {
-          const mapped: StoreProduct[] = prods.map((p: any) => ({
-            id: p.id || p._id?.toString(),
-            name: p.name,
-            category: p.categoryName || p.category || "General",
-            price: Number(p.price) || 199,
-            mrp: Number(p.originalPrice || p.mrp) || Number(p.price) + 100,
-            stock: p.stock !== undefined ? Number(p.stock) : 50,
-            imageUrl: p.imageUrl || "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
-          }));
-          setStoreProducts(mapped);
-          if (typeof window !== "undefined") {
-            localStorage.setItem("inisha_admin_products", JSON.stringify(mapped));
-          }
-        }
+        const mapped: StoreProduct[] = prods.map((p: any) => ({
+          id: p.id || p._id?.toString(),
+          name: p.name,
+          category: p.categoryName || p.category || "General",
+          price: Number(p.price) || 0,
+          mrp: Number(p.originalPrice || p.mrp) || Number(p.price) || 0,
+          stock: p.stock !== undefined ? Number(p.stock) : 50,
+          imageUrl: p.imageUrl || "",
+        }));
+        setStoreProducts(mapped);
       } catch (prodErr) {
         console.warn("Products backend load error:", prodErr);
       }
@@ -605,7 +565,6 @@ export default function AdminCategoriesAndServices() {
       const updatedList = services.map((service) => service.id === selectedService.id ? updated : service);
       setServices(updatedList);
       setSelectedService(updated);
-      localStorage.setItem("inisha_admin_services", JSON.stringify(updatedList));
       setSavingStatus("Saved to database!");
       setTimeout(() => setSavingStatus(null), 2500);
     } catch (err: any) {
@@ -631,7 +590,6 @@ export default function AdminCategoriesAndServices() {
         setSelectedService(editServiceForm);
         setEditingPrice(editServiceForm.basePrice);
       }
-      localStorage.setItem("inisha_admin_services", JSON.stringify(updatedList));
       setSavingStatus("Saved to database!");
       setTimeout(() => setSavingStatus(null), 2500);
     } catch (err: any) {
@@ -662,7 +620,6 @@ export default function AdminCategoriesAndServices() {
 
     const filtered = services.filter((service) => service.id !== serviceId);
     setServices(filtered);
-    localStorage.setItem("inisha_admin_services", JSON.stringify(filtered));
     if (selectedService?.id === serviceId) {
       setSelectedService(filtered[0] || null);
       setEditingPrice(filtered[0]?.basePrice || 0);
@@ -745,7 +702,6 @@ export default function AdminCategoriesAndServices() {
     setServices(updatedList);
     setSelectedService(newSrv);
     setEditingPrice(newSrv.basePrice);
-    localStorage.setItem("inisha_admin_services", JSON.stringify(updatedList));
 
     setNewServiceModalOpen(false);
     setNewServiceName("");
@@ -778,7 +734,6 @@ export default function AdminCategoriesAndServices() {
 
     const updatedProds = [prod, ...storeProducts];
     setStoreProducts(updatedProds);
-    localStorage.setItem("inisha_admin_products", JSON.stringify(updatedProds));
     setProductModalOpen(false);
 
     setNewProd({
@@ -811,7 +766,6 @@ export default function AdminCategoriesAndServices() {
 
     const updatedProds = storeProducts.map((product) => product.id === editingProduct.id ? editingProduct : product);
     setStoreProducts(updatedProds);
-    localStorage.setItem("inisha_admin_products", JSON.stringify(updatedProds));
 
     setEditProductModalOpen(false);
     alert(`Product "${editingProduct.name}" updated successfully!`);
@@ -830,7 +784,6 @@ export default function AdminCategoriesAndServices() {
 
     const filtered = storeProducts.filter((product) => product.id !== productId);
     setStoreProducts(filtered);
-    localStorage.setItem("inisha_admin_products", JSON.stringify(filtered));
 
     alert("Product removed from store!");
   };

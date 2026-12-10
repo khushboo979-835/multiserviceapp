@@ -7,11 +7,15 @@ import {
   verifyTransactionAndSettle,
   walletRecharge,
   walletDeduct,
+  getPublicPaymentConfig,
 } from "../controllers/payment.controller";
 import { requireAuth } from "../middleware/auth.middleware";
 import { requireAdmin } from "../middleware/adminAuth";
 
 const router = Router();
+
+// Public Platform Payment & Support Config (Synced from Admin Settings)
+router.get("/config", getPublicPaymentConfig);
 
 // Direct UPI Payment Collection & UTR Submission (Authenticated)
 router.post("/create-intent", requireAuth, createPaymentIntent);

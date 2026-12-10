@@ -15,20 +15,6 @@ import {
   Inbox,
   Clock,
 } from "lucide-react";
-import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-  onSnapshot,
-  doc,
-  setDoc,
-  deleteDoc,
-  updateDoc,
-  Unsubscribe,
-} from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface Coupon {
@@ -65,52 +51,31 @@ export default function CouponManagementPage() {
     validTill: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
   });
 
-  const unsubRef = useRef<Unsubscribe | null>(null);
-  // 1. Fast On-Demand Coupons Loader (Eliminates continuous channel ping loops)
+  // Load all Promo Coupons live from MongoDB backend
   const fetchCoupons = async () => {
     try {
-      const snap = await getDocs(query(collection(db, "coupons"), orderBy("createdAt", "desc"), limit(50)));
-      const list: Coupon[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        list.push({
-          id: docSnap.id,
-          code: d.code || docSnap.id.toUpperCase(),
-          title: d.title || d.description || `Special Discount Voucher`,
+      setLoading(true);
+      const res = await apiClient.get("/admin/coupons");
+      const list = Array.isArray(res.data?.coupons) ? res.data.coupons : [];
+      setCoupons(
+        list.map((d: any) => ({
+          id: String(d.id || d._id),
+          code: String(d.code || "").toUpperCase(),
+          title: d.title || d.description || `${d.code} Offer`,
           description: d.description || "Applicable at checkout",
           discountType: d.discountType || "PERCENTAGE",
           discountValue: Number(d.discountValue || 10),
-          minOrderAmount: Number(d.minOrderAmount || d.minOrderValue || 0),
+          minOrderAmount: Number(d.minOrderAmount ?? d.minOrderValue ?? 0),
           maxDiscount: d.maxDiscount ? Number(d.maxDiscount) : undefined,
           isActive: d.isActive !== false,
           validTill: d.validTill || d.expiresAt,
-          usageCount: d.usageCount || 0,
+          usageCount: Number(d.usageCount || 0),
           createdAt: d.createdAt || Date.now(),
-        });
-      });
-
-      if (list.length > 0) {
-        setCoupons(list);
-        setLoading(false);
-      } else {
-        await fetchBackendCoupons();
-      }
-    } catch (e) {
-      console.warn("Firestore coupons error:", e);
-      await fetchBackendCoupons();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchBackendCoupons = async () => {
-    try {
-      const res = await apiClient.get("/admin/coupons");
-      if (res.data?.coupons && res.data.coupons.length > 0) {
-        setCoupons(res.data.coupons);
-      }
-    } catch (e) {
-      console.warn("Backend coupons fallback error:", e);
+        }))
+      );
+    } catch (e: any) {
+      console.warn("Coupons fetch error:", e?.message);
+      setCoupons([]);
     } finally {
       setLoading(false);
     }
@@ -118,28 +83,25 @@ export default function CouponManagementPage() {
 
   useEffect(() => {
     fetchCoupons();
-    return () => {
-      if (unsubRef.current) unsubRef.current();
-    };
   }, []);
 
   const handleToggleActive = async (id: string, current: boolean) => {
     const nextVal = !current;
     try {
-      await updateDoc(doc(db, "coupons", id), { isActive: nextVal });
+      await apiClient.put(`/admin/coupons/${encodeURIComponent(id)}`, { isActive: nextVal });
       setCoupons((prev) => prev.map((c) => (c.id === id ? { ...c, isActive: nextVal } : c)));
-    } catch {
-      setCoupons((prev) => prev.map((c) => (c.id === id ? { ...c, isActive: nextVal } : c)));
+    } catch (err: any) {
+      alert("Unable to toggle coupon: " + (err?.response?.data?.message || err?.message));
     }
   };
 
   const handleDeleteCoupon = async (id: string) => {
     if (!confirm("Are you sure you want to delete this promo coupon?")) return;
     try {
-      await deleteDoc(doc(db, "coupons", id));
+      await apiClient.delete(`/admin/coupons/${encodeURIComponent(id)}`);
       setCoupons((prev) => prev.filter((c) => c.id !== id));
     } catch (err: any) {
-      setCoupons((prev) => prev.filter((c) => c.id !== id));
+      alert("Unable to delete coupon: " + (err?.response?.data?.message || err?.message));
     }
   };
 
@@ -152,29 +114,23 @@ export default function CouponManagementPage() {
     }
 
     setIsSaving(true);
-    const docId = `coupon_${cleanCode.toLowerCase()}`;
-
     try {
       const couponObj = {
         code: cleanCode,
         title: formData.title.trim() || `${cleanCode} Offer`,
-        description: formData.description.trim(),
+        description: formData.description.trim() || `Save on Inisha orders`,
         discountType: formData.discountType,
         discountValue: Number(formData.discountValue),
-        minOrderAmount: Number(formData.minOrderAmount),
-        maxDiscount: formData.discountType === "PERCENTAGE" ? Number(formData.maxDiscount) : 0,
-        validTill: formData.validTill,
-        isActive: true,
-        usageCount: 0,
-        createdAt: Date.now(),
+        minOrderValue: Number(formData.minOrderAmount),
+        maxDiscount: formData.discountType === "PERCENTAGE" ? Number(formData.maxDiscount) : undefined,
+        expiresAt: formData.validTill,
       };
 
-      await setDoc(doc(db, "coupons", docId), couponObj);
+      const res = await apiClient.post("/admin/coupons/create", couponObj);
+      const created = res.data?.coupon;
+      if (!created) throw new Error(res.data?.message || "Failed to save coupon");
 
-      try {
-        await apiClient.post("/admin/coupons/create", couponObj);
-      } catch {}
-
+      await fetchCoupons();
       setModalOpen(false);
       setFormData({
         code: "",
@@ -186,9 +142,9 @@ export default function CouponManagementPage() {
         maxDiscount: 150,
         validTill: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
       });
-      alert(`Coupon ${cleanCode} created successfully!`);
+      alert(`Coupon ${cleanCode} created and synced live to MongoDB & Mobile App!`);
     } catch (err: any) {
-      alert("Error saving coupon: " + err.message);
+      alert("Error saving coupon: " + (err?.response?.data?.message || err?.message));
     } finally {
       setIsSaving(false);
     }

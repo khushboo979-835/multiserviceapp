@@ -10,8 +10,6 @@ import {
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
-import { doc, getDoc, setDoc } from "firebase/firestore";
-import { db } from "../config/firebase";
 import { apiClient } from "../api/apiClient";
 
 interface CategoryCommission {
@@ -26,46 +24,36 @@ export default function CommissionManagementPage() {
   const [gstPercentage, setGstPercentage] = useState<number>(18);
   const [minWithdrawalLimit, setMinWithdrawalLimit] = useState<number>(500);
   const [globalCommission, setGlobalCommission] = useState<number>(15);
-
-  const [categories, setCategories] = useState<CategoryCommission[]>([
-    { categoryId: "mobile", categoryName: "Mobile Repair", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "ac", categoryName: "AC Repair & Jet Servicing", commissionPercentage: 18, fixedFee: 0 },
-    { categoryId: "electrician", categoryName: "Electrician & Wiring", commissionPercentage: 12, fixedFee: 0 },
-    { categoryId: "plumber", categoryName: "Plumber & Sanitary", commissionPercentage: 12, fixedFee: 0 },
-    { categoryId: "carpenter", categoryName: "Carpenter & Woodwork", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "cleaning", categoryName: "Home Deep Cleaning", commissionPercentage: 20, fixedFee: 0 },
-    { categoryId: "salon", categoryName: "Home Salon & Parlor", commissionPercentage: 20, fixedFee: 0 },
-    { categoryId: "appliance", categoryName: "Appliance Repair", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "painting", categoryName: "Painting & Waterproofing", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "cctv", categoryName: "CCTV Installation & Security", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "ro", categoryName: "RO Service & Filter Change", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "computer", categoryName: "Computer & Laptop Repair", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "washing_machine", categoryName: "Washing Machine Repair", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "refrigerator", categoryName: "Refrigerator Repair", commissionPercentage: 15, fixedFee: 0 },
-    { categoryId: "pest_control", categoryName: "Pest Control", commissionPercentage: 18, fixedFee: 0 },
-  ]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [categories, setCategories] = useState<CategoryCommission[]>([]);
 
   const [calcAmount, setCalcAmount] = useState<number>(999);
-  const [calcCategory, setCalcCategory] = useState<string>("mobile");
+  const [calcCategory, setCalcCategory] = useState<string>("");
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Load existing commission configuration from Firestore
+  // Load live commission configuration & MongoDB categories
   const loadSettings = async () => {
     try {
-      const snap = await getDoc(doc(db, "settings", "commissions"));
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data.convenienceFee !== undefined) setConvenienceFee(data.convenienceFee);
-        if (data.gstPercentage !== undefined) setGstPercentage(data.gstPercentage);
-        if (data.minWithdrawalLimit !== undefined) setMinWithdrawalLimit(data.minWithdrawalLimit);
-        if (data.globalCommission !== undefined) setGlobalCommission(data.globalCommission);
-        if (data.categories && Array.isArray(data.categories)) {
+      setLoading(true);
+      const res = await apiClient.get("/admin/commissions");
+      const data = res.data?.commissions;
+      if (data) {
+        if (data.convenienceFee !== undefined) setConvenienceFee(Number(data.convenienceFee));
+        if (data.gstPercentage !== undefined) setGstPercentage(Number(data.gstPercentage));
+        if (data.minWithdrawalLimit !== undefined) setMinWithdrawalLimit(Number(data.minWithdrawalLimit));
+        if (data.globalCommission !== undefined) setGlobalCommission(Number(data.globalCommission));
+        if (Array.isArray(data.categories)) {
           setCategories(data.categories);
+          if (data.categories.length > 0 && !calcCategory) {
+            setCalcCategory(data.categories[0].categoryId);
+          }
         }
       }
-    } catch (e) {
-      console.warn("Error loading commission configs:", e);
+    } catch (e: any) {
+      console.warn("Error loading commission configs:", e?.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -83,19 +71,17 @@ export default function CommissionManagementPage() {
         minWithdrawalLimit: Number(minWithdrawalLimit),
         globalCommission: Number(globalCommission),
         categories,
-        updatedAt: Date.now(),
       };
 
-      await setDoc(doc(db, "settings", "commissions"), configData, { merge: true });
-
-      try {
-        await apiClient.post("/admin/commissions/update", configData);
-      } catch {}
+      const res = await apiClient.post("/admin/commissions/update", configData);
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || "Failed to save commission rules");
+      }
 
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
     } catch (err: any) {
-      alert("Error saving commissions: " + err.message);
+      alert("Error saving commissions: " + (err?.response?.data?.message || err?.message));
     } finally {
       setIsSaving(false);
     }
@@ -109,12 +95,12 @@ export default function CommissionManagementPage() {
 
   // Live Calculator Numbers
   const selectedCatObj = categories.find((c) => c.categoryId === calcCategory) || categories[0];
-  const activeRate = selectedCatObj?.commissionPercentage || globalCommission;
+  const activeRate = selectedCatObj?.commissionPercentage ?? globalCommission;
   const platformCut = Math.round((calcAmount * activeRate) / 100);
-  const gstAmount = Math.round((convenienceFee * gstPercentage) / 100);
-  const totalCustomerPays = calcAmount + convenienceFee + gstAmount;
+  const gstAmount = Math.round((calcAmount * gstPercentage) / 100);
+  const totalCustomerPays = calcAmount + gstAmount;
   const partnerPayout = calcAmount - platformCut;
-  const totalPlatformGross = platformCut + convenienceFee;
+  const totalPlatformGross = platformCut;
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6">
@@ -215,7 +201,12 @@ export default function CommissionManagementPage() {
           </div>
 
           <div className="divide-y divide-slate-100">
-            {categories.map((cat) => (
+            {loading ? (
+              <div className="py-6 text-center text-xs text-slate-400">Loading live MongoDB categories...</div>
+            ) : categories.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">No categories found in MongoDB.</div>
+            ) : (
+              categories.map((cat) => (
               <div key={cat.categoryId} className="py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-bold text-slate-900">{cat.categoryName}</div>
@@ -236,7 +227,8 @@ export default function CommissionManagementPage() {
                   </div>
                 </div>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 

@@ -31,12 +31,12 @@ export default function AdminSettingsPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await apiClient.put("/admin/settings", settings);
+      const res = await apiClient.put("/admin/settings", settings);
+      if (!res.data?.success) throw new Error(res.data?.message || "Failed to save settings");
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch (err) {
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+    } catch (err: any) {
+      alert("Failed to save settings: " + (err?.response?.data?.message || err?.message || "Server error"));
     } finally {
       setLoading(false);
     }

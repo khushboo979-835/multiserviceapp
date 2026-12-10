@@ -52,10 +52,20 @@ export default function PaymentModal({
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState<"SELECT" | "UPI_PAY">("UPI_PAY");
+  const [companyUpiId, setCompanyUpiId] = useState(PaymentService.COMPANY_UPI_ID);
+  const [merchantName, setMerchantName] = useState(PaymentService.MERCHANT_NAME);
+  const [bankName, setBankName] = useState(PaymentService.BANK_NAME);
 
-  const companyUpiId = PaymentService.COMPANY_UPI_ID;
-  const merchantName = PaymentService.MERCHANT_NAME;
-  const bankName = PaymentService.BANK_NAME;
+  useEffect(() => {
+    if (!visible) return;
+    PaymentService.fetchPublicConfig().then((cfg) => {
+      if (cfg) {
+        if (cfg.companyUpiId) setCompanyUpiId(cfg.companyUpiId);
+        if (cfg.merchantName) setMerchantName(cfg.merchantName);
+        if (cfg.bankName) setBankName(cfg.bankName);
+      }
+    });
+  }, [visible]);
 
   const subtotal = pricing.basePrice + pricing.addOnPrice;
   const gstTax = Math.round(subtotal * 0.18);

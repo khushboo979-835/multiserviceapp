@@ -793,6 +793,35 @@ router.delete("/products/:id", requireAdmin, async (req: Request, res: Response)
   }
 });
 
+// GET /api/ecommerce/coupons - List active, non-expired coupons for mobile checkout
+router.get("/coupons", async (_req: Request, res: Response) => {
+  try {
+    const now = new Date();
+    const coupons = await Coupon.find({
+      isActive: true,
+      expiresAt: { $gte: now },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+    return res.status(200).json({
+      success: true,
+      coupons: coupons.map((c: any) => ({
+        id: String(c._id),
+        code: c.code,
+        title: c.title || `${c.code} Offer`,
+        description: c.description,
+        discountType: c.discountType,
+        discountValue: c.discountValue,
+        minOrderValue: c.minOrderValue || 0,
+        maxDiscount: c.maxDiscount,
+        expiresAt: c.expiresAt,
+      })),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to fetch coupons" });
+  }
+});
+
 // POST /api/ecommerce/coupons/apply - Validate and calculate discount
 router.post("/coupons/apply", async (req: Request, res: Response) => {
   try {

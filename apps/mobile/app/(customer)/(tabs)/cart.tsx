@@ -78,6 +78,7 @@ export default function CartScreen() {
   const [couponError, setCouponError] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [deliveryCoords, setDeliveryCoords] = useState<[number, number] | null>(null);
+  const [liveCoupons, setLiveCoupons] = useState<any[]>([]);
   const [resolvingAddress, setResolvingAddress] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const idempotencyKeyRef = useRef<string | null>(null);
@@ -155,14 +156,25 @@ export default function CartScreen() {
     }
   }, [user?.address, user?.id]);
 
+  const loadLiveCoupons = useCallback(async () => {
+    try {
+      const res = await apiClient.get("/ecommerce/coupons");
+      if (res.data?.success && Array.isArray(res.data.coupons)) {
+        setLiveCoupons(res.data.coupons);
+      }
+    } catch {}
+  }, []);
+
   useEffect(() => {
     void syncSavedCartAddress();
-  }, [syncSavedCartAddress]);
+    void loadLiveCoupons();
+  }, [syncSavedCartAddress, loadLiveCoupons]);
 
   useFocusEffect(
     useCallback(() => {
       void syncSavedCartAddress();
-    }, [syncSavedCartAddress])
+      void loadLiveCoupons();
+    }, [syncSavedCartAddress, loadLiveCoupons])
   );
 
   const localSubtotal = getSubtotal();
@@ -584,6 +596,41 @@ export default function CartScreen() {
               {couponError ? (
                 <Text style={styles.couponErrorText}>{couponError}</Text>
               ) : null}
+
+              {liveCoupons.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ marginTop: 10 }}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  {liveCoupons.map((cp: any) => (
+                    <TouchableOpacity
+                      key={cp.id || cp.code}
+                      onPress={() => handleApplyCoupon(cp.code)}
+                      style={{
+                        borderWidth: 1,
+                        borderStyle: "dashed",
+                        borderColor: "#bfdbfe",
+                        backgroundColor: "#eff6ff",
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: "900", color: "#1d4ed8" }}>
+                        {cp.code}
+                      </Text>
+                      <Text style={{ fontSize: 10, color: "#475569", marginTop: 1 }}>
+                        {cp.discountType === "PERCENTAGE"
+                          ? `${cp.discountValue}% OFF`
+                          : `₹${cp.discountValue} OFF`}
+                        {cp.minOrderValue > 0 ? ` • Min ₹${cp.minOrderValue}` : ""}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
             </>
           )}
         </View>

@@ -34,7 +34,7 @@ export default function AnalyticsAndReportsPage() {
   const fetchLiveAnalytics = async () => {
     try {
       setLoading(true);
-      const res = await apiClient.get("/admin/analytics");
+      const res = await apiClient.get(`/admin/analytics?range=${encodeURIComponent(timeRange)}`);
       if (res.data?.success && res.data.analytics) {
         const a = res.data.analytics;
         const totalCombined = a.ordersBreakdown?.total || 0;

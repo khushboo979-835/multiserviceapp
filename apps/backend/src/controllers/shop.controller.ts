@@ -16,6 +16,15 @@ const resolveShopVertical = (vertical?: string, category?: string): ShopVertical
   return "STORE";
 };
 
+const emitShopUpdate = (req: Request, action: string, shopId?: string) => {
+  const io = req.app.get("io");
+  if (io) {
+    const event = { action, shopId, timestamp: Date.now() };
+    io.emit("shop:updated", event);
+    io.emit("catalog_updated", { type: `SHOP_${action}`, shopId, timestamp: event.timestamp });
+  }
+};
+
 const isShopAuthorized = (req: AuthenticatedRequest, shopId: string): boolean => {
   if (req.user?.role === "ADMIN") return true;
   if (req.user?.role === "SHOP_OWNER" && req.user?.shopId === shopId) return true;
@@ -295,6 +304,7 @@ export const createShop = async (req: AuthenticatedRequest, res: Response) => {
 
     const sanitized = newShop.toObject();
     delete (sanitized as any).ownerPasswordHash;
+    emitShopUpdate(req, "CREATED", newShop.shopId);
 
     return res.status(201).json({
       success: true,
@@ -339,6 +349,8 @@ export const updateShop = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
+    emitShopUpdate(req, "UPDATED", shop.shopId);
+
     return res.status(200).json({
       success: true,
       message: "Shop updated successfully.",
@@ -378,6 +390,8 @@ export const deleteShop = async (req: AuthenticatedRequest, res: Response) => {
     } catch (prodErr: any) {
       console.warn("Notice: product cleanup on shop deletion:", prodErr.message);
     }
+
+    emitShopUpdate(req, "DELETED", shop.shopId);
 
     return res.status(200).json({
       success: true,
@@ -487,6 +501,7 @@ export const toggleShopOpen = async (req: AuthenticatedRequest, res: Response) =
       isOpen: nextOpen,
     };
     await shop.save();
+    emitShopUpdate(req, "TOGGLE_OPEN", shop.shopId);
     return res.status(200).json({ success: true, isOpen: nextOpen, shop });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error?.message || "Failed to toggle shop open status" });
@@ -802,6 +817,8 @@ export const approveShop = async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: "Shop not found" });
     }
 
+    emitShopUpdate(req, "APPROVED", shop.shopId);
+
     return res.status(200).json({
       success: true,
       message: `Shop "${shop.name}" has been approved and KYC verified!`,
@@ -838,6 +855,8 @@ export const rejectShop = async (req: Request, res: Response) => {
     if (!shop) {
       return res.status(404).json({ success: false, message: "Shop not found" });
     }
+
+    emitShopUpdate(req, "REJECTED", shop.shopId);
 
     return res.status(200).json({
       success: true,

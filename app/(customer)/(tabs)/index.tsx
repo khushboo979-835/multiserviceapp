@@ -20,7 +20,6 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
-import { MOCK_COUPONS, MOCK_CATEGORIES, MOCK_PRODUCTS } from "../../../src/constants/mockData";
 import {
   MEN_GROOMING_CATALOG,
   WOMEN_BEAUTY_CATALOG,
@@ -31,7 +30,7 @@ import { Category, Subcategory, Booking, BookingStatus, BookingFormConfig } from
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
-import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts, DEFAULT_CATALOG_BANNERS } from "../../../src/api/catalog";
+import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts } from "../../../src/api/catalog";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
@@ -133,7 +132,7 @@ export default function CustomerHomeScreen() {
     staleTime: 10000,
   });
   const productsQuery = useQuery({ queryKey: catalogKeys.products, queryFn: () => fetchCatalogProducts(), staleTime: 0 });
-  const rawCategories = (categoriesQuery.data && categoriesQuery.data.length > 0) ? categoriesQuery.data : MOCK_CATEGORIES;
+  const rawCategories = categoriesQuery.data ?? [];
   const categories = useMemo(() => {
     const seen = new Set<string>();
     return rawCategories.filter((c) => {
@@ -147,7 +146,7 @@ export default function CustomerHomeScreen() {
       return true;
     });
   }, [rawCategories]);
-  const banners = (bannersQuery.data && bannersQuery.data.length > 0) ? bannersQuery.data : DEFAULT_CATALOG_BANNERS;
+  const banners = bannersQuery.data ?? [];
   const specialOffers = useMemo(() => {
     const baseOffers = (offersQuery.data && offersQuery.data.length > 0) ? offersQuery.data : banners;
     const mappedAds = (adsCarouselQuery.data || []).map((ad: any) => ({
@@ -165,10 +164,10 @@ export default function CustomerHomeScreen() {
     }));
     return [...mappedAds, ...baseOffers];
   }, [adsCarouselQuery.data, offersQuery.data, banners]);
-  const topDeals = ((productsQuery.data && productsQuery.data.length > 0) ? productsQuery.data : MOCK_PRODUCTS).filter(
+  const topDeals = (productsQuery.data ?? []).filter(
     (p) => Number(p.price) > 0 && !p.name?.toLowerCase().includes("home")
   );
-  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops?activeOnly=true"); return res.data?.shops || []; } catch { return []; } }, staleTime: 60000 });
+  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops?activeOnly=true"); return res.data?.shops || []; } catch { return []; } }, staleTime: 10000 });
   const localShops = Array.isArray(shopsQuery.data) ? shopsQuery.data : [];
 
   // Focus refetch for instant live sync
@@ -179,10 +178,11 @@ export default function CustomerHomeScreen() {
       offersQuery.refetch();
       adsCarouselQuery.refetch();
       productsQuery.refetch();
-    }, [categoriesQuery, bannersQuery, offersQuery, adsCarouselQuery, productsQuery])
+      shopsQuery.refetch();
+    }, [categoriesQuery, bannersQuery, offersQuery, adsCarouselQuery, productsQuery, shopsQuery])
   );
 
-  // Real-time Socket.IO synchronization for live products & catalog updates
+  // Real-time Socket.IO synchronization for live products, shops & catalog updates
   useEffect(() => {
     const socket = io(
       process.env.EXPO_PUBLIC_API_URL?.replace(/\/api\/?$/, "") || "https://multiserviceapp-4pdw.onrender.com",
@@ -192,8 +192,13 @@ export default function CustomerHomeScreen() {
       queryClient.invalidateQueries({ queryKey: catalogKeys.products });
       productsQuery.refetch();
     };
+    const handleShopUpdate = () => {
+      queryClient.invalidateQueries({ queryKey: ["nearbyShops"] });
+      shopsQuery.refetch();
+    };
     socket.on("product:change", handleProductUpdate);
     socket.on("product:updated", handleProductUpdate);
+    socket.on("shop:updated", handleShopUpdate);
     socket.on("ads:updated", () => {
       queryClient.invalidateQueries({ queryKey: ["catalog", "home-ads"] });
       adsCarouselQuery.refetch();
@@ -203,15 +208,17 @@ export default function CustomerHomeScreen() {
       queryClient.invalidateQueries({ queryKey: catalogKeys.categories });
       queryClient.invalidateQueries({ queryKey: catalogKeys.banners });
       queryClient.invalidateQueries({ queryKey: ["catalog", "home-ads"] });
+      queryClient.invalidateQueries({ queryKey: ["nearbyShops"] });
       productsQuery.refetch();
       categoriesQuery.refetch();
       bannersQuery.refetch();
       adsCarouselQuery.refetch();
+      shopsQuery.refetch();
     });
     return () => {
       socket.disconnect();
     };
-  }, [queryClient, productsQuery, categoriesQuery, bannersQuery]);
+  }, [queryClient, productsQuery, categoriesQuery, bannersQuery, adsCarouselQuery, shopsQuery]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [selectedSubcategory, setSelectedSubcategory] = useState<Subcategory | null>(null);

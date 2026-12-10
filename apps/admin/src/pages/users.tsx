@@ -319,7 +319,7 @@ export default function UserManagementPage() {
       status: "ACTIVE",
       createdAt: Date.now(),
       totalBookings: 0,
-      city: "Delhi NCR",
+      city: "",
       password: userPass,
     };
 

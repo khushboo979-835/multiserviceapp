@@ -36,7 +36,6 @@ import {
   Eye,
 } from "lucide-react-native";
 import { useRouter, useFocusEffect } from "expo-router";
-import { MOCK_PRODUCTS } from "../../../src/constants/mockData";
 import { useCartStore } from "../../../src/store/useCartStore";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
@@ -67,19 +66,9 @@ export default function ExploreScreen() {
     queryFn: () => fetchCatalogProducts(selectedCategory),
     staleTime: 0,
   });
-  // Seamlessly merge live MongoDB backend products with catalog items
-  // Admin-added products appear prominently at the top
+  // Live MongoDB products only (zero dummy products fallback)
   const products = useMemo(() => {
-    const liveList = productsQuery.data ?? [];
-    const merged = [...liveList];
-    const liveIds = new Set(liveList.map((p) => p.id));
-
-    MOCK_PRODUCTS.forEach((mock) => {
-      if (!liveIds.has(mock.id)) {
-        merged.push(mock);
-      }
-    });
-    return merged;
+    return productsQuery.data ?? [];
   }, [productsQuery.data]);
   const [refreshing, setRefreshing] = useState(false);
 

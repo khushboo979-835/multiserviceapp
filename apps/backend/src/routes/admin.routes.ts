@@ -5,6 +5,11 @@ import { User } from "../models/User";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { Booking } from "../models/Booking";
 import { Service } from "../models/Service";
+import { CategoryModel } from "../models/Category";
+import Product from "../models/Product";
+import { BannerModel } from "../models/Banner";
+import { AdBannerModel } from "../models/AdBanner";
+import { Dispute } from "../models/Dispute";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { AdminSettings } from "../models/AdminSettings";
 import { MobileRepair, DEFAULT_MOBILE_REPAIRS, ensureDefaultMobileRepairs } from "../models/MobileRepair";
@@ -217,17 +222,51 @@ router.get("/dashboard-stats", async (req: Request, res: Response) => {
  */
 router.get("/analytics", async (req: Request, res: Response) => {
   try {
-    const [allUsers, allOrders, allBookings, allShops, totalProviders, liveProviders, totalDeliveryPartners, liveDeliveryPartners] =
-      await Promise.all([
-        User.find({}, { role: 1, isVerified: 1, city: 1 }),
-        Order.find({}, { status: 1, shopId: 1, shopName: 1, pricing: 1, deliveryAddress: 1, createdAt: 1 }),
-        Booking.find({}, { status: 1, categoryId: 1, subcategoryId: 1, serviceName: 1, serviceTitle: 1, pricing: 1, selectedAddress: 1, createdAt: 1 }),
-        Shop.find({}, { shopId: 1, category: 1, name: 1 }),
-        ProviderProfile.countDocuments(),
-        ProviderProfile.countDocuments({ isOnline: true }),
-        DeliveryPartner.countDocuments(),
-        DeliveryPartner.countDocuments({ isAvailable: true }),
-      ]);
+    const rawRange = String(req.query.range || "ALL").toUpperCase();
+    let dateFilter: Record<string, any> = {};
+    const now = Date.now();
+    if (rawRange === "7D") dateFilter = { createdAt: { $gte: new Date(now - 7 * 86400000) } };
+    else if (rawRange === "30D") dateFilter = { createdAt: { $gte: new Date(now - 30 * 86400000) } };
+    else if (rawRange === "90D") dateFilter = { createdAt: { $gte: new Date(now - 90 * 86400000) } };
+    else if (rawRange === "1Y") dateFilter = { createdAt: { $gte: new Date(now - 365 * 86400000) } };
+
+    const [
+      allUsers,
+      allOrders,
+      allBookings,
+      allShops,
+      totalProviders,
+      liveProviders,
+      totalDeliveryPartners,
+      liveDeliveryPartners,
+      totalProducts,
+      inStockProducts,
+      totalCategories,
+      totalServices,
+      activeCoupons,
+      activeBanners,
+      activeAds,
+      openDisputes,
+      pendingPayouts,
+    ] = await Promise.all([
+      User.find({}, { role: 1, isVerified: 1, city: 1 }),
+      Order.find(dateFilter, { status: 1, shopId: 1, shopName: 1, pricing: 1, deliveryAddress: 1, createdAt: 1 }),
+      Booking.find(dateFilter, { status: 1, categoryId: 1, subcategoryId: 1, serviceName: 1, serviceTitle: 1, pricing: 1, selectedAddress: 1, createdAt: 1 }),
+      Shop.find({}, { shopId: 1, category: 1, vertical: 1, name: 1, isActive: 1, isApproved: 1, isBlocked: 1, kycStatus: 1, openingHours: 1, address: 1, totalOrders: 1, rating: 1 }),
+      ProviderProfile.countDocuments(),
+      ProviderProfile.countDocuments({ isOnline: true }),
+      DeliveryPartner.countDocuments(),
+      DeliveryPartner.countDocuments({ isAvailable: true }),
+      Product.countDocuments(),
+      Product.countDocuments({ inStock: true }),
+      CategoryModel.countDocuments({ isActive: { $ne: false } }),
+      Service.countDocuments({ isActive: { $ne: false } }),
+      Coupon.countDocuments({ isActive: true, expiresAt: { $gte: new Date() } }),
+      BannerModel.countDocuments({ isActive: true }),
+      AdBannerModel.countDocuments({ isActive: true }),
+      Dispute.countDocuments({ status: { $in: ["OPEN", "UNDER_REVIEW"] } }),
+      PayoutRequest.countDocuments({ status: "PENDING" }),
+    ]);
 
     const customerUsers = allUsers.filter((u) => u.role === "CUSTOMER");
     const verifiedUsersCount = allUsers.filter((u) => u.isVerified !== false).length;
@@ -335,8 +374,32 @@ router.get("/analytics", async (req: Request, res: Response) => {
       share: totalOrdersShare(orders, allOrders.length),
     }));
 
+    const approvedShopsList = allShops.filter((s: any) => s.kycStatus === "APPROVED" && s.isApproved !== false && !s.isBlocked);
+    const openShopsList = approvedShopsList.filter((s: any) => s.isActive !== false && s.openingHours?.isOpen !== false);
+    const pendingKycShopsList = allShops.filter((s: any) => s.kycStatus === "PENDING" || (!s.isApproved && s.kycStatus !== "REJECTED"));
+    const blockedShopsList = allShops.filter((s: any) => s.isBlocked === true);
+    const foodShopsCount = allShops.filter((s: any) => s.vertical === "FOOD" || ["RESTAURANT", "SWEETS_BAKERY"].includes(String(s.category || ""))).length;
+    const groceryShopsCount = allShops.filter((s: any) => s.vertical === "GROCERY" || s.category === "GROCERY").length;
+    const storeShopsCount = Math.max(0, allShops.length - foodShopsCount - groceryShopsCount);
+
+    const shopsSummary = allShops.map((s: any) => ({
+      shopId: s.shopId,
+      name: s.name,
+      category: s.category,
+      vertical: s.vertical || (s.category === "GROCERY" ? "GROCERY" : ["RESTAURANT", "SWEETS_BAKERY"].includes(s.category) ? "FOOD" : "STORE"),
+      city: s.address?.city || "",
+      isOpen: s.openingHours?.isOpen !== false,
+      isActive: s.isActive !== false,
+      isApproved: s.isApproved !== false,
+      isBlocked: s.isBlocked === true,
+      kycStatus: s.kycStatus || (s.isApproved ? "APPROVED" : "PENDING"),
+      totalOrders: Number(s.totalOrders || 0),
+      rating: Number(s.rating || 0),
+    }));
+
     return res.status(200).json({
       success: true,
+      range: rawRange,
       analytics: {
         totalUsers: allUsers.length,
         totalCustomers: customerUsers.length,
@@ -346,6 +409,28 @@ router.get("/analytics", async (req: Request, res: Response) => {
         platformEarnings,
         activePartnersCount: liveProviders + liveDeliveryPartners,
         totalPartnersCount: totalProviders + totalDeliveryPartners,
+        shopsBreakdown: {
+          totalShops: allShops.length,
+          approvedShops: approvedShopsList.length,
+          openShops: openShopsList.length,
+          pendingKycShops: pendingKycShopsList.length,
+          blockedShops: blockedShopsList.length,
+          foodShops: foodShopsCount,
+          groceryShops: groceryShopsCount,
+          storeShops: storeShopsCount,
+        },
+        catalogBreakdown: {
+          totalProducts,
+          inStockProducts,
+          totalCategories,
+          totalServices,
+          activeCoupons,
+          activeBanners,
+          activeAds,
+          openDisputes,
+          pendingPayouts,
+        },
+        shopsSummary,
         ordersBreakdown: {
           total: totalCombinedOrders,
           storeTotal: allOrders.length,
@@ -583,13 +668,14 @@ router.put("/settings", async (req: Request, res: Response) => {
     if (!settings) {
       settings = new AdminSettings();
     }
-    if (companyUpiId) settings.companyUpiId = companyUpiId;
-    if (merchantName) settings.merchantName = merchantName;
-    if (commissionRate !== undefined) settings.commissionRate = commissionRate;
-    if (supportContact) settings.supportContact = supportContact;
-    if (supportEmail) settings.supportEmail = supportEmail;
+    if (companyUpiId !== undefined) settings.companyUpiId = String(companyUpiId).trim();
+    if (merchantName !== undefined) settings.merchantName = String(merchantName).trim();
+    if (commissionRate !== undefined) settings.commissionRate = Number(commissionRate);
+    if (supportContact !== undefined) settings.supportContact = String(supportContact).trim();
+    if (supportEmail !== undefined) settings.supportEmail = String(supportEmail).trim();
 
     await settings.save();
+    req.app.get("io")?.emit("settings:updated", { timestamp: Date.now() });
     return res.status(200).json({ success: true, message: "Settings updated", settings });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
@@ -1084,13 +1170,17 @@ router.get("/coupons", async (req: Request, res: Response) => {
       coupons: coupons.map((c) => ({
         id: c._id.toString(),
         code: c.code,
+        title: c.title || `${c.code} Offer`,
         discountType: c.discountType,
         discountValue: c.discountValue,
         minOrderValue: c.minOrderValue,
+        minOrderAmount: c.minOrderValue,
         maxDiscount: c.maxDiscount,
         description: c.description,
         isActive: c.isActive,
+        usageCount: c.usageCount || 0,
         expiresAt: c.expiresAt,
+        validTill: c.expiresAt,
       })),
     });
   } catch (error: any) {
@@ -1100,18 +1190,92 @@ router.get("/coupons", async (req: Request, res: Response) => {
 
 router.post("/coupons/create", async (req: Request, res: Response) => {
   try {
-    const { code, discountType, discountValue, minOrderValue, maxDiscount, description, expiresAt } = req.body;
+    const {
+      code,
+      title,
+      discountType,
+      discountValue,
+      minOrderValue,
+      minOrderAmount,
+      maxDiscount,
+      description,
+      expiresAt,
+      validTill,
+    } = req.body;
+    const cleanCode = String(code || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (!cleanCode) {
+      return res.status(400).json({ success: false, message: "Coupon code is required" });
+    }
+    const existing = await Coupon.findOne({ code: cleanCode });
+    if (existing) {
+      return res.status(409).json({ success: false, message: `Coupon ${cleanCode} already exists` });
+    }
+    const expiryDate = expiresAt || validTill;
     const newCoupon = await Coupon.create({
-      code: String(code || "").toUpperCase(),
+      code: cleanCode,
+      title: String(title || `${cleanCode} Offer`).trim(),
       discountType: discountType || "PERCENTAGE",
       discountValue: Number(discountValue) || 10,
-      minOrderValue: Number(minOrderValue) || 0,
+      minOrderValue: Number(minOrderValue ?? minOrderAmount ?? 0),
       maxDiscount: maxDiscount ? Number(maxDiscount) : undefined,
-      description: description || `Get discount on services`,
+      description: String(description || `Get discount on orders`).trim(),
       isActive: true,
-      expiresAt: expiresAt ? new Date(expiresAt) : new Date(Date.now() + 30 * 86400000),
+      usageCount: 0,
+      expiresAt: expiryDate ? new Date(expiryDate) : new Date(Date.now() + 30 * 86400000),
     });
-    return res.status(201).json({ success: true, coupon: newCoupon });
+    req.app.get("io")?.emit("coupon:updated", { action: "CREATED", code: cleanCode });
+    return res.status(201).json({
+      success: true,
+      coupon: {
+        id: newCoupon._id.toString(),
+        code: newCoupon.code,
+        title: newCoupon.title,
+        discountType: newCoupon.discountType,
+        discountValue: newCoupon.discountValue,
+        minOrderValue: newCoupon.minOrderValue,
+        minOrderAmount: newCoupon.minOrderValue,
+        maxDiscount: newCoupon.maxDiscount,
+        description: newCoupon.description,
+        isActive: newCoupon.isActive,
+        usageCount: newCoupon.usageCount || 0,
+        expiresAt: newCoupon.expiresAt,
+        validTill: newCoupon.expiresAt,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.put("/coupons/:id", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const updates: Record<string, any> = {};
+    if (req.body.isActive !== undefined) updates.isActive = Boolean(req.body.isActive);
+    if (req.body.title !== undefined) updates.title = String(req.body.title).trim();
+    if (req.body.description !== undefined) updates.description = String(req.body.description).trim();
+    if (req.body.discountValue !== undefined) updates.discountValue = Number(req.body.discountValue);
+    if (req.body.minOrderValue !== undefined || req.body.minOrderAmount !== undefined) {
+      updates.minOrderValue = Number(req.body.minOrderValue ?? req.body.minOrderAmount);
+    }
+    const query = id.match(/^[0-9a-fA-F]{24}$/) ? { _id: id } : { code: id.toUpperCase() };
+    const updated = await Coupon.findOneAndUpdate(query, { $set: updates }, { new: true });
+    if (!updated) return res.status(404).json({ success: false, message: "Coupon not found" });
+    req.app.get("io")?.emit("coupon:updated", { action: "UPDATED", code: updated.code });
+    return res.status(200).json({ success: true, coupon: updated });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.delete("/coupons/:id", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const query = id.match(/^[0-9a-fA-F]{24}$/) ? { _id: id } : { code: id.toUpperCase() };
+    const deleted = await Coupon.findOneAndDelete(query);
+    if (!deleted) return res.status(404).json({ success: false, message: "Coupon not found" });
+    req.app.get("io")?.emit("coupon:updated", { action: "DELETED", code: deleted.code });
+    return res.status(200).json({ success: true, message: `Coupon ${deleted.code} deleted` });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -1143,14 +1307,123 @@ router.get("/withdrawals", async (req: Request, res: Response) => {
 });
 
 /**
- * 12. Disputes Management
- * GET /api/admin/disputes
+ * 12. Disputes & Refund Management (MongoDB Backed + Atomic Wallet Credit)
+ * GET /api/admin/disputes, POST /api/admin/disputes, PUT /api/admin/disputes/:id
  */
-router.get("/disputes", async (req: Request, res: Response) => {
+router.get("/disputes", async (_req: Request, res: Response) => {
   try {
+    const rows = await Dispute.find().sort({ createdAt: -1 }).limit(100).lean();
     return res.status(200).json({
       success: true,
-      disputes: [],
+      disputes: rows.map((d: any) => ({
+        id: d.disputeId || String(d._id),
+        _id: String(d._id),
+        disputeId: d.disputeId,
+        bookingId: d.bookingId,
+        referenceKind: d.referenceKind || "BOOKING",
+        customerName: d.customerName,
+        customerPhone: d.customerPhone || "",
+        customerUserId: d.customerUserId || "",
+        serviceTitle: d.serviceTitle || "Service / Order",
+        partnerName: d.partnerName || "",
+        amount: Number(d.amount || 0),
+        reason: d.reason,
+        customerComment: d.customerComment || "",
+        status: d.status || "OPEN",
+        refundAmount: Number(d.refundAmount || 0),
+        adminNotes: d.adminNotes || "",
+        createdAt: d.createdAt,
+        resolvedAt: d.resolvedAt,
+      })),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.post("/disputes", async (req: Request, res: Response) => {
+  try {
+    const { bookingId, referenceKind, customerUserId, customerName, customerPhone, serviceTitle, partnerName, amount, reason, customerComment } = req.body;
+    if (!bookingId || !reason) {
+      return res.status(400).json({ success: false, message: "bookingId and reason are required" });
+    }
+    const disputeId = `DSP-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    const created = await Dispute.create({
+      disputeId,
+      bookingId: String(bookingId).trim(),
+      referenceKind: referenceKind === "ORDER" ? "ORDER" : "BOOKING",
+      customerUserId: customerUserId || undefined,
+      customerName: String(customerName || "Customer").trim(),
+      customerPhone: customerPhone ? String(customerPhone).trim() : undefined,
+      serviceTitle: String(serviceTitle || "Service / Order").trim(),
+      partnerName: partnerName || undefined,
+      amount: Number(amount || 0),
+      reason: String(reason).trim(),
+      customerComment: String(customerComment || "").trim(),
+      status: "OPEN",
+      refundAmount: 0,
+    });
+    return res.status(201).json({ success: true, dispute: { ...created.toObject(), id: created.disputeId } });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.put("/disputes/:id", async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { status, refundAmount = 0, adminNotes = "" } = req.body;
+    const query = id.match(/^[0-9a-fA-F]{24}$/) ? { $or: [{ _id: id }, { disputeId: id }] } : { disputeId: id };
+    const existing = await Dispute.findOne(query);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Dispute ticket not found" });
+    }
+
+    const numericRefund = Math.max(0, Number(refundAmount || 0));
+    const wasAlreadyRefunded = existing.status === "RESOLVED_REFUNDED";
+
+    existing.status = status || existing.status;
+    existing.refundAmount = numericRefund;
+    existing.adminNotes = String(adminNotes || existing.adminNotes || "");
+    if (["RESOLVED_REFUNDED", "RESOLVED_NO_REFUND", "REJECTED"].includes(existing.status)) {
+      existing.resolvedAt = new Date();
+    }
+    await existing.save();
+
+    if (existing.status === "RESOLVED_REFUNDED" && numericRefund > 0 && !wasAlreadyRefunded) {
+      const userOr: any[] = [];
+      if (existing.customerUserId && existing.customerUserId.match(/^[0-9a-fA-F]{24}$/)) {
+        userOr.push({ _id: existing.customerUserId });
+      }
+      if (existing.customerPhone) {
+        const variants = buildExactPhoneVariants(existing.customerPhone);
+        if (variants.length > 0) userOr.push({ phoneNumber: { $in: variants } });
+      }
+      if (userOr.length > 0) {
+        await User.findOneAndUpdate(
+          { $or: userOr },
+          { $inc: { walletBalance: numericRefund } }
+        );
+      }
+      await Notification.create({
+        kind: "SYSTEM",
+        recipientRole: "CUSTOMER",
+        recipientId: existing.customerUserId || existing.customerPhone || "ALL",
+        type: "STATUS_UPDATE",
+        title: `Refund Credited: ₹${numericRefund}`,
+        referenceId: existing.bookingId,
+        customerName: existing.customerName,
+        customerPhone: existing.customerPhone || "",
+        amount: numericRefund,
+        message: adminNotes || `₹${numericRefund} refund for ${existing.bookingId} has been credited to your Inisha Wallet.`,
+        isRead: false,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Dispute resolved and updated in database.",
+      dispute: { ...existing.toObject(), id: existing.disputeId || String(existing._id) },
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
@@ -1158,16 +1431,50 @@ router.get("/disputes", async (req: Request, res: Response) => {
 });
 
 /**
- * 13. Broadcast Notifications
+ * 13. Broadcast Notifications (Persisted to MongoDB + Live Socket Push)
  * POST /api/admin/notifications/broadcast
  */
 router.post("/notifications/broadcast", async (req: Request, res: Response) => {
   try {
     const { title, body, recipientGroup, targetPhone, category } = req.body;
+    if (!title || !body) {
+      return res.status(400).json({ success: false, message: "Title and message body are required" });
+    }
+    const roleMap: Record<string, "CUSTOMER" | "PARTNER" | "ADMIN"> = {
+      ALL_CUSTOMERS: "CUSTOMER",
+      ALL_PROVIDERS: "PARTNER",
+      ALL_USERS: "CUSTOMER",
+      INDIVIDUAL: "CUSTOMER",
+    };
+    const recipientRole = roleMap[String(recipientGroup || "ALL_CUSTOMERS")] || "CUSTOMER";
+    const created = await Notification.create({
+      kind: "SYSTEM",
+      recipientRole,
+      recipientId: recipientGroup === "INDIVIDUAL" && targetPhone ? String(targetPhone).trim() : String(recipientGroup || "ALL"),
+      type: "SYSTEM",
+      title: String(title).trim(),
+      referenceId: `BRD-${Date.now().toString().slice(-6)}`,
+      customerName: String(recipientGroup || "ALL_CUSTOMERS"),
+      customerPhone: targetPhone ? String(targetPhone).trim() : "",
+      amount: 0,
+      message: String(body).trim(),
+      isRead: false,
+    });
+    const io = req.app.get("io");
+    if (io) {
+      io.emit("notification:broadcast", {
+        id: created._id.toString(),
+        title: created.title,
+        body: created.message,
+        recipientGroup,
+        category: category || "OFFER",
+        createdAt: created.createdAt,
+      });
+    }
     return res.status(200).json({
       success: true,
-      message: "Broadcast notification dispatched successfully",
-      data: { title, body, recipientGroup, targetPhone, category },
+      message: "Broadcast notification persisted and pushed live.",
+      notification: created,
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
@@ -1175,16 +1482,76 @@ router.post("/notifications/broadcast", async (req: Request, res: Response) => {
 });
 
 /**
- * 14. Commission Settings Update
- * POST /api/admin/commissions/update
+ * 14. Commission Settings Read & Update (MongoDB AdminSettings + Live Category Rules)
+ * GET /api/admin/commissions & POST /api/admin/commissions/update
  */
+router.get("/commissions", async (_req: Request, res: Response) => {
+  try {
+    let settings = await AdminSettings.findOne().lean();
+    const dbCategories = await CategoryModel.find({ isActive: { $ne: false } })
+      .sort({ orderIndex: 1, name: 1 })
+      .lean();
+    const savedRulesMap = new Map<string, any>(
+      (settings?.categoryCommissions || []).map((r: any) => [String(r.categoryId), r])
+    );
+
+    const mergedCategories = dbCategories.map((c: any) => {
+      const catId = String(c.categoryId || c.slug || c._id);
+      const saved = savedRulesMap.get(catId);
+      return {
+        categoryId: catId,
+        categoryName: c.name || catId,
+        commissionPercentage: Number(saved?.commissionPercentage ?? settings?.commissionRate ?? 15),
+        fixedFee: Number(saved?.fixedFee ?? 0),
+      };
+    });
+
+    // Preserve any saved custom category rules not currently in CategoryModel
+    (settings?.categoryCommissions || []).forEach((saved: any) => {
+      if (!mergedCategories.some((m) => m.categoryId === saved.categoryId)) {
+        mergedCategories.push({
+          categoryId: saved.categoryId,
+          categoryName: saved.categoryName,
+          commissionPercentage: Number(saved.commissionPercentage ?? 15),
+          fixedFee: Number(saved.fixedFee ?? 0),
+        });
+      }
+    });
+
+    return res.status(200).json({
+      success: true,
+      commissions: {
+        globalCommission: Number(settings?.commissionRate ?? 15),
+        convenienceFee: Number(settings?.convenienceFee ?? 29),
+        gstPercentage: Number(settings?.gstPercentage ?? 18),
+        minWithdrawalLimit: Number(settings?.minWithdrawalLimit ?? 500),
+        categories: mergedCategories,
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
 router.post("/commissions/update", async (req: Request, res: Response) => {
   try {
-    const { globalCommission, convenienceFee, gstPercentage } = req.body;
+    const { globalCommission, convenienceFee, gstPercentage, minWithdrawalLimit, categories } = req.body;
     let settings = await AdminSettings.findOne();
     if (!settings) settings = new AdminSettings();
     if (globalCommission !== undefined) settings.commissionRate = Number(globalCommission);
+    if (convenienceFee !== undefined) settings.convenienceFee = Number(convenienceFee);
+    if (gstPercentage !== undefined) settings.gstPercentage = Number(gstPercentage);
+    if (minWithdrawalLimit !== undefined) settings.minWithdrawalLimit = Number(minWithdrawalLimit);
+    if (Array.isArray(categories)) {
+      settings.categoryCommissions = categories.map((c: any) => ({
+        categoryId: String(c.categoryId),
+        categoryName: String(c.categoryName || c.categoryId),
+        commissionPercentage: Number(c.commissionPercentage ?? 15),
+        fixedFee: Number(c.fixedFee ?? 0),
+      }));
+    }
     await settings.save();
+    req.app.get("io")?.emit("settings:updated", { timestamp: Date.now() });
     return res.status(200).json({
       success: true,
       message: "Commission settings updated successfully",
@@ -1379,6 +1746,8 @@ router.put("/shops/:id/approve", async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: "Shop not found" });
     }
 
+    req.app.get("io")?.emit("shop:updated", { action: "APPROVED", shopId: shop.shopId, timestamp: Date.now() });
+
     return res.status(200).json({
       success: true,
       message: `Shop "${shop.name}" has been approved and KYC verified!`,
@@ -1415,6 +1784,8 @@ router.put("/shops/:id/reject", async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: "Shop not found" });
     }
 
+    req.app.get("io")?.emit("shop:updated", { action: "REJECTED", shopId: shop.shopId, timestamp: Date.now() });
+
     return res.status(200).json({
       success: true,
       message: `Shop "${shop.name}" application rejected.`,
@@ -1434,6 +1805,7 @@ router.delete("/shops/:id", async (req: Request, res: Response) => {
     await Shop.deleteOne({
       $or: [{ shopId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
     });
+    req.app.get("io")?.emit("shop:updated", { action: "DELETED", shopId: id, timestamp: Date.now() });
     return res.status(200).json({ success: true, message: "Shop deleted successfully" });
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error.message });
@@ -1588,6 +1960,8 @@ router.post("/services", async (req: Request, res: Response) => {
       reviewCount: 0,
     });
 
+    req.app.get("io")?.emit("catalog_updated", { type: "SERVICE_CREATED", serviceId: newService.serviceId, timestamp: Date.now() });
+
     return res.status(201).json({
       success: true,
       message: `Service "${resolvedName}" added successfully to ${resolvedCategory}!`,
@@ -1631,6 +2005,8 @@ router.put("/services/:id", async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: "Service not found." });
     }
 
+    req.app.get("io")?.emit("catalog_updated", { type: "SERVICE_UPDATED", serviceId: service.serviceId, timestamp: Date.now() });
+
     return res.status(200).json({
       success: true,
       message: "Service updated successfully.",
@@ -1656,6 +2032,8 @@ router.delete("/services/:id", async (req: Request, res: Response) => {
     if (!service) {
       return res.status(404).json({ success: false, message: "Service not found." });
     }
+
+    req.app.get("io")?.emit("catalog_updated", { type: "SERVICE_DELETED", serviceId: service.serviceId, timestamp: Date.now() });
 
     return res.status(200).json({
       success: true,

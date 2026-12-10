@@ -41,6 +41,8 @@ import adminRouter from "../src/routes/admin.routes";
 import orderRouter from "../src/routes/order.routes";
 import partnerRouter from "../src/routes/partner.routes";
 import locationRouter from "../src/routes/location.routes";
+import ecommerceRouter from "../src/routes/ecommerce.routes";
+import paymentRouter from "../src/routes/payment.routes";
 import { clearDirectionsCacheAndLimits } from "../src/services/directions.service";
 import { initTrackingSocket } from "../src/sockets/tracking.socket";
 import { User } from "../src/models/User";
@@ -87,6 +89,8 @@ async function runPhase3Tests() {
   app.use("/api/orders", orderRouter);
   app.use("/api/partner", partnerRouter);
   app.use("/api/location", locationRouter);
+  app.use("/api/ecommerce", ecommerceRouter);
+  app.use("/api/payment", paymentRouter);
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address() as any;
@@ -771,7 +775,109 @@ async function runPhase3Tests() {
     assert.ok(Buffer.from(custBkPdfRes.data).toString("latin1").startsWith("%PDF-1.4"));
     console.log("  ✓ Test 9 passed (Order Quote/Checkout 1:1 parity + Order & Booking PDF Invoices)");
 
-    console.log("\n[Phase3 E2E] ALL 9 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 10: Admin Analytics (Shops/Catalog/Range), Commissions, Coupons CRUD,
+    // Disputes Wallet Refund, Broadcast Notifications & Public Payment Config
+    // =========================================================================
+    const anaRes = await api.get("/admin/analytics?range=30D", adminHdr);
+    assert.equal(anaRes.status, 200);
+    assert.ok(anaRes.data.analytics?.shopsBreakdown?.totalShops >= 1, "Dashboard analytics must report live shops count");
+    assert.ok(Array.isArray(anaRes.data.analytics?.shopsSummary), "Dashboard analytics must include shopsSummary");
+    assert.ok(anaRes.data.analytics?.catalogBreakdown?.totalProducts >= 1, "Dashboard analytics must report live products count");
+
+    // Admin Commission Rules save & reload from MongoDB
+    const commSave = await api.post(
+      "/admin/commissions/update",
+      {
+        globalCommission: 18,
+        convenienceFee: 35,
+        gstPercentage: 18,
+        minWithdrawalLimit: 750,
+        categories: [{ categoryId: "test_cat", categoryName: "Test Cat", commissionPercentage: 22, fixedFee: 10 }],
+      },
+      adminHdr
+    );
+    assert.equal(commSave.status, 200);
+    const commLoad = await api.get("/admin/commissions", adminHdr);
+    assert.equal(commLoad.status, 200);
+    assert.equal(commLoad.data.commissions.globalCommission, 18);
+    assert.equal(commLoad.data.commissions.convenienceFee, 35);
+    assert.equal(commLoad.data.commissions.minWithdrawalLimit, 750);
+
+    // Admin Coupons CRUD -> Mobile active coupons visibility
+    const cCreate = await api.post(
+      "/admin/coupons/create",
+      {
+        code: "LIVE75",
+        title: "Live Flat 75",
+        discountType: "FLAT",
+        discountValue: 75,
+        minOrderValue: 300,
+      },
+      adminHdr
+    );
+    assert.equal(cCreate.status, 201, JSON.stringify(cCreate.data));
+    const couponId = cCreate.data.coupon.id;
+
+    const mobileCoupons1 = await api.get("/ecommerce/coupons");
+    assert.equal(mobileCoupons1.status, 200);
+    assert.ok(mobileCoupons1.data.coupons.some((c: any) => c.code === "LIVE75"));
+
+    assert.equal((await api.put(`/admin/coupons/${couponId}`, { isActive: false }, adminHdr)).status, 200);
+    const mobileCoupons2 = await api.get("/ecommerce/coupons");
+    assert.equal(mobileCoupons2.data.coupons.some((c: any) => c.code === "LIVE75"), false);
+    assert.equal((await api.delete(`/admin/coupons/${couponId}`, adminHdr)).status, 200);
+
+    // Disputes -> atomic wallet refund credit
+    const beforeBal = Number((await User.findById(customer._id))?.walletBalance || 0);
+    const dCreate = await api.post(
+      "/admin/disputes",
+      {
+        bookingId,
+        customerUserId: customer._id.toString(),
+        customerName: customer.name,
+        customerPhone: customer.phoneNumber,
+        serviceTitle: "Mobile Screen Replacement",
+        amount: 500,
+        reason: "Partial service refund test",
+      },
+      adminHdr
+    );
+    assert.equal(dCreate.status, 201);
+    const disputeId = dCreate.data.dispute.id;
+    const dResolve = await api.put(
+      `/admin/disputes/${disputeId}`,
+      { status: "RESOLVED_REFUNDED", refundAmount: 100, adminNotes: "Approved ₹100 refund" },
+      adminHdr
+    );
+    assert.equal(dResolve.status, 200);
+    const afterBal = Number((await User.findById(customer._id))?.walletBalance || 0);
+    assert.equal(afterBal, beforeBal + 100, "Customer wallet must receive atomic dispute refund");
+
+    // Broadcast Notification persistence
+    const brdRes = await api.post(
+      "/admin/notifications/broadcast",
+      { title: "Weekend Mega Offer", body: "Flat 20% off today!", recipientGroup: "ALL_CUSTOMERS" },
+      adminHdr
+    );
+    assert.equal(brdRes.status, 200);
+    const persistedBrd = await Notification.findById(brdRes.data.notification._id);
+    assert.ok(persistedBrd, "Broadcast notification must persist in MongoDB");
+
+    // Settings update -> live Mobile /api/payment/config
+    const setRes = await api.put(
+      "/admin/settings",
+      { companyUpiId: "inishacity@ybl", merchantName: "Inisha Live Store", supportContact: "+91 99999 00000" },
+      adminHdr
+    );
+    assert.equal(setRes.status, 200);
+    const pubCfg = await api.get("/payment/config");
+    assert.equal(pubCfg.status, 200);
+    assert.equal(pubCfg.data.config.companyUpiId, "inishacity@ybl");
+    assert.equal(pubCfg.data.config.merchantName, "Inisha Live Store");
+    console.log("  ✓ Test 10 passed (Live Admin Analytics, Commissions, Coupons CRUD, Disputes Refund, Broadcast & Payment Config)");
+
+    console.log("\n[Phase3 E2E] ALL 10 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

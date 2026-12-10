@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   DollarSign,
   Briefcase,
@@ -17,6 +18,12 @@ import {
   Scissors,
   Smartphone,
   Wrench,
+  Store,
+  Package,
+  Layers,
+  Tag,
+  ChevronRight,
+  Star,
 } from "lucide-react";
 import { apiClient } from "../api/apiClient";
 
@@ -33,6 +40,21 @@ interface LiveBooking {
   createdAt: string | number;
 }
 
+interface ShopSummaryItem {
+  shopId: string;
+  name: string;
+  category: string;
+  vertical: string;
+  city?: string;
+  isOpen: boolean;
+  isActive: boolean;
+  isApproved: boolean;
+  isBlocked: boolean;
+  kycStatus: string;
+  totalOrders: number;
+  rating: number;
+}
+
 interface AnalyticsData {
   totalUsers: number;
   totalCustomers: number;
@@ -41,6 +63,28 @@ interface AnalyticsData {
   platformEarnings: number;
   activePartnersCount: number;
   totalPartnersCount: number;
+  shopsBreakdown?: {
+    totalShops: number;
+    approvedShops: number;
+    openShops: number;
+    pendingKycShops: number;
+    blockedShops: number;
+    foodShops: number;
+    groceryShops: number;
+    storeShops: number;
+  };
+  catalogBreakdown?: {
+    totalProducts: number;
+    inStockProducts: number;
+    totalCategories: number;
+    totalServices: number;
+    activeCoupons: number;
+    activeBanners: number;
+    activeAds: number;
+    openDisputes: number;
+    pendingPayouts: number;
+  };
+  shopsSummary?: ShopSummaryItem[];
   ordersBreakdown: {
     total: number;
     storeTotal: number;
@@ -69,6 +113,28 @@ export default function AdminDashboard() {
     platformEarnings: 0,
     activePartnersCount: 0,
     totalPartnersCount: 0,
+    shopsBreakdown: {
+      totalShops: 0,
+      approvedShops: 0,
+      openShops: 0,
+      pendingKycShops: 0,
+      blockedShops: 0,
+      foodShops: 0,
+      groceryShops: 0,
+      storeShops: 0,
+    },
+    catalogBreakdown: {
+      totalProducts: 0,
+      inStockProducts: 0,
+      totalCategories: 0,
+      totalServices: 0,
+      activeCoupons: 0,
+      activeBanners: 0,
+      activeAds: 0,
+      openDisputes: 0,
+      pendingPayouts: 0,
+    },
+    shopsSummary: [],
     ordersBreakdown: {
       total: 0,
       storeTotal: 0,
@@ -176,6 +242,10 @@ export default function AdminDashboard() {
       socket.on("admin:booking:new", () => fetchDashboardData(true));
       socket.on("order:status_update", () => fetchDashboardData(true));
       socket.on("booking:status_update", () => fetchDashboardData(true));
+      socket.on("shop:updated", () => fetchDashboardData(true));
+      socket.on("catalog_updated", () => fetchDashboardData(true));
+      socket.on("coupon:updated", () => fetchDashboardData(true));
+      socket.on("settings:updated", () => fetchDashboardData(true));
     } catch {}
 
     return () => {
@@ -272,7 +342,7 @@ export default function AdminDashboard() {
             System Overview
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 mt-1 flex items-center gap-2">
-            <span>Live production telemetry from Firestore & MongoDB</span>
+            <span>Live real-time production telemetry from MongoDB Atlas</span>
             {lastSyncTime && (
               <span className="text-[11px] text-slate-400 font-mono hidden sm:inline">
                 • Synced at {lastSyncTime}
@@ -340,6 +410,180 @@ export default function AdminDashboard() {
                 </div>
               );
             })}
+      </div>
+
+      {/* Live Stores, Catalog & Operations Pulse Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <Link
+          href="/shops"
+          className="bg-white border border-slate-200 hover:border-red-300 rounded-2xl p-4 shadow-sm transition group block"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">
+              Live Stores & Shops
+            </span>
+            <Store size={18} className="text-red-600" />
+          </div>
+          <div className="text-2xl font-black text-slate-900 mt-2">
+            {analytics.shopsBreakdown?.totalShops ?? 0} Stores
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+            <span>
+              {analytics.shopsBreakdown?.openShops ?? 0} Open • {analytics.shopsBreakdown?.pendingKycShops ?? 0} Pending KYC
+            </span>
+            <ChevronRight size={14} className="text-slate-400 group-hover:text-red-600" />
+          </div>
+        </Link>
+
+        <Link
+          href="/products"
+          className="bg-white border border-slate-200 hover:border-red-300 rounded-2xl p-4 shadow-sm transition group block"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">
+              Products & Inventory
+            </span>
+            <Package size={18} className="text-orange-600" />
+          </div>
+          <div className="text-2xl font-black text-slate-900 mt-2">
+            {analytics.catalogBreakdown?.totalProducts ?? 0} Items
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+            <span>{analytics.catalogBreakdown?.inStockProducts ?? 0} In Stock Live</span>
+            <ChevronRight size={14} className="text-slate-400 group-hover:text-red-600" />
+          </div>
+        </Link>
+
+        <Link
+          href="/categories"
+          className="bg-white border border-slate-200 hover:border-red-300 rounded-2xl p-4 shadow-sm transition group block"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">
+              Categories & Services
+            </span>
+            <Layers size={18} className="text-indigo-600" />
+          </div>
+          <div className="text-2xl font-black text-slate-900 mt-2">
+            {analytics.catalogBreakdown?.totalCategories ?? 0} Cats • {analytics.catalogBreakdown?.totalServices ?? 0} Svcs
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+            <span>Synced with mobile catalog</span>
+            <ChevronRight size={14} className="text-slate-400 group-hover:text-red-600" />
+          </div>
+        </Link>
+
+        <Link
+          href="/coupons"
+          className="bg-white border border-slate-200 hover:border-red-300 rounded-2xl p-4 shadow-sm transition group block"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">
+              Promos & Action Queue
+            </span>
+            <Tag size={18} className="text-emerald-600" />
+          </div>
+          <div className="text-2xl font-black text-slate-900 mt-2">
+            {analytics.catalogBreakdown?.activeCoupons ?? 0} Coupons • {(analytics.catalogBreakdown?.activeBanners ?? 0) + (analytics.catalogBreakdown?.activeAds ?? 0)} Ads
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
+            <span>
+              {analytics.catalogBreakdown?.pendingPayouts ?? 0} Payouts • {analytics.catalogBreakdown?.openDisputes ?? 0} Disputes
+            </span>
+            <ChevronRight size={14} className="text-slate-400 group-hover:text-red-600" />
+          </div>
+        </Link>
+      </div>
+
+      {/* Live Local Shops & Vendors Directory Snapshot */}
+      <div className="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+              <Store className="text-red-600" size={18} />
+              Live Stores & Local Vendors ({analytics.shopsSummary?.length ?? 0})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Real-time MongoDB store roster — Food ({analytics.shopsBreakdown?.foodShops ?? 0}) • Grocery ({analytics.shopsBreakdown?.groceryShops ?? 0}) • Retail Store ({analytics.shopsBreakdown?.storeShops ?? 0})
+            </p>
+          </div>
+          <Link
+            href="/shops"
+            className="text-xs font-black text-red-600 hover:text-red-700 inline-flex items-center gap-1"
+          >
+            Manage Stores <ChevronRight size={14} />
+          </Link>
+        </div>
+
+        {(analytics.shopsSummary?.length ?? 0) === 0 ? (
+          <div className="text-center py-8 px-4 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+            <p className="text-xs font-bold text-slate-600">No stores registered yet in live MongoDB.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto -mx-4 sm:mx-0">
+            <div className="inline-block min-w-full align-middle px-4 sm:px-0">
+              <table className="min-w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider font-black text-slate-500 bg-slate-50">
+                    <th className="py-3 px-3 rounded-l-xl">Store Name</th>
+                    <th className="py-3 px-3">Vertical</th>
+                    <th className="py-3 px-3">City</th>
+                    <th className="py-3 px-3">Storefront</th>
+                    <th className="py-3 px-3">KYC Status</th>
+                    <th className="py-3 px-3 text-right rounded-r-xl">Orders</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs font-semibold text-slate-700">
+                  {analytics.shopsSummary?.slice(0, 12).map((shop) => (
+                    <tr key={shop.shopId} className="hover:bg-slate-50/80 transition">
+                      <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap">
+                        <div>{shop.name}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{shop.shopId}</div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
+                          {shop.vertical || shop.category}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
+                        {shop.city || "Local Hub"}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            shop.isBlocked
+                              ? "bg-red-100 text-red-800"
+                              : shop.isOpen && shop.isActive
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {shop.isBlocked ? "BLOCKED" : shop.isOpen && shop.isActive ? "OPEN LIVE" : "CLOSED"}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            shop.kycStatus === "APPROVED"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : shop.kycStatus === "REJECTED"
+                              ? "bg-rose-50 text-rose-700 border border-rose-200"
+                              : "bg-amber-50 text-amber-700 border border-amber-200"
+                          }`}
+                        >
+                          {shop.kycStatus}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-black text-slate-900 whitespace-nowrap">
+                        {shop.totalOrders} {shop.rating > 0 ? `• ★${shop.rating.toFixed(1)}` : ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Orders Breakdown & Category-Wise Breakdown */}
@@ -442,7 +686,7 @@ export default function AdminDashboard() {
               Live Operations & Dispatch Feed
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Real-time incoming customer bookings across Delhi NCR & India ({bookings.length} orders)
+              Real-time incoming customer orders & service bookings from MongoDB ({bookings.length} recent)
             </p>
           </div>
         </div>
@@ -460,7 +704,7 @@ export default function AdminDashboard() {
             </div>
             <h4 className="text-slate-900 font-bold text-sm">No active orders right now</h4>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              Incoming bookings from customer app will stream here automatically in real-time via Firestore
+              Incoming bookings and orders from customer app will stream here automatically in real-time via Socket.IO & MongoDB
             </p>
           </div>
         ) : (

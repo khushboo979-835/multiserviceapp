@@ -88,11 +88,12 @@ export default function DisputeAndRefundPage() {
           ? "RESOLVED_NO_REFUND"
           : "REJECTED";
 
-      await apiClient.put(`/admin/disputes/${selectedDispute.id}`, {
+      const res = await apiClient.put(`/admin/disputes/${encodeURIComponent(selectedDispute.id)}`, {
         status: nextStatus,
         refundAmount: finalRefund,
         adminNotes: adminResolutionNote,
-      }).catch(() => null);
+      });
+      if (!res.data?.success) throw new Error(res.data?.message || "Failed to update dispute");
 
       setDisputes((prev) =>
         prev.map((d) =>
@@ -116,7 +117,7 @@ export default function DisputeAndRefundPage() {
           : `Dispute marked as ${nextStatus}.`
       );
     } catch (err: any) {
-      alert("Error resolving dispute: " + err.message);
+      alert("Error resolving dispute: " + (err?.response?.data?.message || err?.message));
     } finally {
       setIsProcessing(false);
     }

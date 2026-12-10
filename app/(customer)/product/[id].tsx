@@ -41,7 +41,6 @@ import {
 import { Alert } from "react-native";
 import { fetchProductDetails, fetchCatalogProducts, catalogKeys } from "../../../src/api/catalog";
 import { Product, ProductVariant } from "../../../src/types";
-import { MOCK_PRODUCTS } from "../../../src/constants/mockData";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import io from "socket.io-client";
@@ -79,16 +78,15 @@ export default function ProductDetailsScreen() {
     mainScrollRef.current?.scrollTo({ y: similarSectionY.current > 0 ? similarSectionY.current - 20 : 600, animated: true });
   };
 
-  // Fetch Product Details with instant cache/mock fallback (0ms load time)
+  // Fetch Product Details live from MongoDB (with query cache reuse)
   const { data: product, isLoading, isError, refetch } = useQuery<Product>({
     queryKey: ["catalog", "product", id],
     initialData: () => {
       const cachedList = queryClient.getQueryData<Product[]>(catalogKeys.products);
       if (cachedList) {
-        const found = cachedList.find((p) => p.id === id);
-        if (found) return found;
+        return cachedList.find((p) => p.id === id);
       }
-      return MOCK_PRODUCTS.find((p) => p.id === id);
+      return undefined;
     },
     queryFn: async () => {
       try {
@@ -97,8 +95,6 @@ export default function ProductDetailsScreen() {
         const list = await fetchCatalogProducts().catch(() => []);
         const found = list.find((p) => p.id === id);
         if (found) return found;
-        const mockFound = MOCK_PRODUCTS.find((p) => p.id === id);
-        if (mockFound) return mockFound;
         throw new Error("Product not found");
       }
     },
@@ -109,17 +105,13 @@ export default function ProductDetailsScreen() {
   // Fetch All Catalog Products for Similar / Related Products section
   const { data: catalogProducts = [] } = useQuery<Product[]>({
     queryKey: catalogKeys.products,
-    initialData: () => MOCK_PRODUCTS,
     queryFn: () => fetchCatalogProducts(),
     staleTime: 1000 * 60 * 5,
   });
 
-  // Filter similar products from same category or popular items (guaranteed fallback)
+  // Filter similar products from live catalog only
   const similarProducts = useMemo(() => {
-    const prods: Product[] =
-      catalogProducts && (catalogProducts as Product[]).length > 0
-        ? (catalogProducts as Product[])
-        : MOCK_PRODUCTS;
+    const prods: Product[] = Array.isArray(catalogProducts) ? catalogProducts : [];
 
     const currentCat = product?.category || product?.categoryName || "";
     const sameCategory = prods.filter(

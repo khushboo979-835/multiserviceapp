@@ -452,3 +452,28 @@ export const walletDeduct = async (req: AuthenticatedRequest, res: Response) => 
   }
 };
 
+/**
+ * Public Runtime Platform Config for Apps (UPI, Merchant, Commission, Support Contacts)
+ * GET /api/payment/config
+ */
+export const getPublicPaymentConfig = async (_req: Request, res: Response) => {
+  try {
+    const settings = await AdminSettings.findOne().lean();
+    return res.status(200).json({
+      success: true,
+      config: {
+        companyUpiId: settings?.companyUpiId || DEFAULT_UPI_ID,
+        merchantName: settings?.merchantName || DEFAULT_MERCHANT_NAME,
+        bankName: DEFAULT_BANK_NAME,
+        commissionRate: Number(settings?.commissionRate ?? DEFAULT_COMMISSION_RATE),
+        convenienceFee: Number(settings?.convenienceFee ?? 29),
+        gstPercentage: Number(settings?.gstPercentage ?? 18),
+        supportContact: settings?.supportContact || "+91 95078 60048",
+        supportEmail: settings?.supportEmail || "support@inishacityservice.com",
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to load config" });
+  }
+};
+

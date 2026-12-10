@@ -249,20 +249,19 @@ export const DEFAULT_CATALOG_BANNERS: CatalogBanner[] = [
 export const fetchCatalogBanners = async (): Promise<CatalogBanner[]> => {
   try {
     const list = asList(await fetchJson("/banners"), "banners");
-    if (!list || list.length === 0) return DEFAULT_CATALOG_BANNERS;
-    const filtered = list.filter((item) => item && item.isActive !== false).map((item, index) => ({
+    if (!list || list.length === 0) return [];
+    return list.filter((item) => item && item.isActive !== false).map((item, index) => ({
       id: nonEmptyString(item.id || item._id, `banner-${index}`),
       title: nonEmptyString(item.title, "Special offer"),
       subtitle: nonEmptyString(item.subtitle, ""),
       tag: nonEmptyString(item.tag, "OFFER"),
-      imageUrl: nonEmptyString(item.imageUrl, "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=800&q=80"),
+      imageUrl: nonEmptyString(item.imageUrl, ""),
       targetCategory: nonEmptyString(item.targetCategory, "All Services"),
       isActive: item.isActive !== false,
       order: numberOr(item.order, index),
     }));
-    return filtered.length > 0 ? filtered : DEFAULT_CATALOG_BANNERS;
-  } catch (error) {
-    return DEFAULT_CATALOG_BANNERS;
+  } catch {
+    return [];
   }
 };
 
@@ -271,18 +270,26 @@ export const fetchCatalogOffers = async (): Promise<CatalogBanner[]> => {
     const data = await fetchJson("/offers");
     const rawList = asList(data, "offers").length > 0 ? asList(data, "offers") : asList(data, "banners");
     if (!rawList || rawList.length === 0) return fetchCatalogBanners();
-    const filtered = rawList.filter((item) => item && item.isActive !== false).map((item, index) => ({
+    return rawList.filter((item) => item && item.isActive !== false).map((item, index) => ({
       id: nonEmptyString(item.id || item._id, `offer-${index}`),
       title: nonEmptyString(item.title, "Special Offer"),
       subtitle: nonEmptyString(item.subtitle, ""),
       tag: nonEmptyString(item.tag, "SPECIAL OFFER"),
-      imageUrl: nonEmptyString(item.imageUrl, "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=800&q=80"),
+      imageUrl: nonEmptyString(item.imageUrl, ""),
       targetCategory: nonEmptyString(item.targetCategory, "All Services"),
       isActive: item.isActive !== false,
       order: numberOr(item.order, index),
     }));
-    return filtered.length > 0 ? filtered : DEFAULT_CATALOG_BANNERS;
   } catch {
     return fetchCatalogBanners();
+  }
+};
+
+export const fetchActiveCoupons = async () => {
+  try {
+    const data = await fetchJson("/ecommerce/coupons");
+    return Array.isArray(data?.coupons) ? data.coupons : [];
+  } catch {
+    return [];
   }
 };

@@ -15,6 +15,7 @@ import { LocationService } from "../../../src/services/location.service";
 import PaymentModal from "../../../src/components/payment/PaymentModal";
 import { apiClient } from "../../../src/api/apiClient";
 import { downloadInvoicePdf } from "../../../src/utils/invoiceDownload";
+import CancelConfirmModal from "../../../src/components/common/CancelConfirmModal";
 import {
   sendProviderAssignedNotification,
   sendProviderArrivedNotification,
@@ -39,6 +40,7 @@ export default function TrackBookingScreen() {
   const [chatVisible, setChatVisible] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
+  const [cancelModalVisible, setCancelModalVisible] = useState(false);
 
   // Restore & poll booking from MongoDB backend (5-second real-time sync)
   useEffect(() => {
@@ -298,37 +300,44 @@ export default function TrackBookingScreen() {
     }
   };
   const currentStepIdx = getStepIndex(activeBooking.status);
-  const isAwaitingOrApproved = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING_PROVIDER", "APPROVED"].includes(activeBooking.status);
-  const canCancel = isAwaitingOrApproved;
+  const isCancelled = activeBooking.status === "CANCELLED" || (activeBooking.status as any) === "REJECTED";
+  const isAwaitingOrApproved = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "PENDING_PROVIDER", "APPROVED"].includes(activeBooking.status);
+  const canCancel = [
+    "AWAITING_APPROVAL",
+    "PENDING_ADMIN_APPROVAL",
+    "PENDING",
+    "PLACED",
+    "PENDING_PROVIDER",
+    "APPROVED",
+    "ASSIGNED",
+    "ACCEPTED",
+    "EN_ROUTE",
+    "ARRIVED",
+  ].includes(String(activeBooking.status || "").toUpperCase());
 
   const handleCancelBooking = () => {
-    Alert.alert(
-      "Cancel Booking?",
-      "Are you sure you want to cancel this doorstep service booking?",
-      [
-        { text: "Keep Booking", style: "cancel" },
-        {
-          text: "Yes, Cancel",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              const res = await apiClient.put(`/bookings/${activeBooking.id}/cancel`, {
-                reason: "Cancelled by customer",
-              });
-              if (res.data?.success) {
-                updateActiveBookingStatus("CANCELLED", [
-                  ...(activeBooking.timeline || []),
-                  { status: "CANCELLED", timestamp: new Date().toISOString(), note: "Cancelled by customer" },
-                ]);
-                Alert.alert("Booking Cancelled", "Your service booking has been cancelled.");
-              }
-            } catch (err: any) {
-              Alert.alert("Notice", err?.response?.data?.message || "Failed to cancel booking.");
-            }
-          },
-        },
-      ]
-    );
+    setCancelModalVisible(true);
+  };
+
+  const handleConfirmCancelBooking = async (reason: string) => {
+    try {
+      const targetId = String((activeBooking as any).bookingId || activeBooking.id || "");
+      const res = await apiClient.put(`/bookings/${encodeURIComponent(targetId)}/cancel`, {
+        reason,
+      });
+      if (res.data?.success) {
+        updateActiveBookingStatus("CANCELLED", [
+          ...(activeBooking.timeline || []),
+          { status: "CANCELLED", timestamp: new Date().toISOString(), note: reason },
+        ]);
+        setCancelModalVisible(false);
+        Alert.alert("Booking Cancelled", "Your service booking has been cancelled.");
+        return;
+      }
+      throw new Error(res.data?.message || "Failed to cancel booking.");
+    } catch (err: any) {
+      Alert.alert("Cannot Cancel", err?.response?.data?.message || err?.message || "Failed to cancel booking.");
+    }
   };
 
   const handleCallProvider = () => {
@@ -357,28 +366,32 @@ export default function TrackBookingScreen() {
         <View style={{ width: 44 }} />
       </View>
 
-      {/* Live Map with Google Maps */}
-      <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
-        <LiveTrackingMap
-          customerCoords={
-            isValidMapCoordinate(
-              Number(activeBooking.selectedAddress?.latitude),
-              Number(activeBooking.selectedAddress?.longitude)
-            )
-              ? {
-                  latitude: Number(activeBooking.selectedAddress?.latitude),
-                  longitude: Number(activeBooking.selectedAddress?.longitude),
-                }
-              : null
-          }
-          providerCoords={hasAssignedPartner ? providerLoc : null}
-          routeCoordinates={routeCoordinates}
-          directionsInfo={directionsInfo}
-          hasAssignedPartner={hasAssignedPartner}
-          statusText={getStatusDescription()}
-          vehicleNumber={vehicleNo}
-        />
-      </View>
+      {/* Live Map with Google Maps (hidden when cancelled) */}
+      {isCancelled ? (
+        <View style={{ paddingTop: insets.top + 64 }} />
+      ) : (
+        <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
+          <LiveTrackingMap
+            customerCoords={
+              isValidMapCoordinate(
+                Number(activeBooking.selectedAddress?.latitude),
+                Number(activeBooking.selectedAddress?.longitude)
+              )
+                ? {
+                    latitude: Number(activeBooking.selectedAddress?.latitude),
+                    longitude: Number(activeBooking.selectedAddress?.longitude),
+                  }
+                : null
+            }
+            providerCoords={hasAssignedPartner ? providerLoc : null}
+            routeCoordinates={routeCoordinates}
+            directionsInfo={directionsInfo}
+            hasAssignedPartner={hasAssignedPartner}
+            statusText={getStatusDescription()}
+            vehicleNumber={vehicleNo}
+          />
+        </View>
+      )}
 
       {/* Driver/Technician Bottom Sheet Card */}
       <View style={[styles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
@@ -814,6 +827,28 @@ export default function TrackBookingScreen() {
                 Need Help / WhatsApp Support
               </Text>
             </TouchableOpacity>
+
+            {canCancel && (
+              <TouchableOpacity
+                onPress={handleCancelBooking}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  backgroundColor: "#fef2f2",
+                  borderWidth: 1,
+                  borderColor: "#fca5a5",
+                  paddingVertical: 12,
+                  borderRadius: 14,
+                }}
+              >
+                <XCircle size={16} color="#dc2626" />
+                <Text style={{ fontSize: 13, fontWeight: "800", color: "#dc2626" }}>
+                  Cancel Booking
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </ScrollView>
       </View>
@@ -855,6 +890,14 @@ export default function TrackBookingScreen() {
             ]);
           }
         }}
+      />
+
+      <CancelConfirmModal
+        visible={cancelModalVisible}
+        kind="BOOKING"
+        referenceLabel={String((activeBooking as any).bookingId || activeBooking.id || "").slice(-8)}
+        onClose={() => setCancelModalVisible(false)}
+        onConfirm={handleConfirmCancelBooking}
       />
     </View>
   );

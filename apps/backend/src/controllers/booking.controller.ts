@@ -1009,6 +1009,15 @@ export const cancelBooking = async (req: AuthenticatedRequest, res: Response) =>
       return res.status(403).json({ success: false, message: "Unauthorized to cancel this booking." });
     }
 
+    if (String(booking.status || "").toUpperCase() === "CANCELLED") {
+      return res.status(200).json({
+        success: true,
+        alreadyCancelled: true,
+        message: "Booking is already cancelled.",
+        booking: serializeBookingForCaller(req, booking),
+      });
+    }
+
     const transition = validateBookingTransition(booking.status, "CANCELLED", {
       isAdmin,
     });

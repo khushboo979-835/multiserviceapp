@@ -44,6 +44,7 @@ import { apiClient } from "../../../src/api/apiClient";
 import { StoreOrder } from "../../../src/types";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import { downloadInvoicePdf } from "../../../src/utils/invoiceDownload";
+import CancelConfirmModal from "../../../src/components/common/CancelConfirmModal";
 import SafeImage from "../../../src/components/common/SafeImage";
 
 const { width } = Dimensions.get("window");
@@ -184,59 +185,50 @@ export default function OrdersScreen() {
     }, [fetchMyData])
   );
 
+  const [cancelTarget, setCancelTarget] = useState<{
+    kind: "ORDER" | "BOOKING";
+    id: string;
+    label: string;
+  } | null>(null);
+
   const handleCancelOrder = (orderId: string, orderNumber: string) => {
-    Alert.alert(
-      "Cancel Order?",
-      `Are you sure you want to cancel order #${orderNumber}?`,
-      [
-        { text: "Keep Order", style: "cancel" },
-        {
-          text: "Yes, Cancel",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              const res = await apiClient.put(`/orders/${orderId}/cancel`, {
-                reason: "Cancelled by customer from app",
-              });
-              if (res.data?.success) {
-                useCartStore.getState().updateOrderStatus(orderId, "CANCELLED");
-                fetchMyData(true);
-                Alert.alert("Order Cancelled", `Order #${orderNumber} has been cancelled.`);
-              }
-            } catch (err: any) {
-              Alert.alert("Notice", err?.response?.data?.message || "Failed to cancel order.");
-            }
-          },
-        },
-      ]
-    );
+    setCancelTarget({ kind: "ORDER", id: orderId, label: orderNumber || orderId });
   };
 
   const handleCancelBooking = (bookingId: string) => {
-    Alert.alert(
-      "Cancel Booking?",
-      "Are you sure you want to cancel this doorstep service booking?",
-      [
-        { text: "Keep Booking", style: "cancel" },
-        {
-          text: "Yes, Cancel",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              const res = await apiClient.put(`/bookings/${bookingId}/cancel`, {
-                reason: "Cancelled by customer from app",
-              });
-              if (res.data?.success) {
-                fetchMyData(true);
-                Alert.alert("Booking Cancelled", "Your service booking has been cancelled.");
-              }
-            } catch (err: any) {
-              Alert.alert("Notice", err?.response?.data?.message || "Failed to cancel booking.");
-            }
-          },
-        },
-      ]
-    );
+    setCancelTarget({ kind: "BOOKING", id: bookingId, label: String(bookingId).slice(-8) });
+  };
+
+  const handleConfirmCancel = async (reason: string) => {
+    if (!cancelTarget) return;
+    const target = cancelTarget;
+    try {
+      if (target.kind === "ORDER") {
+        const res = await apiClient.put(`/orders/${encodeURIComponent(target.id)}/cancel`, { reason });
+        if (res.data?.success) {
+          useCartStore.getState().updateOrderStatus(target.id, "CANCELLED");
+          await fetchMyData(true);
+          setCancelTarget(null);
+          Alert.alert("Order Cancelled", `Order #${target.label} has been cancelled.`);
+          return;
+        }
+        throw new Error(res.data?.message || "Could not cancel order.");
+      } else {
+        const res = await apiClient.put(`/bookings/${encodeURIComponent(target.id)}/cancel`, { reason });
+        if (res.data?.success) {
+          await fetchMyData(true);
+          setCancelTarget(null);
+          Alert.alert("Booking Cancelled", "Your service booking has been cancelled.");
+          return;
+        }
+        throw new Error(res.data?.message || "Could not cancel booking.");
+      }
+    } catch (err: any) {
+      Alert.alert(
+        "Cannot Cancel",
+        err?.response?.data?.message || err?.message || "Please try again or contact support."
+      );
+    }
   };
 
   const handleShareInvoice = async (order: StoreOrder) => {
@@ -346,8 +338,23 @@ export default function OrdersScreen() {
               const isAssignedOrPacked = ["ASSIGNED", "PACKED", "PREPARING", "READY_FOR_PICKUP"].includes(st);
               const isOut = st === "OUT_FOR_DELIVERY";
               const isDelivered = st === "DELIVERED";
-              const isCancelled = st === "CANCELLED";
-              const canCancel = isAwaiting || st === "APPROVED";
+              const isCancelled = st === "CANCELLED" || st === "REJECTED";
+              const canCancel = [
+                "AWAITING_APPROVAL",
+                "PENDING_ADMIN_APPROVAL",
+                "PENDING",
+                "PLACED",
+                "APPROVED",
+                "ADMIN_APPROVED",
+                "SHOP_ACCEPTED",
+                "ACCEPTED",
+                "PREPARING",
+                "PACKED",
+                "READY_FOR_PICKUP",
+                "RIDER_ASSIGNED",
+                "ASSIGNED",
+                "RIDER_ACCEPTED",
+              ].includes(st);
               const showOtpBanner =
                 !isCancelled &&
                 !isDelivered &&
@@ -357,9 +364,11 @@ export default function OrdersScreen() {
                 order.otp !== "---";
 
               const getFriendlyStatus = () => {
-                if (isAwaiting) return "Waiting for Admin Approval";
-                if (st === "APPROVED") return "Approved by Admin";
-                if (st === "ASSIGNED") return "Partner Assigned";
+                if (isAwaiting) return "Waiting Approval";
+                if (st === "APPROVED" || st === "ADMIN_APPROVED") return "Approved by Admin";
+                if (st === "SHOP_ACCEPTED" || st === "ACCEPTED") return "Accepted by Store";
+                if (st === "ASSIGNED" || st === "RIDER_ASSIGNED") return "Rider Assigned";
+                if (st === "RIDER_ACCEPTED") return "Rider En Route to Store";
                 if (st === "PACKED" || st === "PREPARING" || st === "READY_FOR_PICKUP") return "Packed & Ready";
                 if (isOut) return "Out for Delivery";
                 if (isDelivered) return "Delivered";
@@ -522,7 +531,18 @@ export default function OrdersScreen() {
                 const isAwaiting = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(st);
                 const isCancelled = st === "CANCELLED" || st === "REJECTED";
                 const isDone = st === "COMPLETED" || st === "SUCCESS";
-                const canCancel = isAwaiting || st === "APPROVED";
+                const canCancel = [
+                  "AWAITING_APPROVAL",
+                  "PENDING_ADMIN_APPROVAL",
+                  "PENDING",
+                  "PLACED",
+                  "PENDING_PROVIDER",
+                  "APPROVED",
+                  "ASSIGNED",
+                  "ACCEPTED",
+                  "EN_ROUTE",
+                  "ARRIVED",
+                ].includes(st);
                 const partnerName = b.assignedPartner?.name || b.providerName || null;
                 const partnerPhone = b.assignedPartner?.phone || b.providerPhone || "";
                 const otpVal = b.startServiceOtp || b.otp || "";
@@ -788,6 +808,14 @@ export default function OrdersScreen() {
           </View>
         </Modal>
       )}
+
+      <CancelConfirmModal
+        visible={Boolean(cancelTarget)}
+        kind={cancelTarget?.kind || "ORDER"}
+        referenceLabel={cancelTarget?.label || ""}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={handleConfirmCancel}
+      />
     </SafeAreaView>
   );
 }

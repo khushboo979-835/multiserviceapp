@@ -1610,7 +1610,11 @@ export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
     const reason = req.body?.reason || "Cancelled by customer";
 
     const order = await Order.findOne({
-      $or: [{ orderId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined }],
+      $or: [
+        { orderId: id },
+        { orderNumber: id },
+        { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : undefined },
+      ],
     });
 
     if (!order) {
@@ -1629,6 +1633,15 @@ export const cancelOrder = async (req: AuthenticatedRequest, res: Response) => {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to cancel this order.",
+      });
+    }
+
+    if (String(order.status || "").toUpperCase() === "CANCELLED") {
+      return res.status(200).json({
+        success: true,
+        alreadyCancelled: true,
+        message: "Order is already cancelled.",
+        order,
       });
     }
 

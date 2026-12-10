@@ -875,7 +875,16 @@ async function runPhase3Tests() {
     assert.equal(pubCfg.status, 200);
     assert.equal(pubCfg.data.config.companyUpiId, "inishacity@ybl");
     assert.equal(pubCfg.data.config.merchantName, "Inisha Live Store");
-    console.log("  ✓ Test 10 passed (Live Admin Analytics, Commissions, Coupons CRUD, Disputes Refund, Broadcast & Payment Config)");
+
+    // Customer cancel flow after Admin approval (ADMIN_APPROVED -> CANCELLED + idempotent repeat)
+    assert.equal((await api.put(`/orders/${qOrderId}/approve`, {}, adminHdr)).status, 200);
+    const cancelApprovedOrd = await api.put(`/orders/${qOrderId}/cancel`, { reason: "Ordered by mistake" }, custHdr);
+    assert.equal(cancelApprovedOrd.status, 200, JSON.stringify(cancelApprovedOrd.data));
+    assert.equal(cancelApprovedOrd.data.order.status, "CANCELLED");
+    const cancelRepeatOrd = await api.put(`/orders/${qOrderId}/cancel`, { reason: "Repeat tap" }, custHdr);
+    assert.equal(cancelRepeatOrd.status, 200);
+    assert.equal(cancelRepeatOrd.data.alreadyCancelled, true);
+    console.log("  ✓ Test 10 passed (Live Admin Analytics, Commissions, Coupons CRUD, Disputes Refund, Broadcast, Payment Config & Cancel after Approval)");
 
     console.log("\n[Phase3 E2E] ALL 10 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {

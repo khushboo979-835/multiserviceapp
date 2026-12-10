@@ -42,6 +42,7 @@ import SafeImage from "../../../src/components/common/SafeImage";
 import { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
 import { apiClient } from "../../../src/api/apiClient";
 import { downloadInvoicePdf } from "../../../src/utils/invoiceDownload";
+import CancelConfirmModal from "../../../src/components/common/CancelConfirmModal";
 import { io, Socket } from "socket.io-client";
 import {
   sendOrderAcceptedNotification,
@@ -552,34 +553,40 @@ export default function TrackOrderScreen() {
     "PLACED",
     "ADMIN_APPROVED",
     "APPROVED",
+    "SHOP_ACCEPTED",
+    "ACCEPTED",
+    "PREPARING",
+    "PACKED",
+    "READY_FOR_PICKUP",
+    "RIDER_ASSIGNED",
+    "ASSIGNED",
+    "RIDER_ACCEPTED",
   ].includes(normalizedOrderStatus);
+  const [cancelModalVisible, setCancelModalVisible] = useState(false);
 
   const handleCancelOrder = () => {
-    Alert.alert(
-      "Cancel Order?",
-      `Are you sure you want to cancel order #${order.orderNumber}?`,
-      [
-        { text: "Keep Order", style: "cancel" },
-        {
-          text: "Yes, Cancel",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              const res = await apiClient.put(`/orders/${order.id}/cancel`, {
-                reason: "Cancelled by customer from tracking screen",
-              });
-              if (res.data?.success) {
-                setActiveOrder((prev) => (prev ? { ...prev, status: "CANCELLED" } : prev));
-                updateOrderStatus(order.id, "CANCELLED");
-                Alert.alert("Order Cancelled", "Your order has been cancelled cleanly.");
-              }
-            } catch (err: any) {
-              Alert.alert("Notice", err?.response?.data?.message || "Could not cancel order.");
-            }
-          },
-        },
-      ]
-    );
+    setCancelModalVisible(true);
+  };
+
+  const handleConfirmCancelOrder = async (reason: string) => {
+    try {
+      const res = await apiClient.put(`/orders/${encodeURIComponent(order.id)}/cancel`, {
+        reason,
+      });
+      if (res.data?.success) {
+        setActiveOrder((prev) => (prev ? { ...prev, status: "CANCELLED" } : prev));
+        updateOrderStatus(order.id, "CANCELLED");
+        setCancelModalVisible(false);
+        Alert.alert("Order Cancelled", `Order #${order.orderNumber} has been cancelled.`);
+        return;
+      }
+      throw new Error(res.data?.message || "Could not cancel order.");
+    } catch (err: any) {
+      Alert.alert(
+        "Cannot Cancel",
+        err?.response?.data?.message || err?.message || "Could not cancel order."
+      );
+    }
   };
 
   const handleCallDriver = () => {
@@ -644,9 +651,24 @@ export default function TrackOrderScreen() {
           </Text>
         </View>
 
-        <View style={styles.fastPill}>
-          <Clock size={12} color="#16a34a" />
-          <Text style={styles.fastPillText} numberOfLines={1}>
+        <View
+          style={[
+            styles.fastPill,
+            isCancelledPhase && { backgroundColor: "#fef2f2", borderColor: "#fecaca" },
+          ]}
+        >
+          {isCancelledPhase ? (
+            <XCircle size={12} color="#dc2626" />
+          ) : (
+            <Clock size={12} color="#16a34a" />
+          )}
+          <Text
+            style={[
+              styles.fastPillText,
+              isCancelledPhase && { color: "#dc2626" },
+            ]}
+            numberOfLines={1}
+          >
             {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
               ? "Pending"
               : order.status === "APPROVED" || order.status === "ADMIN_APPROVED"
@@ -660,35 +682,37 @@ export default function TrackOrderScreen() {
         </View>
       </View>
 
-      {/* Live Map with Route Polyline */}
-      <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
-        <LiveTrackingMap
-          customerCoords={customerCoords}
-          providerCoords={hasAssignedRider ? driverLoc : null}
-          shopCoords={shopCoords}
-          routeCoordinates={routeCoordinates}
-          directionsInfo={directionsInfo}
-          hasAssignedPartner={hasAssignedRider}
-          statusText={
-            isDeliveredPhase
-              ? "Order Delivered"
-              : isCancelledPhase
-              ? "Order Cancelled"
-              : isWaitingAdminApproval
-              ? "Waiting for Admin Approval"
-              : isApprovedAwaitingPartner && !hasAssignedRider
-              ? "Approved — Assigning Delivery Partner"
-              : normalizedOrderStatus === "RIDER_ASSIGNED"
-              ? "Delivery Partner Assigned"
-              : normalizedOrderStatus === "RIDER_ACCEPTED" || normalizedOrderStatus === "REACHED_SHOP"
-              ? "Rider At Store Pickup"
-              : isOutForDeliveryPhase
-              ? "Driver is on the way"
-              : "Order in progress"
-          }
-          vehicleNumber={order.deliveryPartner?.vehicleNumber || ""}
-        />
-      </View>
+      {/* Live Map with Route Polyline (hidden when order is cancelled to avoid empty map) */}
+      {isCancelledPhase ? (
+        <View style={{ paddingTop: insets.top + 64 }} />
+      ) : (
+        <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
+          <LiveTrackingMap
+            customerCoords={customerCoords}
+            providerCoords={hasAssignedRider ? driverLoc : null}
+            shopCoords={shopCoords}
+            routeCoordinates={routeCoordinates}
+            directionsInfo={directionsInfo}
+            hasAssignedPartner={hasAssignedRider}
+            statusText={
+              isDeliveredPhase
+                ? "Order Delivered"
+                : isWaitingAdminApproval
+                ? "Waiting for Admin Approval"
+                : isApprovedAwaitingPartner && !hasAssignedRider
+                ? "Approved — Assigning Delivery Partner"
+                : normalizedOrderStatus === "RIDER_ASSIGNED"
+                ? "Delivery Partner Assigned"
+                : normalizedOrderStatus === "RIDER_ACCEPTED" || normalizedOrderStatus === "REACHED_SHOP"
+                ? "Rider At Store Pickup"
+                : isOutForDeliveryPhase
+                ? "Driver is on the way"
+                : "Order in progress"
+            }
+            vehicleNumber={order.deliveryPartner?.vehicleNumber || ""}
+          />
+        </View>
+      )}
 
       {/* Order Progress & Details Bottom Sheet */}
       <View
@@ -1097,6 +1121,14 @@ export default function TrackOrderScreen() {
           </View>
         </ScrollView>
       </View>
+
+      <CancelConfirmModal
+        visible={cancelModalVisible}
+        kind="ORDER"
+        referenceLabel={order.orderNumber || order.id}
+        onClose={() => setCancelModalVisible(false)}
+        onConfirm={handleConfirmCancelOrder}
+      />
     </View>
   );
 }

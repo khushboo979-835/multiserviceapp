@@ -60,6 +60,11 @@ export default function OrdersScreen() {
   const { bookingHistory, activeBooking } = useBookingStore();
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<StoreOrder | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<{
+    kind: "ORDER" | "BOOKING";
+    id: string;
+    label: string;
+  } | null>(null);
 
   const fetchMyData = useCallback(async (silent = false) => {
     if (!user) {
@@ -184,12 +189,6 @@ export default function OrdersScreen() {
       };
     }, [fetchMyData])
   );
-
-  const [cancelTarget, setCancelTarget] = useState<{
-    kind: "ORDER" | "BOOKING";
-    id: string;
-    label: string;
-  } | null>(null);
 
   const handleCancelOrder = (orderId: string, orderNumber: string) => {
     setCancelTarget({ kind: "ORDER", id: orderId, label: orderNumber || orderId });

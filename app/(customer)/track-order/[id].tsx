@@ -57,6 +57,7 @@ export default function TrackOrderScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { updateOrderStatus, addItem } = useCartStore();
   const [mapExpanded, setMapExpanded] = useState(false);
+  const [cancelModalVisible, setCancelModalVisible] = useState(false);
 
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
   const [loadingOrder, setLoadingOrder] = useState(true);
@@ -562,7 +563,6 @@ export default function TrackOrderScreen() {
     "ASSIGNED",
     "RIDER_ACCEPTED",
   ].includes(normalizedOrderStatus);
-  const [cancelModalVisible, setCancelModalVisible] = useState(false);
 
   const handleCancelOrder = () => {
     setCancelModalVisible(true);

@@ -1,5 +1,6 @@
 import React, { ErrorInfo, ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
+import { router } from "expo-router";
 
 interface Props {
   children: ReactNode;
@@ -20,6 +21,14 @@ export default class AppErrorBoundary extends React.Component<Props, State> {
     console.error("Unhandled screen render error", error, info.componentStack);
   }
 
+  private handleGoHome = () => {
+    this.setState({ hasError: false }, () => {
+      try {
+        router.replace("/(customer)/(tabs)" as any);
+      } catch {}
+    });
+  };
+
   render() {
     if (!this.state.hasError) return this.props.children;
 
@@ -31,13 +40,22 @@ export default class AppErrorBoundary extends React.Component<Props, State> {
         <Text style={{ color: "#475569", fontSize: 14, marginTop: 8, textAlign: "center" }}>
           The screen could not be displayed. Please try again.
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => this.setState({ hasError: false })}
-          style={{ marginTop: 20, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 8, backgroundColor: "#dc2626" }}
-        >
-          <Text style={{ color: "#ffffff", fontSize: 14, fontWeight: "700" }}>Retry</Text>
-        </Pressable>
+        <View style={{ flexDirection: "row", gap: 12, marginTop: 20 }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => this.setState({ hasError: false })}
+            style={{ paddingHorizontal: 20, paddingVertical: 12, borderRadius: 8, backgroundColor: "#dc2626" }}
+          >
+            <Text style={{ color: "#ffffff", fontSize: 14, fontWeight: "700" }}>Retry</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={this.handleGoHome}
+            style={{ paddingHorizontal: 20, paddingVertical: 12, borderRadius: 8, backgroundColor: "#0f172a" }}
+          >
+            <Text style={{ color: "#ffffff", fontSize: 14, fontWeight: "700" }}>Go Home</Text>
+          </Pressable>
+        </View>
       </View>
     );
   }

@@ -346,9 +346,9 @@ export default function DisputeAndRefundPage() {
 
       {/* Refund / Resolution Modal */}
       {refundModalOpen && selectedDispute && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-6 shadow-2xl my-8 space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-6 py-4 bg-white">
               <div>
                 <span className="font-mono text-xs font-black text-red-600 bg-red-50 px-2 py-0.5 rounded border border-red-200">
                   {selectedDispute.bookingId}
@@ -356,12 +356,15 @@ export default function DisputeAndRefundPage() {
                 <h3 className="font-black text-base text-slate-900 mt-1">Dispute Resolution</h3>
               </div>
               <button
+                type="button"
                 onClick={() => setRefundModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
               >
                 <X size={16} />
               </button>
             </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
 
             {/* Complaint details */}
             <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-2 text-xs">
@@ -430,6 +433,7 @@ export default function DisputeAndRefundPage() {
                   {isProcessing ? "Processing..." : `Issue ₹${refundAmount} Refund`}
                 </button>
               </div>
+            </div>
             </div>
           </div>
         </div>

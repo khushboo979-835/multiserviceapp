@@ -636,10 +636,10 @@ export default function ProductsPage() {
 
       {/* Add / Edit Product Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 my-8 animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
-            <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-4">
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-6 py-4 bg-white">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center">
                   <Package size={18} />
@@ -654,6 +654,7 @@ export default function ProductsPage() {
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
               >
@@ -662,7 +663,7 @@ export default function ProductsPage() {
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleSaveProduct} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1 custom-scrollbar">
+            <form onSubmit={handleSaveProduct} className="flex-1 overflow-y-auto px-6 py-4 space-y-4 custom-scrollbar">
               {/* Basic Details */}
               <div className="space-y-3">
                 <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">

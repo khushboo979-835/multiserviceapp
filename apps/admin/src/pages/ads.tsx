@@ -384,9 +384,9 @@ export default function AdsManagementPage() {
 
       {/* Create / Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 my-8">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-white">
               <div className="flex items-center gap-2.5">
                 <Megaphone className="w-5 h-5 text-red-600" />
                 <h2 className="text-lg font-extrabold text-slate-900">
@@ -394,6 +394,7 @@ export default function AdsManagementPage() {
                 </h2>
               </div>
               <button
+                type="button"
                 onClick={() => setModalOpen(false)}
                 className="p-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
               >
@@ -401,7 +402,7 @@ export default function AdsManagementPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveAd} className="space-y-4 mt-4 max-h-[75vh] overflow-y-auto pr-1">
+            <form onSubmit={handleSaveAd} className="flex-1 overflow-y-auto space-y-4 px-6 py-4">
               <ImageUploadPicker
                 value={formData.imageUrl}
                 onChange={(url) => setFormData({ ...formData, imageUrl: url })}

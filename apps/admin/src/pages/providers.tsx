@@ -480,10 +480,10 @@ export default function AdminProviders() {
 
       {/* Onboard Partner Modal */}
       {onboardModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl my-8">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
             {/* Modal Header */}
-            <div className="flex justify-between items-center mb-5 border-b border-slate-100 pb-3">
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-5 sm:px-6 py-4 bg-white">
               <div>
                 <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
                   <UserPlus className="text-red-600" size={20} />
@@ -494,6 +494,7 @@ export default function AdminProviders() {
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setOnboardModalOpen(false);
                   setCreatedPartnerSuccess(null);
@@ -503,6 +504,8 @@ export default function AdminProviders() {
                 <X size={16} />
               </button>
             </div>
+
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
 
             {createdPartnerSuccess ? (
               <div className="bg-emerald-50 border border-emerald-200 p-5 rounded-2xl text-center space-y-4">
@@ -714,6 +717,7 @@ export default function AdminProviders() {
                 </div>
               </form>
             )}
+            </div>
           </div>
         </div>
       )}

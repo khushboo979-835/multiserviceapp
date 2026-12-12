@@ -886,7 +886,65 @@ async function runPhase3Tests() {
     assert.equal(cancelRepeatOrd.data.alreadyCancelled, true);
     console.log("  ✓ Test 10 passed (Live Admin Analytics, Commissions, Coupons CRUD, Disputes Refund, Broadcast, Payment Config & Cancel after Approval)");
 
-    console.log("\n[Phase3 E2E] ALL 10 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 11: Variant Price Parity (/orders/quote === /orders/checkout)
+    // =========================================================================
+    const variantProd = await Product.create({
+      id: "prod_air_fryer_var",
+      name: "AIR FRYER PRO",
+      category: "Electronics",
+      categoryId: "electronics",
+      categoryName: "Electronics",
+      imageUrl: "https://example.com/air-fryer.jpg",
+      unit: "1 Unit",
+      price: 1999,
+      originalPrice: 7199,
+      shopId: "shop_patna_fresh",
+      shopName: "Patna Fresh Mart",
+      inStock: true,
+      stockCount: 15,
+      variants: [
+        { name: "Capacity", options: ["4L", "5L"], price: 3199, mrp: 7199 },
+      ],
+    });
+    const varQuoteRes = await api.post("/orders/quote", {
+      shopId: "shop_patna_fresh",
+      items: [{ productId: variantProd.id, variant: "Capacity: 5L", quantity: 1 }],
+      isGift: false,
+    });
+    assert.equal(varQuoteRes.status, 200);
+    assert.equal(varQuoteRes.data.pricing.subtotal, 3199);
+    assert.equal(varQuoteRes.data.pricing.tax, 160);
+    assert.equal(varQuoteRes.data.pricing.total, 3359);
+
+    const varCheckoutRes = await api.post(
+      "/orders/checkout",
+      {
+        shopId: "shop_patna_fresh",
+        items: [{ productId: variantProd.id, variant: "Capacity: 5L", quantity: 1 }],
+        deliveryAddress: { street: "Boring Road", phone: "9111222333", coordinates: [85.125, 25.619] },
+        paymentMethod: "UPI",
+      },
+      custHdr
+    );
+    assert.equal(varCheckoutRes.status, 201, JSON.stringify(varCheckoutRes.data));
+    assert.deepEqual(
+      {
+        subtotal: varCheckoutRes.data.order.pricing.subtotal,
+        tax: varCheckoutRes.data.order.pricing.tax,
+        total: varCheckoutRes.data.order.pricing.total,
+      },
+      {
+        subtotal: varQuoteRes.data.pricing.subtotal,
+        tax: varQuoteRes.data.pricing.tax,
+        total: varQuoteRes.data.pricing.total,
+      }
+    );
+    assert.equal(varCheckoutRes.data.order.items[0].price, 3199);
+    assert.equal(varCheckoutRes.data.order.items[0].variant, "Capacity: 5L");
+    console.log("  ✓ Test 11 passed (Variant price parity: /orders/quote === /orders/checkout)");
+
+    console.log("\n[Phase3 E2E] ALL 11 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

@@ -31,6 +31,48 @@ import {
   validateOrderTransition,
 } from "../utils/bookingLifecycle";
 
+/**
+ * Shared unit-price resolver used by both /orders/quote and /orders/checkout.
+ * Ensures variant pricing matches Customer Product Detail, Cart, Admin, and Invoice PDF.
+ */
+const resolveProductUnitPrice = (prod: any, rawVariant?: string): number => {
+  let resolved = Number(prod?.price) || 0;
+  const variantText = String(rawVariant || "").trim();
+  if (!variantText || !Array.isArray(prod?.variants) || prod.variants.length === 0) {
+    return resolved;
+  }
+
+  const tokens = variantText
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const variantGroup of prod.variants) {
+    const groupPrice = Number(variantGroup?.price);
+    if (!Number.isFinite(groupPrice) || groupPrice <= 0) continue;
+
+    const groupName = String(variantGroup?.name || "").trim().toLowerCase();
+    const options = Array.isArray(variantGroup?.options)
+      ? variantGroup.options.map((o: any) => String(o || "").trim().toLowerCase()).filter(Boolean)
+      : [];
+
+    const matched = options.some((opt: string) =>
+      tokens.some(
+        (tok) =>
+          tok === opt ||
+          (groupName && tok === `${groupName}: ${opt}`) ||
+          (groupName && tok === `${groupName}:${opt}`)
+      )
+    );
+
+    if (matched) {
+      resolved = groupPrice;
+    }
+  }
+
+  return resolved;
+};
+
 const isAssignedRiderForOrder = (req: AuthenticatedRequest, order: any): boolean => {
   if (req.user?.role === "ADMIN") return true;
   const rawUserId = String(req.user?.id || req.user?.userId || "");
@@ -311,7 +353,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         });
       }
 
-      const itemPrice = Number(prod.price);
+      const itemPrice = resolveProductUnitPrice(prod, item?.variant);
       if (!Number.isFinite(itemPrice) || itemPrice <= 0) {
         return res.status(400).json({
           success: false,
@@ -1904,7 +1946,7 @@ export const getOrderQuote = async (req: Request, res: Response) => {
           (isPlatformShopId(prod.shopId) && isPlatformShopId(String(shopId))))
       ) {
         const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
-        subtotal += Number(prod.price || 0) * qty;
+        subtotal += resolveProductUnitPrice(prod, item?.variant) * qty;
       } else if (Number(item.price) > 0) {
         const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
         subtotal += Number(item.price) * qty;

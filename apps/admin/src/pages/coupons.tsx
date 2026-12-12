@@ -309,9 +309,9 @@ export default function CouponManagementPage() {
 
       {/* Create Coupon Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl my-8 space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-6 py-4 bg-white">
               <div>
                 <h3 className="font-black text-base text-slate-900 flex items-center gap-2">
                   <Tag className="text-red-600" size={18} />
@@ -320,6 +320,7 @@ export default function CouponManagementPage() {
                 <p className="text-xs text-slate-500 mt-0.5">Define promo rules for customer checkout</p>
               </div>
               <button
+                type="button"
                 onClick={() => setModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
               >
@@ -327,7 +328,7 @@ export default function CouponManagementPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateCoupon} className="space-y-3.5">
+            <form onSubmit={handleCreateCoupon} className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
               <div>
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                   Coupon Code *

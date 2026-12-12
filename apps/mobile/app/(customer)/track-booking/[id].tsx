@@ -300,6 +300,8 @@ export default function TrackBookingScreen() {
     }
   };
   const currentStepIdx = getStepIndex(activeBooking.status);
+  const isCompleted =
+    activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS";
   const isCancelled = activeBooking.status === "CANCELLED" || (activeBooking.status as any) === "REJECTED";
   const isAwaitingOrApproved = ["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED", "PENDING_PROVIDER", "APPROVED"].includes(activeBooking.status);
   const canCancel = [
@@ -383,9 +385,9 @@ export default function TrackBookingScreen() {
                   }
                 : null
             }
-            providerCoords={hasAssignedPartner ? providerLoc : null}
-            routeCoordinates={routeCoordinates}
-            directionsInfo={directionsInfo}
+            providerCoords={hasAssignedPartner && !isCompleted ? providerLoc : null}
+            routeCoordinates={isCompleted || isCancelled ? null : routeCoordinates}
+            directionsInfo={isCompleted || isCancelled ? null : directionsInfo}
             hasAssignedPartner={hasAssignedPartner}
             statusText={getStatusDescription()}
             vehicleNumber={vehicleNo}
@@ -666,7 +668,7 @@ export default function TrackBookingScreen() {
           <View style={styles.timelineList}>
             {steps.map((step, index) => {
               const isPast = index <= currentStepIdx;
-              const isCurrent = index === currentStepIdx;
+              const isCurrent = index === currentStepIdx && !isCompleted;
 
               return (
                 <View key={step.status} style={styles.timelineItem}>

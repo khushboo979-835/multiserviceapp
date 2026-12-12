@@ -689,10 +689,10 @@ export default function TrackOrderScreen() {
         <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
           <LiveTrackingMap
             customerCoords={customerCoords}
-            providerCoords={hasAssignedRider ? driverLoc : null}
+            providerCoords={hasAssignedRider && !isDeliveredPhase ? driverLoc : null}
             shopCoords={shopCoords}
-            routeCoordinates={routeCoordinates}
-            directionsInfo={directionsInfo}
+            routeCoordinates={isDeliveredPhase || isCancelledPhase ? null : routeCoordinates}
+            directionsInfo={isDeliveredPhase || isCancelledPhase ? null : directionsInfo}
             hasAssignedPartner={hasAssignedRider}
             statusText={
               isDeliveredPhase
@@ -887,7 +887,7 @@ export default function TrackOrderScreen() {
           <View style={styles.timelineList}>
             {steps.map((step, index) => {
               const isPast = index <= currentStepIdx;
-              const isCurrent = index === currentStepIdx;
+              const isCurrent = index === currentStepIdx && !isDeliveredPhase;
 
               return (
                 <View key={step.status} style={styles.timelineItem}>

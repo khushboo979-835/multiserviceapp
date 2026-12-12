@@ -219,25 +219,43 @@ export default function ProductDetailsScreen() {
     }
   };
 
+  const getSelectedVariantSummary = (): string | undefined => {
+    const entries = Object.entries(selectedVariants).filter(([, val]) => Boolean(val));
+    if (entries.length === 0) return undefined;
+    return entries.map(([key, val]) => `${key}: ${val}`).join(", ");
+  };
+
   const handleAddToCart = () => {
     if (!product) return;
-    addItem({
-      ...product,
-      price: currentPricing.price,
-      originalPrice: currentPricing.originalPrice,
-    });
+    const variantLabel = getSelectedVariantSummary();
+    addItem(
+      {
+        ...product,
+        price: currentPricing.price,
+        originalPrice: currentPricing.originalPrice,
+      },
+      undefined,
+      undefined,
+      variantLabel
+    );
     setShowCartToast(true);
     setTimeout(() => setShowCartToast(false), 3500);
   };
 
   const handleBuyNow = () => {
     if (!product) return;
+    const variantLabel = getSelectedVariantSummary();
     if (cartQuantity === 0) {
-      addItem({
-        ...product,
-        price: currentPricing.price,
-        originalPrice: currentPricing.originalPrice,
-      });
+      addItem(
+        {
+          ...product,
+          price: currentPricing.price,
+          originalPrice: currentPricing.originalPrice,
+        },
+        undefined,
+        undefined,
+        variantLabel
+      );
     }
     router.push("/(customer)/(tabs)/cart" as any);
   };

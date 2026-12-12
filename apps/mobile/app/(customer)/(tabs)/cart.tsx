@@ -194,7 +194,12 @@ export default function CartScreen() {
     apiClient
       .post("/orders/quote", {
         shopId,
-        items: items.map((i) => ({ productId: i.product.id, price: i.product.price, quantity: i.quantity })),
+        items: items.map((i) => ({
+          productId: i.product.id,
+          price: i.product.price,
+          quantity: i.quantity,
+          variant: i.selectedVariant || (i.product as any)?.selectedVariant || undefined,
+        })),
         couponCode: appliedCoupon?.code || "",
         isGift,
       })
@@ -330,6 +335,7 @@ export default function CartScreen() {
                 name: i.product.name,
                 price: i.product.price,
                 quantity: i.quantity,
+                variant: i.selectedVariant || (i.product as any)?.selectedVariant || undefined,
                 imageUrl: i.product.imageUrl,
                 foodType:
                   i.product.foodAttributes?.isVeg !== undefined
@@ -451,7 +457,7 @@ export default function CartScreen() {
           <Text style={styles.sectionHeading}>Items in Cart</Text>
           {items.map((item, index) => (
             <View
-              key={item.product.id}
+              key={`${item.product.id}::${item.selectedVariant || ""}`}
               style={[
                 styles.itemRow,
                 index < items.length - 1 && styles.itemRowBorder,
@@ -460,7 +466,9 @@ export default function CartScreen() {
               <SafeImage uri={item?.product?.imageUrl} style={styles.itemImg} resizeMode="cover" />
 
               <View style={styles.itemInfo}>
-                <Text style={styles.itemUnit}>{item.product.unit}</Text>
+                <Text style={styles.itemUnit}>
+                  {item.selectedVariant ? `${item.product.unit} • ${item.selectedVariant}` : item.product.unit}
+                </Text>
                 <Text style={styles.itemName} numberOfLines={2}>
                   {item.product.name}
                 </Text>

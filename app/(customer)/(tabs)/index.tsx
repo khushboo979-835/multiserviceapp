@@ -412,7 +412,10 @@ export default function CustomerHomeScreen() {
       ...subcategory,
       formConfig: ensureBookingScheduleFields(subcategory.formConfig),
     });
-    setCurrentPrice(subcategory.basePrice);
+    const taxInclusiveBase =
+      Math.round(subcategory.basePrice) +
+      Math.round(Math.round(subcategory.basePrice) * 0.18);
+    setCurrentPrice(taxInclusiveBase);
     initDraftBooking(subcategory.categoryId, subcategory.id, subcategory.basePrice);
     setIsFormOpen(true);
   };
@@ -1681,7 +1684,10 @@ export default function CustomerHomeScreen() {
               ...firstSub,
               formConfig: ensureBookingScheduleFields(firstSub.formConfig),
             });
-            setCurrentPrice(firstSub.basePrice);
+            const firstSubTax =
+              Math.round(firstSub.basePrice) +
+              Math.round(Math.round(firstSub.basePrice) * 0.18);
+            setCurrentPrice(firstSubTax);
             setIsFormOpen(true);
           } else {
             Alert.alert(
@@ -1816,7 +1822,10 @@ export default function CustomerHomeScreen() {
                   }
             ),
           });
-          setCurrentPrice(sub.basePrice);
+          const subTax =
+            Math.round(sub.basePrice) +
+            Math.round(Math.round(sub.basePrice) * 0.18);
+          setCurrentPrice(subTax);
           initDraftBooking(cat.id, sub.id, sub.basePrice);
           setTimeout(() => {
             setIsFormOpen(true);
@@ -1878,7 +1887,9 @@ export default function CustomerHomeScreen() {
             };
             setSelectedCategory(parentCat);
             setSelectedSubcategory(customSub);
-            setCurrentPrice(svc.price);
+            setCurrentPrice(
+              Math.round(svc.price) + Math.round(Math.round(svc.price) * 0.18)
+            );
             initDraftBooking(parentCat.id, customSub.id, svc.price);
             setTimeout(() => {
               setIsFormOpen(true);

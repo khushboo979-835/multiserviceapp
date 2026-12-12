@@ -768,18 +768,24 @@ export default function BookingsManagementPage() {
 
       {/* Booking Details Modal */}
       {selectedBooking && !assignPartnerModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-6 shadow-2xl my-8 space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div>
+        <div
+          onClick={() => setSelectedBooking(null)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-5 sm:px-6 py-4 bg-white">
+              <div className="min-w-0 pr-3">
                 <span className="font-mono text-xs font-black text-red-600 bg-red-50 px-2.5 py-1 rounded-lg border border-red-200">
                   {selectedBooking.bookingId}
                 </span>
-                <h3 className="font-black text-base text-slate-900 mt-2">
+                <h3 className="font-black text-base text-slate-900 mt-1.5 truncate">
                   {selectedBooking.serviceTitle}
                 </h3>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={() =>
                     downloadAdminInvoicePdf(
@@ -794,13 +800,18 @@ export default function BookingsManagementPage() {
                   PDF Invoice
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSelectedBooking(null)}
-                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
+                  title="Close"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-bold transition-colors"
                 >
-                  <X size={16} />
+                  <X size={15} />
+                  Close
                 </button>
               </div>
             </div>
+
+            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-4">
 
             {/* Admin Approval Decision Box */}
             {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes((selectedBooking.status || "").toUpperCase()) && (
@@ -1003,6 +1014,20 @@ export default function BookingsManagementPage() {
                   Force Cancel
                 </button>
               </div>
+            </div>
+            </div>
+
+            <div className="shrink-0 border-t border-slate-100 bg-slate-50 px-5 sm:px-6 py-3 flex items-center justify-between gap-3">
+              <span className="text-[11px] font-semibold text-slate-500">
+                Scroll above to view full details
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedBooking(null)}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+              >
+                ← Back / Close
+              </button>
             </div>
           </div>
         </div>

@@ -18,8 +18,18 @@ interface CartStore {
   orders: StoreOrder[];
 
   // Actions
-  addItem: (product: Product, shopId?: string, shopName?: string) => AddItemResult;
-  forceAddItem: (product: Product, shopId?: string, shopName?: string) => void;
+  addItem: (
+    product: Product,
+    shopId?: string,
+    shopName?: string,
+    selectedVariant?: string
+  ) => AddItemResult;
+  forceAddItem: (
+    product: Product,
+    shopId?: string,
+    shopName?: string,
+    selectedVariant?: string
+  ) => void;
   removeItem: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
@@ -52,10 +62,18 @@ export const useCartStore = create<CartStore>((set, get) => ({
   appliedCoupon: null,
   orders: [],
 
-  addItem: (product: Product, shopId?: string, shopName?: string): AddItemResult => {
+  addItem: (
+    product: Product,
+    shopId?: string,
+    shopName?: string,
+    selectedVariant?: string
+  ): AddItemResult => {
     const state = get();
     const targetShopId = shopId || product.shopId || "inisha_official";
     const targetShopName = shopName || product.shopName || product.sellerName || "Inisha Store";
+    const normalizedVariant = String(
+      selectedVariant ?? (product as any)?.selectedVariant ?? ""
+    ).trim();
 
     // Single-Shop Cart Enforcement Check
     if (state.items.length > 0 && state.currentShopId && state.currentShopId !== targetShopId) {
@@ -67,14 +85,30 @@ export const useCartStore = create<CartStore>((set, get) => ({
     }
 
     set((s) => {
-      const existingIndex = s.items.findIndex((item) => item.product.id === product.id);
+      const existingIndex = s.items.findIndex(
+        (item) =>
+          item.product.id === product.id &&
+          String(item.selectedVariant || "").trim() === normalizedVariant
+      );
       if (existingIndex > -1) {
         const updated = [...s.items];
-        updated[existingIndex].quantity += 1;
+        updated[existingIndex] = {
+          ...updated[existingIndex],
+          product: { ...updated[existingIndex].product, ...product },
+          quantity: updated[existingIndex].quantity + 1,
+          ...(normalizedVariant ? { selectedVariant: normalizedVariant } : {}),
+        };
         return { items: updated, currentShopId: targetShopId, currentShopName: targetShopName };
       }
       return {
-        items: [...s.items, { product, quantity: 1 }],
+        items: [
+          ...s.items,
+          {
+            product,
+            quantity: 1,
+            ...(normalizedVariant ? { selectedVariant: normalizedVariant } : {}),
+          },
+        ],
         currentShopId: targetShopId,
         currentShopName: targetShopName,
       };
@@ -83,12 +117,26 @@ export const useCartStore = create<CartStore>((set, get) => ({
     return { success: true, conflict: false };
   },
 
-  forceAddItem: (product: Product, shopId?: string, shopName?: string) => {
+  forceAddItem: (
+    product: Product,
+    shopId?: string,
+    shopName?: string,
+    selectedVariant?: string
+  ) => {
     const targetShopId = shopId || product.shopId || "inisha_official";
     const targetShopName = shopName || product.shopName || product.sellerName || "Inisha Store";
+    const normalizedVariant = String(
+      selectedVariant ?? (product as any)?.selectedVariant ?? ""
+    ).trim();
 
     set({
-      items: [{ product, quantity: 1 }],
+      items: [
+        {
+          product,
+          quantity: 1,
+          ...(normalizedVariant ? { selectedVariant: normalizedVariant } : {}),
+        },
+      ],
       currentShopId: targetShopId,
       currentShopName: targetShopName,
       appliedCoupon: null,

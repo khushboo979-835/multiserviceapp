@@ -513,6 +513,7 @@ export interface StoreOrder {
 export interface CartItem {
   product: Product;
   quantity: number;
+  selectedVariant?: string;
 }
 
 export interface Coupon {

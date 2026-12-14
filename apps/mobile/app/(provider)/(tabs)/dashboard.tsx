@@ -13,6 +13,8 @@ import {
   Vibration,
   Alert,
   Linking,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
@@ -772,8 +774,12 @@ export default function ProviderDashboardScreen() {
 
       {/* Ola/Uber Style Incoming Request Fullscreen Drawer */}
       <Modal visible={showIncoming} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
+          <View style={[styles.modalSheet, { maxHeight: "90%" }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {/* Countdown Badge */}
             <View style={styles.modalHeaderRow}>
               <View style={styles.countdownBadge}>
@@ -962,8 +968,9 @@ export default function ProviderDashboardScreen() {
                 )}
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

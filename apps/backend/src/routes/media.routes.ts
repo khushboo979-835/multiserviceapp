@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Router, Request, Response } from "express";
 import mongoose from "mongoose";
 import { requireAdmin } from "../middleware/adminAuth";
+import { requireAuth } from "../middleware/auth.middleware";
 import cloudinary, { deleteCloudinaryAsset } from "../services/cloudinary.service";
 import { BannerModel } from "../models/Banner";
 import Product from "../models/Product";
@@ -74,61 +75,87 @@ const apiKey = process.env.CLOUDINARY_API_KEY || "";
 const apiSecret = process.env.CLOUDINARY_API_SECRET || "";
 const uploadPreset = process.env.CLOUDINARY_UPLOAD_PRESET || "inisha_preset";
 
-// Generate signature for signed Cloudinary uploads
-router.post("/cloudinary-signature", requireAdmin, (_req: Request, res: Response) => {
+const hasCloudinaryCredentials = () => Boolean(cloudName && apiKey && apiSecret);
+
+const buildSignedUploadPayload = (folder: string) => {
   const timestamp = Math.floor(Date.now() / 1000);
   const params: Record<string, string | number> = {
-    folder: "inisha/catalog",
+    folder,
     timestamp,
   };
-
   const signatureInput = Object.entries(params)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, value]) => `${key}=${value}`)
     .join("&");
+  const signature = hasCloudinaryCredentials()
+    ? crypto.createHmac("sha1", apiSecret).update(signatureInput).digest("hex")
+    : "";
 
-  const signature = crypto.createHmac("sha1", apiSecret).update(signatureInput).digest("hex");
-
-  return res.status(200).json({
+  return {
     success: true,
-    configured: true,
+    configured: hasCloudinaryCredentials(),
     cloudName,
     apiKey,
     uploadPreset,
     timestamp,
-    folder: params.folder,
+    folder,
     signature,
-  });
+  };
+};
+
+// Generate signature for signed Cloudinary uploads (Admin)
+router.post("/cloudinary-signature", requireAdmin, (_req: Request, res: Response) => {
+  return res.status(200).json(buildSignedUploadPayload("inisha/catalog"));
 });
 
-// Direct backend Cloudinary upload
-router.post("/upload", requireAdmin, async (req: Request, res: Response) => {
+// Generate signature for signed Cloudinary uploads (Authenticated Shop Owner / Partner / Admin)
+router.post("/upload-signature", requireAuth, (_req: Request, res: Response) => {
+  return res.status(200).json(buildSignedUploadPayload("inisha/shops"));
+});
+
+const handleMediaUpload = async (req: Request, res: Response, folder: string) => {
   try {
-    const { image, name } = req.body;
-    if (!image) {
+    const { image, name } = req.body || {};
+    if (!image || typeof image !== "string") {
       return res.status(400).json({ success: false, message: "No image payload provided" });
     }
 
-    const uploadResult = await cloudinary.uploader.upload(image, {
-      folder: "inisha/catalog",
-      resource_type: "image",
-    });
+    if (hasCloudinaryCredentials()) {
+      try {
+        const uploadResult = await cloudinary.uploader.upload(image, {
+          folder,
+          resource_type: "auto",
+        });
+        return res.status(200).json({
+          success: true,
+          url: uploadResult.secure_url,
+          publicId: uploadResult.public_id,
+          name: name || "uploaded_image",
+        });
+      } catch (cloudErr) {
+        console.warn("Cloudinary upload fallback to safe inline payload:", (cloudErr as any)?.message);
+      }
+    }
 
     return res.status(200).json({
       success: true,
-      url: uploadResult.secure_url,
-      publicId: uploadResult.public_id,
+      url: image,
       name: name || "uploaded_image",
     });
   } catch (error: any) {
-    console.error("Direct Cloudinary upload error:", error);
-    // Fallback: return payload
-    return res.status(200).json({
-      success: true,
-      url: req.body.image,
-      name: req.body.name || "uploaded_image",
-    });
+    console.error("Media upload error:", error);
+    return res.status(500).json({ success: false, message: error?.message || "Upload failed" });
   }
+};
+
+// Direct backend Cloudinary upload (Admin)
+router.post("/upload", requireAdmin, async (req: Request, res: Response) => {
+  return handleMediaUpload(req, res, "inisha/catalog");
+});
+
+// Direct backend Cloudinary upload (Authenticated Shop Owner / Partner / User)
+router.post("/merchant-upload", requireAuth, async (req: Request, res: Response) => {
+  return handleMediaUpload(req, res, "inisha/shops");
 });
 
 // Delete specific Cloudinary asset

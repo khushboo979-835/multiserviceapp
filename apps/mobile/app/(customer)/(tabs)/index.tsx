@@ -15,6 +15,8 @@ import {
   Alert,
   Image,
   RefreshControl,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -1637,7 +1639,10 @@ export default function CustomerHomeScreen() {
         transparent={true}
         onRequestClose={handleCloseForm}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
           <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 24) + 12 }]}>
             <View style={styles.modalDragHandle} />
 
@@ -1668,7 +1673,7 @@ export default function CustomerHomeScreen() {
               />
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Brand Repair / Doorstep Repair Modal */}

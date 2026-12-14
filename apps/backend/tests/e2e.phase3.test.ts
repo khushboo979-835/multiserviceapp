@@ -43,6 +43,8 @@ import partnerRouter from "../src/routes/partner.routes";
 import locationRouter from "../src/routes/location.routes";
 import ecommerceRouter from "../src/routes/ecommerce.routes";
 import paymentRouter from "../src/routes/payment.routes";
+import shopRouter from "../src/routes/shop.routes";
+import mediaRouter from "../src/routes/media.routes";
 import { clearDirectionsCacheAndLimits } from "../src/services/directions.service";
 import { initTrackingSocket } from "../src/sockets/tracking.socket";
 import { User } from "../src/models/User";
@@ -91,6 +93,8 @@ async function runPhase3Tests() {
   app.use("/api/location", locationRouter);
   app.use("/api/ecommerce", ecommerceRouter);
   app.use("/api/payment", paymentRouter);
+  app.use("/api/shops", shopRouter);
+  app.use("/api/media", mediaRouter);
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address() as any;
@@ -944,7 +948,76 @@ async function runPhase3Tests() {
     assert.equal(varCheckoutRes.data.order.items[0].variant, "Capacity: 5L");
     console.log("  ✓ Test 11 passed (Variant price parity: /orders/quote === /orders/checkout)");
 
-    console.log("\n[Phase3 E2E] ALL 11 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 12: Admin Product Edit (non-ObjectId id + blank specs) & Shop Owner Item + Media Upload
+    // =========================================================================
+    const prodEditRes = await api.put(
+      `/ecommerce/products/${encodeURIComponent(variantProd.id)}`,
+      {
+        name: "AIR FRYER PRO MAX",
+        category: "ELECTRONICS",
+        categoryName: "Electronics & Appliances",
+        price: 3299,
+        mrp: 7199,
+        images: ["https://example.com/airfryer-v2.jpg"],
+        specifications: [
+          { label: "Brand", value: "" },
+          { label: "Warranty", value: "2 Years" },
+        ],
+      },
+      adminHdr
+    );
+    assert.equal(prodEditRes.status, 200, JSON.stringify(prodEditRes.data));
+    assert.equal(prodEditRes.data.name, "AIR FRYER PRO MAX");
+    assert.equal(prodEditRes.data.specifications.length, 1);
+    assert.equal(prodEditRes.data.specifications[0].value, "2 Years");
+
+    const shopToken = signHs256Jwt(
+      { userId: "shop_owner_patna", role: "SHOP_OWNER", shopId: "shop_patna_fresh", phoneNumber: "9111222444" },
+      process.env.JWT_SECRET!
+    );
+    const shopHdr = { headers: { Authorization: `Bearer ${shopToken}` } };
+
+    const sigRes = await api.post("/media/upload-signature", {}, shopHdr);
+    assert.equal(sigRes.status, 200);
+    assert.equal(sigRes.data.success, true);
+
+    const mediaUpRes = await api.post(
+      "/media/merchant-upload",
+      { image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", name: "dish.png" },
+      shopHdr
+    );
+    assert.equal(mediaUpRes.status, 200, JSON.stringify(mediaUpRes.data));
+    assert.ok(mediaUpRes.data.url);
+
+    const shopAddRes = await api.post(
+      "/shops/shop_patna_fresh/items",
+      {
+        name: "Paneer Tikka Roll",
+        price: 149,
+        unit: "1 Roll",
+        imageUrl: mediaUpRes.data.url,
+        isVeg: true,
+      },
+      shopHdr
+    );
+    assert.equal(shopAddRes.status, 201, JSON.stringify(shopAddRes.data));
+    const addedShopItemId = shopAddRes.data.product.id;
+
+    const shopEditRes = await api.put(
+      `/shops/shop_patna_fresh/items/${addedShopItemId}`,
+      { price: 159, inStock: false },
+      shopHdr
+    );
+    assert.equal(shopEditRes.status, 200);
+    assert.equal(shopEditRes.data.product.price, 159);
+    assert.equal(shopEditRes.data.product.inStock, false);
+
+    const shopDelRes = await api.delete(`/shops/shop_patna_fresh/items/${addedShopItemId}`, shopHdr);
+    assert.equal(shopDelRes.status, 200);
+    console.log("  ✓ Test 12 passed (Admin non-ObjectId Product Edit 200 & Shop Owner Media Upload + Item CRUD)");
+
+    console.log("\n[Phase3 E2E] ALL 12 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

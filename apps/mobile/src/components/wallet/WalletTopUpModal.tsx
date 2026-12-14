@@ -10,6 +10,8 @@ import {
   StyleSheet,
   Alert,
   Linking,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import {
   X,
@@ -155,7 +157,10 @@ export default function WalletTopUpModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
-      <View style={styles.modalOverlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.modalOverlay}
+      >
         <View style={styles.modalContent}>
           {/* Modal Header */}
           <View style={styles.modalHeader}>
@@ -172,7 +177,7 @@ export default function WalletTopUpModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
             {step === "AMOUNT" && (
               <View>
                 {/* Amount Input Box */}
@@ -308,7 +313,7 @@ export default function WalletTopUpModal({
             )}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

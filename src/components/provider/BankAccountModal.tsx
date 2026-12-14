@@ -8,6 +8,8 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import {
   X,
@@ -97,7 +99,10 @@ export default function BankAccountModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.overlay}
+      >
         <View style={styles.modalCard}>
           {/* Header */}
           <View style={styles.headerRow}>
@@ -110,7 +115,7 @@ export default function BankAccountModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {/* Verified Status Card */}
             <View style={styles.statusCard}>
               <ShieldCheck size={20} color="#16a34a" style={{ marginRight: 10 }} />
@@ -227,7 +232,7 @@ export default function BankAccountModal({
             </TouchableOpacity>
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

@@ -7,6 +7,9 @@ import {
   TextInput,
   StyleSheet,
   Alert,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
 } from "react-native";
 import { Star, X, Check, Heart } from "lucide-react-native";
 
@@ -57,8 +60,12 @@ export default function RatingReviewModal({
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.container}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.overlay}
+      >
+        <View style={[styles.container, { maxHeight: "88%" }]}>
+          <ScrollView style={{ width: "100%" }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>Rate Your Service</Text>
@@ -144,8 +151,9 @@ export default function RatingReviewModal({
           <TouchableOpacity onPress={handleSubmit} style={styles.submitBtn} activeOpacity={0.85}>
             <Text style={styles.submitText}>Submit Review</Text>
           </TouchableOpacity>
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

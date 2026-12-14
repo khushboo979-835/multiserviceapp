@@ -30,6 +30,31 @@ const normalizeProductCategory = (value: unknown) => {
   return "MOBILE_ACCESSORIES";
 };
 
+const sanitizeSpecifications = (specs: unknown) => {
+  if (!Array.isArray(specs)) return [];
+  return specs
+    .map((item: any) => ({
+      label: String(item?.label || "").trim(),
+      value: String(item?.value || "").trim(),
+    }))
+    .filter((item) => item.label.length > 0 && item.value.length > 0);
+};
+
+const sanitizeVariants = (variants: unknown) => {
+  if (!Array.isArray(variants)) return [];
+  return variants
+    .map((v: any) => ({
+      name: String(v?.name || "").trim(),
+      options: Array.isArray(v?.options)
+        ? v.options.map((opt: any) => String(opt || "").trim()).filter(Boolean)
+        : [],
+      ...(Number.isFinite(Number(v?.price)) && Number(v?.price) > 0 ? { price: Number(v.price) } : {}),
+      ...(Number.isFinite(Number(v?.mrp)) && Number(v?.mrp) > 0 ? { mrp: Number(v.mrp) } : {}),
+      ...(typeof v?.image === "string" && v.image.trim() ? { image: v.image.trim() } : {}),
+    }))
+    .filter((v) => v.name.length > 0 && v.options.length > 0);
+};
+
 // Default initial store products across all categories
 const DEFAULT_PRODUCTS = [
   // 🩴 Reference App Footwear, Sarees & Lifestyle (Matching Client Mockup)
@@ -635,35 +660,40 @@ productsRouter.get("/:id", getProductByIdHandler);
 // POST /api/ecommerce/products - Admin create product
 router.post("/products", requireAdmin, async (req: Request, res: Response) => {
   try {
-    const productData = req.body;
-    const prodId = productData.id || `prod_${Date.now()}`;
-    const images = Array.isArray(productData.images) && productData.images.length > 0
-      ? productData.images
-      : productData.imageUrl ? [productData.imageUrl] : [];
-    const primaryImage = images[0] || productData.imageUrl || "";
-    const price = Number(productData.price || 0);
-    const originalPrice = Number(productData.originalPrice || productData.mrp || productData.price || 0);
+    const cleanBody: any = { ...(req.body || {}) };
+    delete cleanBody._id;
+    delete cleanBody.__v;
+    delete cleanBody.createdAt;
+    delete cleanBody.updatedAt;
+
+    const prodId = cleanBody.id || `prod_${Date.now()}`;
+    const images = Array.isArray(cleanBody.images) && cleanBody.images.length > 0
+      ? cleanBody.images.filter((img: any) => typeof img === "string" && img.trim().length > 0)
+      : cleanBody.imageUrl ? [cleanBody.imageUrl] : [];
+    const primaryImage = images[0] || cleanBody.imageUrl || "";
+    const price = Number(cleanBody.price || 0);
+    const originalPrice = Number(cleanBody.originalPrice || cleanBody.mrp || cleanBody.price || 0);
     const discount = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
 
     const product = await Product.findOneAndUpdate(
       { id: prodId },
       {
-        ...productData,
+        ...cleanBody,
         id: prodId,
         imageUrl: primaryImage,
-        images: images.length > 0 ? images : [primaryImage],
-        inStock: productData.inStock ?? true,
-        stock: productData.stock !== undefined ? Number(productData.stock) : 100,
-        category: normalizeProductCategory(productData.categoryName || productData.category),
-        categoryName: productData.categoryName || productData.category || "General",
+        images: images.length > 0 ? images : primaryImage ? [primaryImage] : [],
+        inStock: cleanBody.inStock ?? true,
+        stock: cleanBody.stock !== undefined ? Number(cleanBody.stock) : 100,
+        category: normalizeProductCategory(cleanBody.categoryName || cleanBody.category),
+        categoryName: cleanBody.categoryName || cleanBody.category || "General",
         price,
         originalPrice,
         mrp: originalPrice,
         discountPercentage: discount,
-        variants: Array.isArray(productData.variants) ? productData.variants : [],
-        specifications: Array.isArray(productData.specifications) ? productData.specifications : [],
-        sellerName: productData.sellerName || "Inisha Retail Partner",
-        brand: productData.brand || "",
+        variants: sanitizeVariants(cleanBody.variants),
+        specifications: sanitizeSpecifications(cleanBody.specifications),
+        sellerName: cleanBody.sellerName || "Inisha Retail Partner",
+        brand: cleanBody.brand || "",
       },
       { upsert: true, new: true }
     );
@@ -687,12 +717,17 @@ router.post("/products", requireAdmin, async (req: Request, res: Response) => {
 router.put("/products/:id", requireAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const productData = req.body;
+    const productData: any = { ...(req.body || {}) };
+    delete productData._id;
+    delete productData.__v;
+    delete productData.createdAt;
+    delete productData.updatedAt;
 
-    const existing = await Product.findOne({ $or: [{ id }, { _id: id }] });
+    const productQuery = buildProductQuery(id);
+    const existing = await Product.findOne(productQuery);
 
     const images = Array.isArray(productData.images) && productData.images.length > 0
-      ? productData.images
+      ? productData.images.filter((img: any) => typeof img === "string" && img.trim().length > 0)
       : productData.imageUrl ? [productData.imageUrl] : undefined;
     const primaryImage = images ? images[0] : productData.imageUrl;
 
@@ -715,14 +750,23 @@ router.put("/products/:id", requireAdmin, async (req: Request, res: Response) =>
 
     const updatePayload: any = {
       ...productData,
-      category: productData.category !== undefined
-        ? normalizeProductCategory(productData.categoryName || productData.category)
-        : undefined,
-      categoryName: productData.categoryName || productData.category || undefined,
-      price,
-      originalPrice,
-      mrp: originalPrice,
-      stock: productData.stock !== undefined ? Number(productData.stock) : undefined,
+      ...(productData.category !== undefined || productData.categoryName !== undefined
+        ? {
+            category: normalizeProductCategory(productData.categoryName || productData.category),
+            categoryName: productData.categoryName || productData.category || "General",
+          }
+        : {}),
+      ...(price !== undefined && Number.isFinite(price) ? { price } : {}),
+      ...(originalPrice !== undefined && Number.isFinite(originalPrice)
+        ? { originalPrice, mrp: originalPrice }
+        : {}),
+      ...(productData.stock !== undefined && Number.isFinite(Number(productData.stock))
+        ? { stock: Number(productData.stock) }
+        : {}),
+      ...(productData.variants !== undefined ? { variants: sanitizeVariants(productData.variants) } : {}),
+      ...(productData.specifications !== undefined
+        ? { specifications: sanitizeSpecifications(productData.specifications) }
+        : {}),
     };
 
     if (images) {
@@ -732,12 +776,29 @@ router.put("/products/:id", requireAdmin, async (req: Request, res: Response) =>
       updatePayload.imageUrl = productData.imageUrl;
     }
 
-    if (price !== undefined && originalPrice !== undefined && originalPrice > 0) {
-      updatePayload.discountPercentage = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
+    if (
+      price !== undefined &&
+      Number.isFinite(price) &&
+      originalPrice !== undefined &&
+      Number.isFinite(originalPrice) &&
+      originalPrice > 0
+    ) {
+      updatePayload.discountPercentage =
+        originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
     }
 
+    if (!existing && !updatePayload.id && !mongoose.Types.ObjectId.isValid(id)) {
+      updatePayload.id = id;
+    }
+
+    Object.keys(updatePayload).forEach((key) => {
+      if (updatePayload[key] === undefined) {
+        delete updatePayload[key];
+      }
+    });
+
     const updated = await Product.findOneAndUpdate(
-      buildProductQuery(id),
+      productQuery,
       { $set: updatePayload },
       { upsert: true, new: true }
     );

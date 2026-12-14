@@ -1,5 +1,16 @@
 import React, { useState, useCallback } from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert, Modal, TextInput } from "react-native";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  Alert,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { apiClient } from "../../../src/api/apiClient";
@@ -224,7 +235,10 @@ export default function ProviderProfileScreen() {
       <HelpSupportModal visible={helpVisible} onClose={() => setHelpVisible(false)} />
 
       <Modal visible={pwOpen} transparent animationType="fade" onRequestClose={() => setPwOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", padding: 20 }}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", padding: 20 }}
+        >
           <View style={{ backgroundColor: "#fff", borderRadius: 20, padding: 20 }}>
             <Text style={{ fontSize: 18, fontWeight: "900", color: "#0f172a", marginBottom: 12 }}>Change Password</Text>
             <TextInput
@@ -250,7 +264,7 @@ export default function ProviderProfileScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );

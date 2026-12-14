@@ -230,8 +230,23 @@ export default function ProductsPage() {
 
     setSaving(true);
     try {
+      const cleanedSpecifications = (formData.specifications || [])
+        .map((s) => ({ label: s.label.trim(), value: s.value.trim() }))
+        .filter((s) => s.label.length > 0 && s.value.length > 0);
+      const cleanedVariants = (formData.variants || [])
+        .map((v) => ({
+          ...v,
+          name: String(v.name || "").trim(),
+          options: Array.isArray(v.options)
+            ? v.options.map((o) => String(o || "").trim()).filter(Boolean)
+            : [],
+        }))
+        .filter((v) => v.name.length > 0 && v.options.length > 0);
+
       const payload = {
         ...formData,
+        specifications: cleanedSpecifications,
+        variants: cleanedVariants,
         imageUrl: formData.images[0] || "",
         originalPrice: formData.mrp || formData.price,
         discountPercentage:
@@ -249,7 +264,12 @@ export default function ProductsPage() {
       setIsModalOpen(false);
       await fetchProducts();
     } catch (err: any) {
-      alert(err.message || "Failed to save product.");
+      const msg =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        err.message ||
+        "Failed to save product.";
+      alert(msg);
     } finally {
       setSaving(false);
     }
@@ -963,7 +983,14 @@ export default function ProductsPage() {
                   <div className="max-w-[200px] bg-white border border-slate-200 rounded-2xl p-2.5 shadow-sm space-y-2">
                     <div className="relative w-full h-28 bg-slate-100 rounded-xl overflow-hidden flex items-center justify-center">
                       {formData.images.length > 0 ? (
-                        <img src={formData.images[0]} alt="Preview" className="w-full h-full object-cover" />
+                        <img
+                          src={formData.images[0]}
+                          alt="Preview"
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            e.currentTarget.src = "/brand-logo.png";
+                          }}
+                        />
                       ) : (
                         <Package size={28} className="text-slate-300" />
                       )}

@@ -11,6 +11,8 @@ import {
   Image,
   Linking,
   StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { useAuthStore } from "../../store/useAuthStore";
 import {
@@ -169,7 +171,10 @@ export default function PaymentModal({
       transparent={true}
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.modalOverlay}
+      >
         <View style={styles.modalContainer}>
           {/* Top Grabber */}
           <View style={styles.dragPill} />
@@ -193,6 +198,7 @@ export default function PaymentModal({
 
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollBody}
           >
             {/* Amount Banner */}
@@ -319,7 +325,7 @@ export default function PaymentModal({
             </TouchableOpacity>
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

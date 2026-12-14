@@ -11,11 +11,16 @@ import {
   ActivityIndicator,
   RefreshControl,
   StyleSheet,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Plus, Edit2, Trash2, X } from "lucide-react-native";
 import { apiClient } from "../../../src/api/apiClient";
 import { useAuthStore } from "../../../src/store/useAuthStore";
+import SafeImage from "../../../src/components/common/SafeImage";
+import DeviceImagePickerField from "../../../src/components/common/DeviceImagePickerField";
 
 export default function ShopMenuScreen() {
   const insets = useSafeAreaInsets();
@@ -76,7 +81,7 @@ export default function ShopMenuScreen() {
     setPrice(String(item.price || ""));
     setUnit(item.unit || "1 pc");
     setDescription(item.description || "");
-    setImageUrl(item.image || item.images?.[0] || "");
+    setImageUrl(item.imageUrl || item.image || item.images?.[0] || "");
     setIsVeg(item.foodAttributes?.isVeg !== false);
     setModalOpen(true);
   };
@@ -102,6 +107,7 @@ export default function ShopMenuScreen() {
         description: description.trim() || `${cleanName}`,
         imageUrl: resolvedImg,
         image: resolvedImg,
+        images: [resolvedImg],
         isVeg,
       };
       if (editingItem) {
@@ -176,6 +182,11 @@ export default function ShopMenuScreen() {
           }
           renderItem={({ item }) => (
             <View style={styles.card}>
+              <SafeImage
+                uri={item.imageUrl || item.image || item.images?.[0]}
+                style={styles.cardThumb}
+                resizeMode="cover"
+              />
               <View style={{ flex: 1 }}>
                 <View style={styles.rowStart}>
                   <View style={[styles.vegDot, { backgroundColor: item.foodAttributes?.isVeg === false ? "#dc2626" : "#16a34a" }]} />
@@ -207,45 +218,84 @@ export default function ShopMenuScreen() {
       )}
 
       <Modal visible={modalOpen} transparent animationType="slide" onRequestClose={() => setModalOpen(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
+          <View style={[styles.modalCard, { maxHeight: "88%", paddingBottom: Math.max(insets.bottom, 20) }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editingItem ? "Edit Menu Item" : "Add New Item"}</Text>
-              <TouchableOpacity onPress={() => setModalOpen(false)}>
+              <TouchableOpacity onPress={() => setModalOpen(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                 <X size={20} color="#64748b" />
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.label}>ITEM NAME *</Text>
-            <TextInput value={name} onChangeText={setName} placeholder="e.g. Chicken Biryani / Fresh Milk" style={styles.input} />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingBottom: 12 }}
+            >
+              <Text style={styles.label}>ITEM NAME *</Text>
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder="e.g. Chicken Biryani / Fresh Milk"
+                placeholderTextColor="#94a3b8"
+                style={styles.input}
+              />
 
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>PRICE (₹) *</Text>
-                <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="199" style={styles.input} />
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>PRICE (₹) *</Text>
+                  <TextInput
+                    value={price}
+                    onChangeText={setPrice}
+                    keyboardType="numeric"
+                    placeholder="199"
+                    placeholderTextColor="#94a3b8"
+                    style={styles.input}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>UNIT / PACK</Text>
+                  <TextInput
+                    value={unit}
+                    onChangeText={setUnit}
+                    placeholder="Full / 1 Ltr"
+                    placeholderTextColor="#94a3b8"
+                    style={styles.input}
+                  />
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>UNIT / PACK</Text>
-                <TextInput value={unit} onChangeText={setUnit} placeholder="Full / 1 Ltr" style={styles.input} />
+
+              <DeviceImagePickerField
+                label="PRODUCT / DISH PHOTO"
+                value={imageUrl}
+                onChange={setImageUrl}
+                helperText="Choose photo from Phone Gallery or File Manager"
+              />
+
+              <Text style={styles.label}>DESCRIPTION</Text>
+              <TextInput
+                value={description}
+                onChangeText={setDescription}
+                placeholder="Freshly prepared..."
+                placeholderTextColor="#94a3b8"
+                multiline
+                style={[styles.input, { minHeight: 68, textAlignVertical: "top" }]}
+              />
+
+              <View style={styles.vegSwitchRow}>
+                <Text style={{ fontWeight: "800", color: "#0f172a" }}>Vegetarian Item?</Text>
+                <Switch value={isVeg} onValueChange={setIsVeg} trackColor={{ false: "#ef4444", true: "#16a34a" }} />
               </View>
-            </View>
 
-            <Text style={styles.label}>IMAGE URL</Text>
-            <TextInput value={imageUrl} onChangeText={setImageUrl} placeholder="https://..." autoCapitalize="none" style={styles.input} />
-
-            <Text style={styles.label}>DESCRIPTION</Text>
-            <TextInput value={description} onChangeText={setDescription} placeholder="Freshly prepared..." style={styles.input} />
-
-            <View style={styles.vegSwitchRow}>
-              <Text style={{ fontWeight: "800", color: "#0f172a" }}>Vegetarian Item?</Text>
-              <Switch value={isVeg} onValueChange={setIsVeg} trackColor={{ false: "#ef4444", true: "#16a34a" }} />
-            </View>
-
-            <TouchableOpacity onPress={handleSave} disabled={saving} style={styles.saveBtn}>
-              <Text style={styles.saveBtnText}>{saving ? "Saving..." : editingItem ? "Save Changes" : "Add to Menu"}</Text>
-            </TouchableOpacity>
+              <TouchableOpacity onPress={handleSave} disabled={saving} style={styles.saveBtn}>
+                <Text style={styles.saveBtnText}>{saving ? "Saving..." : editingItem ? "Save Changes" : "Add to Menu"}</Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -260,7 +310,8 @@ const styles = StyleSheet.create({
   addBtnText: { color: "#fff", fontWeight: "800", fontSize: 13 },
   emptyBox: { padding: 36, alignItems: "center" },
   emptyText: { color: "#64748b", fontWeight: "700", textAlign: "center" },
-  card: { backgroundColor: "#fff", borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: "#e2e8f0", flexDirection: "row", alignItems: "center" },
+  card: { backgroundColor: "#fff", borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: "#e2e8f0", flexDirection: "row", alignItems: "center", gap: 12 },
+  cardThumb: { width: 56, height: 56, borderRadius: 12, backgroundColor: "#f1f5f9" },
   rowStart: { flexDirection: "row", alignItems: "center", gap: 8 },
   vegDot: { width: 10, height: 10, borderRadius: 5 },
   itemName: { fontSize: 15, fontWeight: "800", color: "#0f172a" },

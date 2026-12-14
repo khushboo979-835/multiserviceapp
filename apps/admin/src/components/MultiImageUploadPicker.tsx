@@ -129,7 +129,7 @@ export default function MultiImageUploadPicker({
         const formData = new FormData();
         formData.append("file", compressedBlob, file.name);
 
-        if (signatureData?.signature) {
+        if (signatureData?.configured && signatureData?.signature && signatureData?.apiKey) {
           formData.append("api_key", signatureData.apiKey || API_KEY);
           formData.append("timestamp", String(signatureData.timestamp));
           formData.append("folder", signatureData.folder || "inisha/catalog");

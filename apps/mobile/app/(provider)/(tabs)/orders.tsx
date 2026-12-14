@@ -1,5 +1,19 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { View, Text, FlatList, TouchableOpacity, Modal, TextInput, ActivityIndicator, Alert, StyleSheet, Linking, ScrollView } from "react-native";
+import {
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+  StyleSheet,
+  Linking,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+} from "react-native";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { Booking, BookingStatus } from "../../../src/types";
@@ -1005,7 +1019,10 @@ export default function ProviderOrdersScreen() {
 
       {/* OTP Modal */}
       <Modal visible={otpModalVisible} transparent={true} animationType="fade">
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
           <View style={styles.otpModalCard}>
             <View style={styles.otpIconBox}>
               <ShieldAlert size={28} color="#ef4444" />
@@ -1045,12 +1062,15 @@ export default function ProviderOrdersScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Delivery OTP Verification Modal */}
       <Modal visible={deliveryOtpVisible} transparent={true} animationType="fade">
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
           <View style={styles.otpModalCard}>
             <View style={styles.otpIconBox}>
               <ShieldAlert size={28} color="#16a34a" />
@@ -1087,7 +1107,7 @@ export default function ProviderOrdersScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Live Chat Modal */}

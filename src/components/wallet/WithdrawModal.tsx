@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   StyleSheet,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { X, Building2, ShieldCheck, ArrowUpRight, CheckCircle2 } from "lucide-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -84,7 +86,10 @@ export default function WithdrawModal({ visible, onClose, onSuccess, currentBala
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.modalOverlay}
+      >
         <View style={styles.modalContent}>
           <View style={styles.modalHeader}>
             <View>
@@ -96,7 +101,7 @@ export default function WithdrawModal({ visible, onClose, onSuccess, currentBala
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.inputSection}>
               <Text style={styles.inputLabel}>WITHDRAWAL AMOUNT (₹)</Text>
               <TextInput
@@ -159,7 +164,7 @@ export default function WithdrawModal({ visible, onClose, onSuccess, currentBala
             </TouchableOpacity>
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

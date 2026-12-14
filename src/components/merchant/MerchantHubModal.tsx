@@ -11,6 +11,7 @@ import {
   Alert,
   Platform,
   Switch,
+  KeyboardAvoidingView,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -32,6 +33,7 @@ import {
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
 import SafeImage from "../common/SafeImage";
+import DeviceImagePickerField from "../common/DeviceImagePickerField";
 
 interface MerchantHubModalProps {
   visible: boolean;
@@ -155,6 +157,7 @@ export default function MerchantHubModal({ visible, onClose }: MerchantHubModalP
         setAddItemVisible(false);
         setNewItemName("");
         setNewItemPrice("");
+        setNewItemImage("");
         Alert.alert("Success! 🥗", "Item added to your store menu successfully.");
       }
     } catch (err: any) {
@@ -267,14 +270,14 @@ export default function MerchantHubModal({ visible, onClose }: MerchantHubModalP
                 orders.map((ord) => (
                   <View key={ord.orderId} style={styles.orderCard}>
                     <View style={styles.orderCardHeader}>
-                      <div>
+                      <View style={{ flex: 1, paddingRight: 8 }}>
                         <Text style={styles.orderNumberText}>
                           {ord.orderNumber || ord.orderId}
                         </Text>
                         <Text style={styles.orderCustomerText}>
                           {ord.customerName} ({ord.customerPhone})
                         </Text>
-                      </div>
+                      </View>
                       <View style={styles.orderStatusBadge}>
                         <Text style={styles.orderStatusBadgeText}>{ord.status}</Text>
                       </View>
@@ -378,9 +381,12 @@ export default function MerchantHubModal({ visible, onClose }: MerchantHubModalP
         )}
 
         {/* Modal: Add New Product / Dish */}
-        <Modal visible={addItemVisible} transparent animationType="fade">
-          <View style={styles.modalBackdrop}>
-            <View style={styles.addItemCard}>
+        <Modal visible={addItemVisible} transparent animationType="fade" onRequestClose={() => setAddItemVisible(false)}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            style={styles.modalBackdrop}
+          >
+            <View style={[styles.addItemCard, { maxHeight: "88%" }]}>
               <View style={styles.addItemHeader}>
                 <Text style={styles.addItemTitle}>Add Dish or Store Item</Text>
                 <TouchableOpacity onPress={() => setAddItemVisible(false)}>
@@ -388,7 +394,11 @@ export default function MerchantHubModal({ visible, onClose }: MerchantHubModalP
                 </TouchableOpacity>
               </View>
 
-              <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+              <ScrollView
+                style={{ maxHeight: 440 }}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
                 <Text style={styles.inputLabel}>Item Name *</Text>
                 <TextInput
                   style={styles.inputField}
@@ -426,13 +436,11 @@ export default function MerchantHubModal({ visible, onClose }: MerchantHubModalP
                   onChangeText={setNewItemUnit}
                 />
 
-                <Text style={styles.inputLabel}>Image URL (Optional)</Text>
-                <TextInput
-                  style={styles.inputField}
-                  placeholder="https://..."
-                  placeholderTextColor="#94a3b8"
+                <DeviceImagePickerField
+                  label="Item Photo (Optional)"
                   value={newItemImage}
-                  onChangeText={setNewItemImage}
+                  onChange={setNewItemImage}
+                  helperText="Select from Gallery or File Manager"
                 />
 
                 <View style={styles.vegToggleRow}>
@@ -465,7 +473,7 @@ export default function MerchantHubModal({ visible, onClose }: MerchantHubModalP
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       </View>
     </Modal>

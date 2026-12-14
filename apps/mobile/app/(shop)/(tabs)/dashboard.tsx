@@ -27,6 +27,10 @@ import {
 } from "lucide-react-native";
 import { apiClient } from "../../../src/api/apiClient";
 import { useAuthStore } from "../../../src/store/useAuthStore";
+import {
+  Platform,
+  KeyboardAvoidingView,
+} from "react-native";
 
 interface ShopStats {
   todayOrdersCount: number;
@@ -351,7 +355,10 @@ export default function ShopDashboardScreen() {
 
       {/* Reject Reason Modal */}
       <Modal visible={Boolean(rejectModalOrder)} transparent animationType="fade" onRequestClose={() => setRejectModalOrder(null)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Reject Order?</Text>
             <Text style={styles.modalSub}>Order will be returned to Admin queue with an immediate alert.</Text>
@@ -371,7 +378,7 @@ export default function ShopDashboardScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );

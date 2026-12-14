@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  KeyboardAvoidingView,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -27,6 +28,7 @@ import {
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
 import { LocationService } from "../../services/location.service";
+import DeviceImagePickerField from "../common/DeviceImagePickerField";
 
 interface ShopRegistrationModalProps {
   visible: boolean;
@@ -221,7 +223,10 @@ export default function ShopRegistrationModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.container, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={[styles.container, { paddingTop: insets.top }]}
+      >
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerTitleRow}>
@@ -476,14 +481,12 @@ export default function ShopRegistrationModal({
             </View>
           </View>
 
-          <Text style={styles.inputLabel}>License / KYC Document Link (Optional)</Text>
-          <TextInput
-            style={styles.textInput}
+          <DeviceImagePickerField
+            label="LICENSE / KYC DOCUMENT (OPTIONAL)"
             value={licenseDocumentUrl}
-            onChangeText={setLicenseDocumentUrl}
-            placeholder="https://cloudinary.com/document.pdf"
-            autoCapitalize="none"
-            placeholderTextColor="#94a3b8"
+            onChange={setLicenseDocumentUrl}
+            acceptPdf
+            helperText="Select Shop License / FSSAI / Aadhaar photo or PDF from Gallery / Files"
           />
 
           {/* 5. Delivery Model */}
@@ -530,7 +533,7 @@ export default function ShopRegistrationModal({
             )}
           </TouchableOpacity>
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

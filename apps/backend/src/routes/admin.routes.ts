@@ -1628,7 +1628,11 @@ router.put("/mobile-repairs/:id", async (req: Request, res: Response) => {
     const { id } = req.params;
     const { brandName, logoUrl, models, repairs, isActive, sortOrder } = req.body;
 
-    const query = id.startsWith("brand_") ? { brandId: id } : { _id: id };
+    const query = id.startsWith("brand_")
+      ? { brandId: id }
+      : mongoose.Types.ObjectId.isValid(id)
+      ? { _id: id }
+      : { brandId: id };
     const existing = await MobileRepair.findOne(query);
 
     if (!existing) {
@@ -1660,7 +1664,11 @@ router.put("/mobile-repairs/:id", async (req: Request, res: Response) => {
 router.delete("/mobile-repairs/:id", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const query = id.startsWith("brand_") ? { brandId: id } : { _id: id };
+    const query = id.startsWith("brand_")
+      ? { brandId: id }
+      : mongoose.Types.ObjectId.isValid(id)
+      ? { _id: id }
+      : { brandId: id };
     await MobileRepair.deleteOne(query);
     return res.status(200).json({
       success: true,

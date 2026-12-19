@@ -25,14 +25,45 @@ const emitShopUpdate = (req: Request, action: string, shopId?: string) => {
   }
 };
 
-const isShopAuthorized = (req: AuthenticatedRequest, shopId: string): boolean => {
-  if (req.user?.role === "ADMIN") return true;
+const normalizePhoneDigits = (val?: string) => String(val || "").replace(/\D/g, "").slice(-10);
+
+const verifyShopAccess = async (req: AuthenticatedRequest, shop: any): Promise<boolean> => {
+  if (!req.user) return false;
+  if (req.user.role === "ADMIN") return true;
+  const targetShopId = String(shop?.shopId || "").trim();
+  if (!targetShopId) return false;
+
   if (
-    req.user?.role === "SHOP_OWNER" &&
-    String(req.user?.shopId || "").trim() === String(shopId || "").trim()
+    req.user.role === "SHOP_OWNER" &&
+    String(req.user.shopId || "").trim() === targetShopId
   ) {
     return true;
   }
+
+  // Cross-check DB User / Shop ownership in case a phone logged in earlier with a cached token
+  const userId = String(req.user.userId || req.user.id || "").trim();
+  if (shop?.ownerId && userId && String(shop.ownerId) === userId) {
+    return true;
+  }
+
+  const cleanUserPhone = normalizePhoneDigits(req.user.phoneNumber);
+  const cleanShopPhone = normalizePhoneDigits(shop?.phone);
+
+  if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+    const dbUser = await User.findById(userId).select("role shopId phoneNumber").lean<any>().catch(() => null);
+    if (
+      dbUser &&
+      ((dbUser.role === "SHOP_OWNER" && String(dbUser.shopId || "").trim() === targetShopId) ||
+        (cleanShopPhone && normalizePhoneDigits(dbUser.phoneNumber) === cleanShopPhone && String(dbUser.shopId || "").trim() === targetShopId))
+    ) {
+      return true;
+    }
+  }
+
+  if (cleanUserPhone && cleanShopPhone && cleanUserPhone === cleanShopPhone && String(req.user.shopId || "").trim() === targetShopId) {
+    return true;
+  }
+
   return false;
 };
 
@@ -441,8 +472,11 @@ export const getShopDashboardStats = async (req: AuthenticatedRequest, res: Resp
       });
     }
 
-    if (!isShopAuthorized(req, shop.shopId)) {
-      return res.status(403).json({ success: false, message: "Forbidden: unauthorized shop access." });
+    if (!(await verifyShopAccess(req, shop))) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: Please log in using Shop Partner Portal (Shop Login ID & Password) to manage this shop.",
+      });
     }
 
     const startOfToday = new Date();
@@ -506,8 +540,11 @@ export const toggleShopOpen = async (req: AuthenticatedRequest, res: Response) =
     if (!shop) {
       return res.status(404).json({ success: false, message: "Shop not found" });
     }
-    if (!isShopAuthorized(req, shop.shopId)) {
-      return res.status(403).json({ success: false, message: "Forbidden: unauthorized." });
+    if (!(await verifyShopAccess(req, shop))) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: Please log in using Shop Partner Portal (Shop Login ID & Password) to manage this shop.",
+      });
     }
     const nextOpen =
       req.body?.isOpen !== undefined ? Boolean(req.body.isOpen) : !(shop.openingHours?.isOpen ?? true);
@@ -534,8 +571,11 @@ export const addShopItem = async (req: AuthenticatedRequest, res: Response) => {
     if (!shop) {
       return res.status(404).json({ success: false, message: "Shop not found" });
     }
-    if (!isShopAuthorized(req, shop.shopId)) {
-      return res.status(403).json({ success: false, message: "Forbidden: unauthorized to modify this shop's catalog." });
+    if (!(await verifyShopAccess(req, shop))) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: Please log in using Shop Partner Portal (Shop Login ID & Password) to manage this shop.",
+      });
     }
 
     const body: any = { ...(req.body || {}) };
@@ -618,8 +658,11 @@ export const updateShopItem = async (req: AuthenticatedRequest, res: Response) =
     const { id, itemId } = req.params;
     const shop = await Shop.findOne(buildShopLookup(id));
     if (!shop) return res.status(404).json({ success: false, message: "Shop not found" });
-    if (!isShopAuthorized(req, shop.shopId)) {
-      return res.status(403).json({ success: false, message: "Forbidden: unauthorized." });
+    if (!(await verifyShopAccess(req, shop))) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: Please log in using Shop Partner Portal (Shop Login ID & Password) to manage this shop.",
+      });
     }
 
     const updates: any = { ...(req.body || {}) };
@@ -669,8 +712,11 @@ export const deleteShopItem = async (req: AuthenticatedRequest, res: Response) =
     const { id, itemId } = req.params;
     const shop = await Shop.findOne(buildShopLookup(id));
     if (!shop) return res.status(404).json({ success: false, message: "Shop not found" });
-    if (!isShopAuthorized(req, shop.shopId)) {
-      return res.status(403).json({ success: false, message: "Forbidden: unauthorized." });
+    if (!(await verifyShopAccess(req, shop))) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: Please log in using Shop Partner Portal (Shop Login ID & Password) to manage this shop.",
+      });
     }
 
     const product = await Product.findOneAndDelete(buildShopItemLookup(shop.shopId, itemId));
@@ -870,6 +916,17 @@ export const approveShop = async (req: Request, res: Response) => {
 
     if (!shop) {
       return res.status(404).json({ success: false, message: "Shop not found" });
+    }
+
+    const cleanPhone = normalizePhoneDigits(shop.phone);
+    if (cleanPhone) {
+      await User.updateMany(
+        {
+          role: { $ne: "ADMIN" },
+          $or: [{ shopId: shop.shopId }, { phoneNumber: `+91${cleanPhone}` }, { phoneNumber: cleanPhone }],
+        },
+        { $set: { role: "SHOP_OWNER", shopId: shop.shopId } }
+      ).catch(() => {});
     }
 
     emitShopUpdate(req, "APPROVED", shop.shopId);

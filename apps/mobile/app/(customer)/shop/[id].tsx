@@ -36,6 +36,7 @@ import { Product, Shop } from "../../../src/types";
 import { useCartStore } from "../../../src/store/useCartStore";
 import { apiClient } from "../../../src/api/apiClient";
 import SafeImage from "../../../src/components/common/SafeImage";
+import { io } from "socket.io-client";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -91,6 +92,27 @@ export default function ShopStorefrontScreen() {
     }
   }, [id]);
 
+  useEffect(() => {
+    if (!id) return;
+    const socketUrl =
+      process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+    const socket = io(socketUrl, {
+      transports: ["websocket", "polling"],
+      reconnectionAttempts: 5,
+    });
+    const refresh = () => {
+      fetchShopDetails();
+    };
+    socket.on("product:change", refresh);
+    socket.on("product:updated", refresh);
+    socket.on("shop:updated", refresh);
+    socket.on("catalog_updated", refresh);
+    return () => {
+      socket.removeAllListeners();
+      socket.disconnect();
+    };
+  }, [id]);
+
   const handleAddItem = (product: Product) => {
     const res = cartStore.addItem(product, shop?.shopId, shop?.name);
     if (res.conflict) {
@@ -109,11 +131,12 @@ export default function ShopStorefrontScreen() {
   };
 
   const subCategories = useMemo(() => {
-    if (!shop?.subCategories || shop.subCategories.length === 0) {
-      const uniqueCats = Array.from(new Set(products.map((p) => p.categoryName || p.category)));
-      return ["ALL", ...uniqueCats];
-    }
-    return ["ALL", ...shop.subCategories];
+    const productCats = products
+      .map((p) => String(p.categoryName || p.category || "").trim())
+      .filter(Boolean);
+    const shopCats = Array.isArray(shop?.subCategories) ? shop.subCategories : [];
+    const uniqueCats = Array.from(new Set([...productCats, ...shopCats]));
+    return ["ALL", ...uniqueCats];
   }, [shop, products]);
 
   const filteredProducts = useMemo(() => {

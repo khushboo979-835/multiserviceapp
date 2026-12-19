@@ -75,7 +75,10 @@ const CATEGORY_OPTIONS = [
   { label: "Mobile Phones & Devices", value: "MOBILE_PHONES" },
   { label: "Electronics & Appliances", value: "ELECTRONICS" },
   { label: "Grocery & Daily Essentials", value: "GROCERY" },
+  { label: "Food, Meals & Snacks", value: "FOOD" },
+  { label: "Sweets, Cake & Bakery", value: "SWEETS_BAKERY" },
   { label: "Home Needs & Spares", value: "HOME_NEEDS" },
+  { label: "Other / Custom Category...", value: "CUSTOM" },
 ];
 
 export default function ProductsPage() {
@@ -88,6 +91,7 @@ export default function ProductsPage() {
   const [productToDelete, setProductToDelete] = useState<ProductItem | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [customCategoryName, setCustomCategoryName] = useState("");
 
   // Form State
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -152,6 +156,7 @@ export default function ProductsPage() {
   // Handle open modal for new product
   const handleOpenCreateModal = () => {
     setEditingId(null);
+    setCustomCategoryName("");
     setFormData({
       name: "",
       category: "MOBILE_ACCESSORIES",
@@ -182,14 +187,16 @@ export default function ProductsPage() {
   // Handle open modal for edit
   const handleOpenEditModal = (p: ProductItem) => {
     setEditingId(p.id);
+    const knownCat = CATEGORY_OPTIONS.some((c) => c.value !== "CUSTOM" && c.value === p.category);
+    setCustomCategoryName(knownCat ? "" : p.categoryName || p.category || "");
     const existingImages = Array.isArray(p.images) && p.images.length > 0
       ? p.images
       : p.imageUrl ? [p.imageUrl] : [];
 
     setFormData({
       name: p.name || "",
-      category: p.category || "MOBILE_ACCESSORIES",
-      categoryName: p.categoryName || "Mobile Accessories",
+      category: knownCat ? p.category : "CUSTOM",
+      categoryName: p.categoryName || p.category || "Mobile Accessories",
       brand: p.brand || "",
       sellerName: p.sellerName || "Inisha Retail Partner",
       unit: p.unit || "1 Unit",
@@ -243,8 +250,20 @@ export default function ProductsPage() {
         }))
         .filter((v) => v.name.length > 0 && v.options.length > 0);
 
+      const isCustomCat = formData.category === "CUSTOM";
+      const resolvedCategoryLabel = isCustomCat
+        ? customCategoryName.trim() || formData.categoryName || "General"
+        : CATEGORY_OPTIONS.find((c) => c.value === formData.category)?.label ||
+          formData.categoryName ||
+          formData.category;
+      const resolvedCategoryCode = isCustomCat
+        ? resolvedCategoryLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "GENERAL"
+        : formData.category;
+
       const payload = {
         ...formData,
+        category: resolvedCategoryCode,
+        categoryName: resolvedCategoryLabel,
         specifications: cleanedSpecifications,
         variants: cleanedVariants,
         imageUrl: formData.images[0] || "",
@@ -557,9 +576,14 @@ export default function ProductsPage() {
 
                         {/* Category */}
                         <td className="py-3.5 px-4">
-                          <span className="bg-slate-100 text-slate-700 px-2 py-1 rounded-lg font-bold text-[10px] whitespace-nowrap">
+                          <span className="bg-slate-100 text-slate-700 px-2 py-1 rounded-lg font-bold text-[10px] whitespace-nowrap block w-fit">
                             {product.categoryName || product.category}
                           </span>
+                          {(product as any).shopName || product.sellerName ? (
+                            <span className="text-[10px] text-slate-400 font-semibold mt-1 block truncate max-w-[140px]">
+                              {(product as any).shopName || product.sellerName}
+                            </span>
+                          ) : null}
                         </td>
 
                         {/* Price & MRP */}
@@ -727,6 +751,16 @@ export default function ProductsPage() {
                         </option>
                       ))}
                     </select>
+                    {formData.category === "CUSTOM" && (
+                      <input
+                        type="text"
+                        required
+                        placeholder="Type custom category name (e.g. Toys, Books)"
+                        value={customCategoryName}
+                        onChange={(e) => setCustomCategoryName(e.target.value)}
+                        className="mt-2 w-full bg-slate-50 border border-red-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-bold focus:outline-none focus:border-red-500"
+                      />
+                    )}
                   </div>
 
                   <div>

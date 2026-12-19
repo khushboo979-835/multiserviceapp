@@ -58,11 +58,27 @@ interface StoreProduct {
   id: string;
   name: string;
   category: string;
+  categoryName?: string;
   price: number;
   mrp: number;
   stock: number;
   imageUrl: string;
 }
+
+const STORE_PRODUCT_CATEGORIES = [
+  { value: "MOBILE_ACCESSORIES", label: "Mobile Accessories & Cables" },
+  { value: "MOBILE_PHONES", label: "Mobile Phones & Devices" },
+  { value: "ELECTRONICS", label: "Electronics & Appliances" },
+  { value: "GROCERY", label: "Grocery & Daily Essentials" },
+  { value: "FOOD", label: "Food, Meals & Snacks" },
+  { value: "SWEETS_BAKERY", label: "Sweets, Cake & Bakery" },
+  { value: "FOOTWEAR", label: "Footwear & Slippers" },
+  { value: "MENS_FASHION", label: "Men's Fashion & Clothing" },
+  { value: "WOMENS_FASHION", label: "Women's Sarees & Fashion" },
+  { value: "BEAUTY_PARLOUR", label: "Beauty & Personal Care" },
+  { value: "HOME_NEEDS", label: "Home Needs & Spares" },
+  { value: "CUSTOM", label: "Other / Type Custom Category..." },
+];
 
 const AVAILABLE_ICONS = [
   { id: "smartphone", label: "Mobile Repair", icon: Smartphone },
@@ -363,12 +379,15 @@ export default function AdminCategoriesAndServices() {
 
   const [newProd, setNewProd] = useState({
     name: "",
-    category: "Mobile Accessories",
+    category: "MOBILE_ACCESSORIES",
+    categoryName: "Mobile Accessories & Cables",
+    customCategory: "",
     price: 499,
     mrp: 799,
     stock: 50,
     imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
   });
+  const [editCustomCategory, setEditCustomCategory] = useState("");
 
   // Load Live Backend Data directly from MongoDB (no localStorage/dummy fallback)
   useEffect(() => {
@@ -714,10 +733,23 @@ export default function AdminCategoriesAndServices() {
     e.preventDefault();
     if (!newProd.name.trim()) return;
 
-    const prod: StoreProduct = {
+    const isCustom = newProd.category === "CUSTOM";
+    const resolvedLabel = isCustom
+      ? newProd.customCategory.trim() || "General"
+      : STORE_PRODUCT_CATEGORIES.find((c) => c.value === newProd.category)?.label ||
+        newProd.categoryName ||
+        newProd.category;
+    const resolvedCode = isCustom
+      ? resolvedLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "GENERAL"
+      : newProd.category;
+
+    const prod: StoreProduct & { shopId?: string; shopName?: string } = {
       id: `prod_${Date.now()}`,
       name: newProd.name.trim(),
-      category: newProd.category,
+      category: resolvedCode,
+      categoryName: resolvedLabel,
+      shopId: "inisha_official",
+      shopName: "Inisha Central Store",
       price: Number(newProd.price),
       mrp: Number(newProd.mrp),
       stock: Number(newProd.stock),
@@ -738,17 +770,31 @@ export default function AdminCategoriesAndServices() {
 
     setNewProd({
       name: "",
-      category: "Mobile Accessories",
+      category: "MOBILE_ACCESSORIES",
+      categoryName: "Mobile Accessories & Cables",
+      customCategory: "",
       price: 499,
       mrp: 799,
       stock: 50,
       imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
     });
-    alert(`Product "${prod.name}" added to Quick Store catalog!`);
+    alert(`Product "${prod.name}" (${resolvedLabel}) added to Quick Store catalog!`);
   };
 
   const handleOpenEditProduct = (prod: StoreProduct) => {
-    setEditingProduct({ ...prod });
+    const known = STORE_PRODUCT_CATEGORIES.find(
+      (c) =>
+        c.value !== "CUSTOM" &&
+        (c.value === prod.category ||
+          c.label.toLowerCase() === String(prod.categoryName || prod.category || "").toLowerCase())
+    );
+    if (known) {
+      setEditingProduct({ ...prod, category: known.value, categoryName: known.label });
+      setEditCustomCategory("");
+    } else {
+      setEditingProduct({ ...prod, category: "CUSTOM" });
+      setEditCustomCategory(prod.categoryName || prod.category || "");
+    }
     setEditProductModalOpen(true);
   };
 
@@ -756,19 +802,37 @@ export default function AdminCategoriesAndServices() {
     e.preventDefault();
     if (!editingProduct) return;
 
+    const isCustom = editingProduct.category === "CUSTOM";
+    const resolvedLabel = isCustom
+      ? editCustomCategory.trim() || "General"
+      : STORE_PRODUCT_CATEGORIES.find((c) => c.value === editingProduct.category)?.label ||
+        editingProduct.categoryName ||
+        editingProduct.category;
+    const resolvedCode = isCustom
+      ? resolvedLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "GENERAL"
+      : editingProduct.category;
+
+    const payloadToSave: StoreProduct = {
+      ...editingProduct,
+      category: resolvedCode,
+      categoryName: resolvedLabel,
+    };
+
     try {
-      await apiClient.put(`/ecommerce/products/${editingProduct.id}`, editingProduct);
+      await apiClient.put(`/ecommerce/products/${editingProduct.id}`, payloadToSave);
     } catch (err: any) {
       console.warn("Product edit backend error:", err);
       alert(err.response?.data?.message || err.message || "Product could not be updated");
       return;
     }
 
-    const updatedProds = storeProducts.map((product) => product.id === editingProduct.id ? editingProduct : product);
+    const updatedProds = storeProducts.map((product) =>
+      product.id === editingProduct.id ? payloadToSave : product
+    );
     setStoreProducts(updatedProds);
 
     setEditProductModalOpen(false);
-    alert(`Product "${editingProduct.name}" updated successfully!`);
+    alert(`Product "${payloadToSave.name}" updated successfully!`);
   };
 
   const handleDeleteProduct = async (productId: string) => {
@@ -1581,16 +1645,17 @@ export default function AdminCategoriesAndServices() {
       {/* 3. Add Product Modal */}
       {productModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-6 py-4 bg-white">
               <div>
                 <h3 className="font-black text-base text-slate-900 flex items-center gap-2">
                   <ShoppingBag className="text-red-600" size={18} />
-                  Add Quick Store Product
+                  Add Inisha Store Product
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">List spare part in store catalog</p>
+                <p className="text-xs text-slate-500 mt-0.5">Select product category & publish live</p>
               </div>
               <button
+                type="button"
                 onClick={() => setProductModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
               >
@@ -1598,7 +1663,7 @@ export default function AdminCategoriesAndServices() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateProduct} className="space-y-3.5">
+            <form onSubmit={handleCreateProduct} className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
               <div>
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                   Product Title *
@@ -1654,16 +1719,45 @@ export default function AdminCategoriesAndServices() {
                 </div>
                 <div>
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
-                    Category Tag
+                    Product Category *
+                  </label>
+                  <select
+                    value={newProd.category}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const found = STORE_PRODUCT_CATEGORIES.find((c) => c.value === val);
+                      setNewProd({
+                        ...newProd,
+                        category: val,
+                        categoryName: found ? found.label : val,
+                      });
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                  >
+                    {STORE_PRODUCT_CATEGORIES.map((cat) => (
+                      <option key={cat.value} value={cat.value}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {newProd.category === "CUSTOM" && (
+                <div>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
+                    Type Custom Category Name *
                   </label>
                   <input
                     type="text"
-                    value={newProd.category}
-                    onChange={(e) => setNewProd({ ...newProd, category: e.target.value })}
+                    required
+                    placeholder="e.g. Toys, Books, Sports, Stationery"
+                    value={newProd.customCategory}
+                    onChange={(e) => setNewProd({ ...newProd, customCategory: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
                   />
                 </div>
-              </div>
+              )}
 
               {/* Product Photo Picker (Gallery / File / URL) */}
               <ImageUploadPicker
@@ -1695,16 +1789,17 @@ export default function AdminCategoriesAndServices() {
       {/* 4. Edit Product Modal */}
       {editProductModalOpen && editingProduct && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="shrink-0 flex justify-between items-center border-b border-slate-100 px-6 py-4 bg-white">
               <div>
                 <h3 className="font-black text-base text-slate-900 flex items-center gap-2">
                   <Edit3 className="text-red-600" size={18} />
-                  Edit Product Details
+                  Edit Store Product Details
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">Modify price, stock and image</p>
+                <p className="text-xs text-slate-500 mt-0.5">Modify category, price, stock & photo</p>
               </div>
               <button
+                type="button"
                 onClick={() => setEditProductModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900"
               >
@@ -1712,7 +1807,7 @@ export default function AdminCategoriesAndServices() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditedProduct} className="space-y-3.5">
+            <form onSubmit={handleSaveEditedProduct} className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
               <div>
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                   Product Title *
@@ -1773,18 +1868,45 @@ export default function AdminCategoriesAndServices() {
                 </div>
                 <div>
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
-                    Category Tag
+                    Product Category *
+                  </label>
+                  <select
+                    value={editingProduct.category}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const found = STORE_PRODUCT_CATEGORIES.find((c) => c.value === val);
+                      setEditingProduct({
+                        ...editingProduct,
+                        category: val,
+                        categoryName: found ? found.label : val,
+                      });
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                  >
+                    {STORE_PRODUCT_CATEGORIES.map((cat) => (
+                      <option key={cat.value} value={cat.value}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {editingProduct.category === "CUSTOM" && (
+                <div>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
+                    Custom Category Name *
                   </label>
                   <input
                     type="text"
-                    value={editingProduct.category}
-                    onChange={(e) =>
-                      setEditingProduct({ ...editingProduct, category: e.target.value })
-                    }
+                    required
+                    placeholder="e.g. Toys, Books, Sports, Stationery"
+                    value={editCustomCategory}
+                    onChange={(e) => setEditCustomCategory(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
                   />
                 </div>
-              </div>
+              )}
 
               {/* Product Photo Picker (Gallery / File / URL) */}
               <ImageUploadPicker

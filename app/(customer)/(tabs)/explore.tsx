@@ -46,6 +46,8 @@ const { width } = Dimensions.get("window");
 
 const EXPLORE_TABS = [
   { id: "ALL", label: "🌟 All" },
+  { id: "FOOD", label: "🍽️ Food & Meals" },
+  { id: "SWEETS_BAKERY", label: "🍰 Sweets & Bakery" },
   { id: "FOOTWEAR", label: "🩴 Footwear" },
   { id: "MENS_FASHION", label: "👕 Men's Fashion" },
   { id: "WOMENS_FASHION", label: "👗 Women's Sarees" },
@@ -54,6 +56,7 @@ const EXPLORE_TABS = [
   { id: "MOBILE_PHONES", label: "📱 Mobiles" },
   { id: "MOBILE_ACCESSORIES", label: "🔌 Accessories" },
   { id: "ELECTRONICS", label: "🎧 Electronics" },
+  { id: "HOME_NEEDS", label: "🏠 Home Needs" },
 ];
 
 export default function ExploreScreen() {
@@ -107,6 +110,19 @@ export default function ExploreScreen() {
 
   const { items, addItem, updateQuantity, getItemQuantity, getItemCount } = useCartStore();
   const totalCartItems = getItemCount();
+
+  const categoryTabs = useMemo(() => {
+    const knownIds = new Set(EXPLORE_TABS.map((t) => t.id));
+    const extras: { id: string; label: string }[] = [];
+    for (const p of products) {
+      const catId = String(p.category || "").trim();
+      if (catId && !knownIds.has(catId)) {
+        knownIds.add(catId);
+        extras.push({ id: catId, label: p.categoryName || catId });
+      }
+    }
+    return [...EXPLORE_TABS, ...extras];
+  }, [products]);
 
   const filteredProducts = useMemo(() => {
     let result = products.filter((p) => {
@@ -228,7 +244,7 @@ export default function ExploreScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.categoryChipsContainer}
         >
-          {EXPLORE_TABS.map((tab) => {
+          {categoryTabs.map((tab) => {
             const isSelected = selectedCategory === tab.id;
             return (
               <TouchableOpacity

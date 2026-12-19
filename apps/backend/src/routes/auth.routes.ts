@@ -656,6 +656,15 @@ const handleMerchantLogin = async (req: Request, res: Response) => {
       });
     }
 
+    if (user && user.role !== "ADMIN") {
+      user.role = "SHOP_OWNER";
+      user.shopId = activeShopId;
+      if (!user.loginId && shop?.ownerLoginId) {
+        user.loginId = shop.ownerLoginId;
+      }
+      await user.save().catch(() => {});
+    }
+
     const mustChangePassword = Boolean(user?.mustChangePassword || shop?.mustChangePassword);
 
     const token = generateJwtToken(
@@ -837,9 +846,17 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
       });
     }
 
+    const effectiveRole =
+      user.role === "ADMIN"
+        ? "ADMIN"
+        : req.user?.role === "SHOP_OWNER"
+        ? "SHOP_OWNER"
+        : user.role;
+    const effectiveShopId = user.shopId || req.user?.shopId || "";
+
     let shopDetails = null;
-    if (user.shopId) {
-      shopDetails = await Shop.findOne({ shopId: user.shopId });
+    if (effectiveShopId) {
+      shopDetails = await Shop.findOne({ shopId: effectiveShopId });
     }
 
     const linkedPartner = user.assignedPartnerId
@@ -851,7 +868,7 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
       user: {
         id: user._id.toString(),
         phoneNumber: linkedPartner?.formattedPhone || (linkedPartner?.phone ? `+91${linkedPartner.phone}` : user.phoneNumber),
-        role: user.role,
+        role: effectiveRole,
         name: linkedPartner?.name || user.name,
         email: linkedPartner?.email || user.email,
         address: user.address || "",
@@ -861,7 +878,7 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response) 
         savedAddresses: user.savedAddresses || [],
         walletBalance: linkedPartner?.walletBalance ?? user.walletBalance,
         isVerified: linkedPartner?.isVerified ?? user.isVerified,
-        shopId: user.shopId,
+        shopId: effectiveShopId,
         assignedPartnerId: linkedPartner?.partnerId || user.assignedPartnerId,
         isOnline: linkedPartner ? Boolean(linkedPartner.isOnline) : user.isOnline,
         currentLocation: user.currentLocation,

@@ -35,8 +35,8 @@ router.put("/:id/approve", requireAdmin, approveShop);
 router.put("/:id/reject", requireAdmin, rejectShop);
 
 // Merchant / Admin dashboard analytics & open/close toggle
-router.get("/:id/dashboard", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), getShopDashboardStats);
-router.put("/:id/toggle-open", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), toggleShopOpen);
+router.get("/:id/dashboard", requireAuth, getShopDashboardStats);
+router.put("/:id/toggle-open", requireAuth, toggleShopOpen);
 
 // Shop Creation & Management (Admin Only from Web Admin Panel)
 router.post("/", requireAdmin, createShop);
@@ -44,8 +44,8 @@ router.put("/:id", requireAdmin, updateShop);
 router.delete("/:id", requireAdmin, deleteShop);
 
 // Shop Item / Product CRUD (Shop Owner for own shop, or Admin)
-router.post("/:id/items", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), addShopItem);
-router.put("/:id/items/:itemId", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), updateShopItem);
-router.delete("/:id/items/:itemId", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), deleteShopItem);
+router.post("/:id/items", requireAuth, addShopItem);
+router.put("/:id/items/:itemId", requireAuth, updateShopItem);
+router.delete("/:id/items/:itemId", requireAuth, deleteShopItem);
 
 export default router;

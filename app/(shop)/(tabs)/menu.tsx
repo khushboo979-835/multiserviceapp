@@ -16,15 +16,29 @@ import {
   Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import { io } from "socket.io-client";
 import { Plus, Edit2, Trash2, X } from "lucide-react-native";
 import { apiClient } from "../../../src/api/apiClient";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import SafeImage from "../../../src/components/common/SafeImage";
 import DeviceImagePickerField from "../../../src/components/common/DeviceImagePickerField";
 
+const MENU_CATEGORY_CHIPS = [
+  "Food & Main Course",
+  "Biryani & Rice",
+  "Fast Food & Snacks",
+  "Sweets & Bakery",
+  "Beverages",
+  "Grocery & Dairy",
+  "Mobile & Electronics",
+  "General",
+];
+
 export default function ShopMenuScreen() {
   const insets = useSafeAreaInsets();
-  const { user } = useAuthStore();
+  const router = useRouter();
+  const { user, token } = useAuthStore();
   const shopId = user?.shopId || "";
 
   const [products, setProducts] = useState<any[]>([]);
@@ -38,6 +52,7 @@ export default function ShopMenuScreen() {
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [unit, setUnit] = useState("1 pc");
+  const [category, setCategory] = useState("General");
   const [description, setDescription] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [isVeg, setIsVeg] = useState(true);
@@ -64,11 +79,30 @@ export default function ShopMenuScreen() {
     loadProducts();
   }, [loadProducts]);
 
+  useEffect(() => {
+    if (!shopId) return;
+    const socketUrl =
+      process.env.EXPO_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
+    const socket = io(socketUrl, {
+      ...(token ? { auth: { token } } : {}),
+      transports: ["websocket", "polling"],
+    });
+    const refresh = () => loadProducts();
+    socket.on("product:change", refresh);
+    socket.on("product:updated", refresh);
+    socket.on("catalog_updated", refresh);
+    return () => {
+      socket.removeAllListeners();
+      socket.disconnect();
+    };
+  }, [shopId, token, loadProducts]);
+
   const openAdd = () => {
     setEditingItem(null);
     setName("");
     setPrice("");
     setUnit("1 pc");
+    setCategory("General");
     setDescription("");
     setImageUrl("");
     setIsVeg(true);
@@ -80,6 +114,7 @@ export default function ShopMenuScreen() {
     setName(item.name || "");
     setPrice(String(item.price || ""));
     setUnit(item.unit || "1 pc");
+    setCategory(item.categoryName || item.category || "General");
     setDescription(item.description || "");
     setImageUrl(item.imageUrl || item.image || item.images?.[0] || "");
     setIsVeg(item.foodAttributes?.isVeg !== false);
@@ -98,12 +133,15 @@ export default function ShopMenuScreen() {
     try {
       const resolvedImg =
         imageUrl.trim() || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&q=80";
+      const cleanCategory = category.trim() || "General";
       const payload = {
         name: cleanName,
         price: numPrice,
         originalPrice: numPrice,
         mrp: numPrice,
         unit: unit.trim() || "1 pc",
+        category: cleanCategory,
+        categoryName: cleanCategory,
         description: description.trim() || `${cleanName}`,
         imageUrl: resolvedImg,
         image: resolvedImg,
@@ -119,7 +157,19 @@ export default function ShopMenuScreen() {
       setModalOpen(false);
       await loadProducts();
     } catch (err: any) {
-      Alert.alert("Save failed", err?.response?.data?.message || err.message);
+      const msg = err?.response?.data?.message || err.message || "Could not save item";
+      if (err?.response?.status === 403) {
+        Alert.alert(
+          "Shop Session Required",
+          msg,
+          [
+            { text: "Cancel", style: "cancel" },
+            { text: "Shop Login", onPress: () => router.replace("/(auth)/shop-login") },
+          ]
+        );
+      } else {
+        Alert.alert("Save failed", msg);
+      }
     } finally {
       setSaving(false);
     }
@@ -192,7 +242,9 @@ export default function ShopMenuScreen() {
                   <View style={[styles.vegDot, { backgroundColor: item.foodAttributes?.isVeg === false ? "#dc2626" : "#16a34a" }]} />
                   <Text style={styles.itemName}>{item.name}</Text>
                 </View>
-                <Text style={styles.itemMeta}>₹{item.price} • {item.unit || "Standard"}</Text>
+                <Text style={styles.itemMeta}>
+                  ₹{item.price} • {item.unit || "Standard"} • {item.categoryName || item.category || "General"}
+                </Text>
                 <Text style={[styles.stockLabel, { color: item.inStock !== false ? "#059669" : "#dc2626" }]}>
                   {item.inStock !== false ? "In Stock" : "Out of Stock"}
                 </Text>
@@ -268,6 +320,36 @@ export default function ShopMenuScreen() {
                 </View>
               </View>
 
+              <Text style={styles.label}>CATEGORY / MENU SECTION</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, marginBottom: 8 }}
+              >
+                {MENU_CATEGORY_CHIPS.map((chip) => {
+                  const active = category.toLowerCase() === chip.toLowerCase();
+                  return (
+                    <TouchableOpacity
+                      key={chip}
+                      onPress={() => setCategory(chip)}
+                      style={[
+                        styles.catChip,
+                        active && { backgroundColor: "#059669", borderColor: "#059669" },
+                      ]}
+                    >
+                      <Text style={[styles.catChipText, active && { color: "#fff" }]}>{chip}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+              <TextInput
+                value={category}
+                onChangeText={setCategory}
+                placeholder="Or type category (e.g. Biryani, Sweets, Electronics)"
+                placeholderTextColor="#94a3b8"
+                style={styles.input}
+              />
+
               <DeviceImagePickerField
                 label="PRODUCT / DISH PHOTO"
                 value={imageUrl}
@@ -325,6 +407,8 @@ const styles = StyleSheet.create({
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   modalTitle: { fontSize: 18, fontWeight: "900", color: "#0f172a" },
   label: { fontSize: 11, fontWeight: "800", color: "#475569", marginBottom: 5, marginTop: 8 },
+  catChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, backgroundColor: "#f1f5f9", borderWidth: 1, borderColor: "#cbd5e1" },
+  catChipText: { fontSize: 11, fontWeight: "700", color: "#334155" },
   input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: "#0f172a", backgroundColor: "#f8fafc" },
   vegSwitchRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 14 },
   saveBtn: { marginTop: 18, backgroundColor: "#059669", borderRadius: 14, paddingVertical: 14, alignItems: "center" },

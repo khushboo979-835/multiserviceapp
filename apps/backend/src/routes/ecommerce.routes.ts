@@ -17,17 +17,21 @@ const buildProductQuery = (id: string) => {
 };
 
 const normalizeProductCategory = (value: unknown) => {
-  const normalized = String(value || "").trim().toLowerCase();
+  const raw = String(value || "").trim();
+  if (!raw) return "GENERAL";
+  const normalized = raw.toLowerCase();
+  if (normalized === "food" || normalized.includes("restaurant") || normalized.includes("biryani") || normalized.includes("meal") || normalized.includes("snack") || normalized.includes("dish")) return "FOOD";
+  if (normalized.includes("sweet") || normalized.includes("mithai") || normalized.includes("bakery") || normalized.includes("cake")) return "SWEETS_BAKERY";
   if (normalized.includes("foot") || normalized.includes("slipper") || normalized.includes("sandal") || normalized.includes("shoe")) return "FOOTWEAR";
   if (normalized.includes("saree") || normalized.includes("women") || normalized.includes("kurti") || normalized.includes("dress")) return "WOMENS_FASHION";
   if (normalized.includes("men") || normalized.includes("shirt") || normalized.includes("sock") || normalized.includes("t-shirt") || normalized.includes("pant")) return "MENS_FASHION";
-  if (normalized.includes("groc") || normalized.includes("staple") || normalized.includes("dairy")) return "GROCERY";
+  if (normalized.includes("groc") || normalized.includes("staple") || normalized.includes("dairy") || normalized.includes("veg")) return "GROCERY";
   if (normalized.includes("accessor") || normalized.includes("wallet") || normalized.includes("cover") || normalized.includes("cable") || normalized.includes("glass")) return "MOBILE_ACCESSORIES";
   if (normalized.includes("phone") || normalized.includes("mobile")) return "MOBILE_PHONES";
   if (normalized.includes("beauty") || normalized.includes("salon") || normalized.includes("parlour") || normalized.includes("serum") || normalized.includes("facial")) return "BEAUTY_PARLOUR";
   if (normalized.includes("elect")) return "ELECTRONICS";
-  if (normalized.includes("home")) return "HOME_NEEDS";
-  return "MOBILE_ACCESSORIES";
+  if (normalized.includes("home") || normalized.includes("spare") || normalized.includes("ro ") || normalized.includes("ac ")) return "HOME_NEEDS";
+  return raw.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "GENERAL";
 };
 
 const sanitizeSpecifications = (specs: unknown) => {
@@ -684,7 +688,7 @@ router.post("/products", requireAdmin, async (req: Request, res: Response) => {
         images: images.length > 0 ? images : primaryImage ? [primaryImage] : [],
         inStock: cleanBody.inStock ?? true,
         stock: cleanBody.stock !== undefined ? Number(cleanBody.stock) : 100,
-        category: normalizeProductCategory(cleanBody.categoryName || cleanBody.category),
+        category: normalizeProductCategory(cleanBody.category || cleanBody.categoryName),
         categoryName: cleanBody.categoryName || cleanBody.category || "General",
         price,
         originalPrice,
@@ -752,7 +756,7 @@ router.put("/products/:id", requireAdmin, async (req: Request, res: Response) =>
       ...productData,
       ...(productData.category !== undefined || productData.categoryName !== undefined
         ? {
-            category: normalizeProductCategory(productData.categoryName || productData.category),
+            category: normalizeProductCategory(productData.category || productData.categoryName),
             categoryName: productData.categoryName || productData.category || "General",
           }
         : {}),

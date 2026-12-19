@@ -1015,7 +1015,42 @@ async function runPhase3Tests() {
 
     const shopDelRes = await api.delete(`/shops/shop_patna_fresh/items/${addedShopItemId}`, shopHdr);
     assert.equal(shopDelRes.status, 200);
-    console.log("  ✓ Test 12 passed (Admin non-ObjectId Product Edit 200 & Shop Owner Media Upload + Item CRUD)");
+
+    // Custom category preservation (does not silently coerce into MOBILE_ACCESSORIES)
+    const customCatRes = await api.post(
+      "/ecommerce/products",
+      {
+        name: "Wooden Chess Board",
+        category: "Toys & Games",
+        categoryName: "Toys & Games",
+        price: 599,
+        mrp: 899,
+        imageUrl: "https://example.com/chess.jpg",
+      },
+      adminHdr
+    );
+    assert.equal(customCatRes.status, 201);
+    assert.equal(customCatRes.data.category, "TOYS_GAMES");
+    assert.equal(customCatRes.data.categoryName, "Toys & Games");
+
+    // Admin adding a food item inside a shop
+    const adminShopFoodRes = await api.post(
+      "/shops/shop_patna_fresh/items",
+      {
+        name: "Special Paneer Biryani",
+        category: "Biryani & Rice",
+        categoryName: "Biryani & Rice",
+        price: 220,
+        unit: "1 Plate",
+        isVeg: true,
+        spicyLevel: "MEDIUM",
+      },
+      adminHdr
+    );
+    assert.equal(adminShopFoodRes.status, 201);
+    assert.equal(adminShopFoodRes.data.product.categoryName, "Biryani & Rice");
+
+    console.log("  ✓ Test 12 passed (Admin non-ObjectId Product Edit, Custom Category & Shop Menu + Media Upload)");
 
     console.log("\n[Phase3 E2E] ALL 12 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {

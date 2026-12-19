@@ -24,6 +24,8 @@ import {
   KeyRound,
   Ban,
   ShieldCheck,
+  Package,
+  ShoppingBag,
 } from "lucide-react";
 import apiClient from "../api/apiClient";
 import ImageUploadPicker from "../components/ImageUploadPicker";
@@ -151,6 +153,187 @@ export default function ShopsManagementPage() {
     isActive: true,
     featured: false,
   });
+
+  // Shop Catalog / Food Menu Manager Modal state
+  const [catalogShop, setCatalogShop] = useState<ShopItem | null>(null);
+  const [catalogItems, setCatalogItems] = useState<any[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogSaving, setCatalogSaving] = useState(false);
+  const [editingCatalogItem, setEditingCatalogItem] = useState<any | null>(null);
+  const [catalogItemForm, setCatalogItemForm] = useState({
+    name: "",
+    price: "",
+    mrp: "",
+    unit: "1 Plate",
+    category: "Food & Main Course",
+    customCategory: "",
+    description: "",
+    imageUrl: "",
+    isVeg: true,
+    spicyLevel: "MILD",
+    inStock: true,
+  });
+
+  const SHOP_ITEM_CATEGORY_OPTIONS = [
+    "Food & Main Course",
+    "Biryani & Rice",
+    "Fast Food & Snacks",
+    "Sweets & Mithai",
+    "Bakery & Cakes",
+    "Beverages & Shakes",
+    "Grocery & Staples",
+    "Fruits & Vegetables",
+    "Dairy & Eggs",
+    "Mobile & Accessories",
+    "Electronics & Gadgets",
+    "Beauty & Personal Care",
+    "Home Needs & General",
+    "CUSTOM",
+  ];
+
+  const getDefaultItemCategoryForShop = (shop: ShopItem) => {
+    const vertical = inferVertical(shop);
+    if (shop.category === "SWEETS_BAKERY") return "Sweets & Mithai";
+    if (vertical === "FOOD") return "Food & Main Course";
+    if (vertical === "GROCERY") return "Grocery & Staples";
+    if (shop.category === "MOBILE_ELECTRONICS") return "Mobile & Accessories";
+    if (shop.category === "BEAUTY_WELLNESS") return "Beauty & Personal Care";
+    return "Home Needs & General";
+  };
+
+  const resetCatalogFormForShop = (shop: ShopItem) => {
+    setEditingCatalogItem(null);
+    setCatalogItemForm({
+      name: "",
+      price: "",
+      mrp: "",
+      unit: inferVertical(shop) === "FOOD" ? "1 Plate" : "1 Unit",
+      category: getDefaultItemCategoryForShop(shop),
+      customCategory: "",
+      description: "",
+      imageUrl: "",
+      isVeg: true,
+      spicyLevel: "MILD",
+      inStock: true,
+    });
+  };
+
+  const openShopCatalogManager = async (shop: ShopItem) => {
+    setCatalogShop(shop);
+    resetCatalogFormForShop(shop);
+    setCatalogLoading(true);
+    try {
+      const targetId = shop.shopId || (shop as any)._id;
+      const res = await apiClient.get(`/shops/${encodeURIComponent(targetId)}/products?includeOutOfStock=true`);
+      setCatalogItems(Array.isArray(res.data?.products) ? res.data.products : []);
+    } catch (err: any) {
+      alert("Failed to load shop menu/products: " + (err?.response?.data?.message || err.message));
+      setCatalogItems([]);
+    } finally {
+      setCatalogLoading(false);
+    }
+  };
+
+  const handleEditCatalogItem = (item: any) => {
+    const rawCat = String(item.categoryName || item.category || "").trim();
+    const isKnown = SHOP_ITEM_CATEGORY_OPTIONS.includes(rawCat) && rawCat !== "CUSTOM";
+    setEditingCatalogItem(item);
+    setCatalogItemForm({
+      name: item.name || "",
+      price: String(item.price ?? ""),
+      mrp: String(item.originalPrice ?? item.mrp ?? item.price ?? ""),
+      unit: item.unit || "1 Unit",
+      category: isKnown ? rawCat : "CUSTOM",
+      customCategory: isKnown ? "" : rawCat,
+      description: item.description || "",
+      imageUrl: item.imageUrl || item.image || item.images?.[0] || "",
+      isVeg: item.foodAttributes?.isVeg !== false,
+      spicyLevel: item.foodAttributes?.spicyLevel || "MILD",
+      inStock: item.inStock !== false,
+    });
+  };
+
+  const handleSaveCatalogItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catalogShop) return;
+    const numPrice = Number(catalogItemForm.price);
+    if (!catalogItemForm.name.trim() || !Number.isFinite(numPrice) || numPrice <= 0) {
+      alert("Please enter a valid item name and price greater than 0.");
+      return;
+    }
+
+    const resolvedCategory =
+      catalogItemForm.category === "CUSTOM"
+        ? catalogItemForm.customCategory.trim() || getDefaultItemCategoryForShop(catalogShop)
+        : catalogItemForm.category;
+    const targetShopId = catalogShop.shopId || (catalogShop as any)._id;
+    const resolvedImage =
+      catalogItemForm.imageUrl.trim() ||
+      catalogShop.logoUrl ||
+      "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&q=80";
+
+    const payload = {
+      name: catalogItemForm.name.trim(),
+      price: numPrice,
+      originalPrice: Number(catalogItemForm.mrp) || numPrice,
+      mrp: Number(catalogItemForm.mrp) || numPrice,
+      unit: catalogItemForm.unit.trim() || "1 Unit",
+      category: resolvedCategory,
+      categoryName: resolvedCategory,
+      description: catalogItemForm.description.trim() || `${catalogItemForm.name.trim()} from ${catalogShop.name}`,
+      imageUrl: resolvedImage,
+      image: resolvedImage,
+      images: [resolvedImage],
+      isVeg: catalogItemForm.isVeg,
+      spicyLevel: catalogItemForm.spicyLevel,
+      inStock: catalogItemForm.inStock,
+    };
+
+    setCatalogSaving(true);
+    try {
+      if (editingCatalogItem) {
+        const itemId = editingCatalogItem.id || editingCatalogItem._id;
+        await apiClient.put(`/shops/${encodeURIComponent(targetShopId)}/items/${encodeURIComponent(itemId)}`, payload);
+      } else {
+        await apiClient.post(`/shops/${encodeURIComponent(targetShopId)}/items`, payload);
+      }
+      await openShopCatalogManager(catalogShop);
+    } catch (err: any) {
+      alert("Failed to save item: " + (err?.response?.data?.message || err.message));
+    } finally {
+      setCatalogSaving(false);
+    }
+  };
+
+  const handleToggleCatalogItemStock = async (item: any) => {
+    if (!catalogShop) return;
+    const targetShopId = catalogShop.shopId || (catalogShop as any)._id;
+    const itemId = item.id || item._id;
+    const nextInStock = item.inStock === false;
+    setCatalogItems((prev) =>
+      prev.map((p) => ((p.id || p._id) === itemId ? { ...p, inStock: nextInStock } : p))
+    );
+    try {
+      await apiClient.put(`/shops/${encodeURIComponent(targetShopId)}/items/${encodeURIComponent(itemId)}`, {
+        inStock: nextInStock,
+      });
+    } catch {
+      await openShopCatalogManager(catalogShop);
+    }
+  };
+
+  const handleDeleteCatalogItem = async (item: any) => {
+    if (!catalogShop) return;
+    if (!window.confirm(`Delete "${item.name}" from ${catalogShop.name}?`)) return;
+    const targetShopId = catalogShop.shopId || (catalogShop as any)._id;
+    const itemId = item.id || item._id;
+    try {
+      await apiClient.delete(`/shops/${encodeURIComponent(targetShopId)}/items/${encodeURIComponent(itemId)}`);
+      setCatalogItems((prev) => prev.filter((p) => (p.id || p._id) !== itemId));
+    } catch (err: any) {
+      alert("Failed to delete item: " + (err?.response?.data?.message || err.message));
+    }
+  };
 
   const fetchShops = async () => {
     try {
@@ -817,6 +1000,14 @@ export default function ShopsManagementPage() {
                       <td className="py-3.5 px-3 text-center whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                         <div className="flex items-center justify-center gap-1">
                           <button
+                            onClick={() => openShopCatalogManager(shop)}
+                            className="px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition"
+                            title="Manage Shop Products / Food Menu"
+                          >
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            Menu
+                          </button>
+                          <button
                             onClick={() => handleOpenEditModal(shop)}
                             className="p-2 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition border border-transparent hover:border-blue-200"
                             title="Edit Shop"
@@ -870,12 +1061,27 @@ export default function ShopsManagementPage() {
                     {editingShop ? "Edit Shop Profile" : "Onboard New Partner Shop"}
                   </h2>
                 </div>
-                <button
-                  onClick={() => setIsModalOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2">
+                  {editingShop && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsModalOpen(false);
+                        openShopCatalogManager(editingShop);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      Manage Products / Menu
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setIsModalOpen(false)}
+                    className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <form onSubmit={handleSaveShop} className="p-6 space-y-4">
@@ -1340,6 +1546,301 @@ export default function ShopsManagementPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Shop Catalog & Food Menu Manager */}
+        {catalogShop && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+              <div className="shrink-0 px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-white">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                    <ShoppingBag className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-black text-base text-slate-900 truncate">
+                      {catalogShop.name} — Menu & Products ({catalogItems.length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Vertical: Inisha {inferVertical(catalogShop)} • Category: {catalogShop.category} • Live synced to Mobile App
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCatalogShop(null)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                >
+                  <X className="w-4 h-4" />
+                  Close
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Add / Edit Shop Item Form */}
+                <form onSubmit={handleSaveCatalogItem} className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 h-fit">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <h4 className="font-black text-sm text-slate-900 flex items-center gap-1.5">
+                      <Package className="w-4 h-4 text-emerald-600" />
+                      {editingCatalogItem ? "Edit Shop Item" : "Add Product / Food Dish"}
+                    </h4>
+                    {editingCatalogItem && (
+                      <button
+                        type="button"
+                        onClick={() => resetCatalogFormForShop(catalogShop)}
+                        className="text-[11px] font-bold text-slate-500 hover:text-slate-900 underline"
+                      >
+                        + Add New Instead
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-black text-slate-600 uppercase block mb-1">
+                      Product / Dish Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Chicken Dum Biryani / Fresh Milk / Phone Case"
+                      value={catalogItemForm.name}
+                      onChange={(e) => setCatalogItemForm({ ...catalogItemForm, name: e.target.value })}
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[10px] font-black text-slate-600 uppercase block mb-1">
+                        Price (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        value={catalogItemForm.price}
+                        onChange={(e) => setCatalogItemForm({ ...catalogItemForm, price: e.target.value })}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black text-slate-600 uppercase block mb-1">
+                        MRP (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={catalogItemForm.mrp}
+                        onChange={(e) => setCatalogItemForm({ ...catalogItemForm, mrp: e.target.value })}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black text-slate-600 uppercase block mb-1">
+                        Unit / Pack
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="1 Plate / 500g"
+                        value={catalogItemForm.unit}
+                        onChange={(e) => setCatalogItemForm({ ...catalogItemForm, unit: e.target.value })}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-black text-slate-600 uppercase block mb-1">
+                      Item Category / Menu Section *
+                    </label>
+                    <select
+                      value={catalogItemForm.category}
+                      onChange={(e) => setCatalogItemForm({ ...catalogItemForm, category: e.target.value })}
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                    >
+                      {SHOP_ITEM_CATEGORY_OPTIONS.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat === "CUSTOM" ? "Other / Type Custom Category..." : cat}
+                        </option>
+                      ))}
+                    </select>
+                    {catalogItemForm.category === "CUSTOM" && (
+                      <input
+                        type="text"
+                        required
+                        placeholder="Type custom category (e.g. Momos, Thali, Footwear)"
+                        value={catalogItemForm.customCategory}
+                        onChange={(e) => setCatalogItemForm({ ...catalogItemForm, customCategory: e.target.value })}
+                        className="mt-2 w-full bg-white border border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                      />
+                    )}
+                  </div>
+
+                  {(inferVertical(catalogShop) === "FOOD" || catalogShop.category === "SWEETS_BAKERY" || inferVertical(catalogShop) === "GROCERY") && (
+                    <div className="grid grid-cols-2 gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+                      <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={catalogItemForm.isVeg}
+                          onChange={(e) => setCatalogItemForm({ ...catalogItemForm, isVeg: e.target.checked })}
+                          className="w-4 h-4 text-emerald-600 rounded"
+                        />
+                        Pure Veg Item?
+                      </label>
+                      <select
+                        value={catalogItemForm.spicyLevel}
+                        onChange={(e) => setCatalogItemForm({ ...catalogItemForm, spicyLevel: e.target.value })}
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-700"
+                      >
+                        <option value="MILD">Spice: Mild</option>
+                        <option value="MEDIUM">Spice: Medium</option>
+                        <option value="SPICY">Spice: Spicy</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-[10px] font-black text-slate-600 uppercase block mb-1">
+                      Description
+                    </label>
+                    <textarea
+                      rows={2}
+                      placeholder="Ingredients, quantity, or highlights..."
+                      value={catalogItemForm.description}
+                      onChange={(e) => setCatalogItemForm({ ...catalogItemForm, description: e.target.value })}
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900"
+                    />
+                  </div>
+
+                  <ImageUploadPicker
+                    value={catalogItemForm.imageUrl}
+                    onChange={(url) => setCatalogItemForm({ ...catalogItemForm, imageUrl: url })}
+                    label="Item Photo (Gallery / File Manager)"
+                  />
+
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={catalogItemForm.inStock}
+                      onChange={(e) => setCatalogItemForm({ ...catalogItemForm, inStock: e.target.checked })}
+                      className="w-4 h-4 text-emerald-600 rounded"
+                    />
+                    In Stock & Available Immediately
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={catalogSaving}
+                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm disabled:opacity-50"
+                  >
+                    {catalogSaving
+                      ? "Saving..."
+                      : editingCatalogItem
+                      ? "Save Changes to Shop Item"
+                      : "Add Item to Shop Menu"}
+                  </button>
+                </form>
+
+                {/* Live Items List in this Shop */}
+                <div className="lg:col-span-7 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-black text-sm text-slate-900">
+                      Current Items & Menu ({catalogItems.length})
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => openShopCatalogManager(catalogShop)}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-slate-900"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${catalogLoading ? "animate-spin" : ""}`} />
+                      Refresh
+                    </button>
+                  </div>
+
+                  {catalogLoading ? (
+                    <div className="py-12 text-center text-slate-400 text-xs">Loading shop items...</div>
+                  ) : catalogItems.length === 0 ? (
+                    <div className="py-12 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl text-xs text-slate-500 font-semibold">
+                      No products or food dishes listed in this shop yet. Add one using the form!
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {catalogItems.map((item) => {
+                        const itemId = item.id || item._id;
+                        const thumb =
+                          item.imageUrl ||
+                          item.image ||
+                          item.images?.[0] ||
+                          "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=200&q=80";
+                        return (
+                          <div
+                            key={itemId}
+                            className="bg-white border border-slate-200 rounded-2xl p-3 flex items-center gap-3 shadow-xs"
+                          >
+                            <img
+                              src={thumb}
+                              alt={item.name}
+                              onError={(e) => {
+                                e.currentTarget.src = "/brand-logo.png";
+                              }}
+                              className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                    item.foodAttributes?.isVeg === false ? "bg-red-600" : "bg-emerald-600"
+                                  }`}
+                                  title={item.foodAttributes?.isVeg === false ? "Non-Veg" : "Veg"}
+                                />
+                                <span className="font-bold text-sm text-slate-900 truncate">{item.name}</span>
+                              </div>
+                              <div className="flex items-center gap-2 mt-1 flex-wrap text-xs">
+                                <span className="font-black text-emerald-700">₹{item.price}</span>
+                                <span className="text-slate-400">• {item.unit || "1 Unit"}</span>
+                                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                  {item.categoryName || item.category || "General"}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCatalogItemStock(item)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-black border ${
+                                  item.inStock !== false
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-red-50 text-red-700 border-red-200"
+                                }`}
+                              >
+                                {item.inStock !== false ? "In Stock" : "Out"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleEditCatalogItem(item)}
+                                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
+                                title="Edit Item"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCatalogItem(item)}
+                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                                title="Delete Item"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}

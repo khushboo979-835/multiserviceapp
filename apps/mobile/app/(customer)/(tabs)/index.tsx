@@ -27,12 +27,13 @@ import {
   WOMEN_BEAUTY_CATALOG,
   MOBILE_REPAIR_CATALOG,
   OTHER_HOME_SERVICES_CATALOG,
+  filterLiveServicesByCategory,
 } from "../../../src/constants/servicesCatalogData";
 import { Category, Subcategory, Booking, BookingStatus, BookingFormConfig } from "../../../src/types";
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
-import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts } from "../../../src/api/catalog";
+import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts, fetchCatalogServices } from "../../../src/api/catalog";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
@@ -119,8 +120,10 @@ export default function CustomerHomeScreen() {
 
   const queryClient = useQueryClient();
   const categoriesQuery = useQuery({ queryKey: catalogKeys.categories, queryFn: () => fetchCatalogCategories(), staleTime: 0 });
+  const servicesQuery = useQuery({ queryKey: catalogKeys.services, queryFn: () => fetchCatalogServices(), staleTime: 0 });
   const bannersQuery = useQuery({ queryKey: catalogKeys.banners, queryFn: () => fetchCatalogBanners(), staleTime: 0 });
   const offersQuery = useQuery({ queryKey: catalogKeys.offers, queryFn: () => fetchCatalogOffers(), staleTime: 0 });
+  const liveServices = servicesQuery.data ?? [];
   const adsCarouselQuery = useQuery({
     queryKey: ["catalog", "home-ads"],
     queryFn: async () => {
@@ -176,12 +179,13 @@ export default function CustomerHomeScreen() {
   useFocusEffect(
     useCallback(() => {
       categoriesQuery.refetch();
+      servicesQuery.refetch();
       bannersQuery.refetch();
       offersQuery.refetch();
       adsCarouselQuery.refetch();
       productsQuery.refetch();
       shopsQuery.refetch();
-    }, [categoriesQuery, bannersQuery, offersQuery, adsCarouselQuery, productsQuery, shopsQuery])
+    }, [categoriesQuery, servicesQuery, bannersQuery, offersQuery, adsCarouselQuery, productsQuery, shopsQuery])
   );
 
   // Real-time Socket.IO synchronization for live products, shops & catalog updates
@@ -198,9 +202,17 @@ export default function CustomerHomeScreen() {
       queryClient.invalidateQueries({ queryKey: ["nearbyShops"] });
       shopsQuery.refetch();
     };
+    const handleServiceCatalogUpdate = () => {
+      queryClient.invalidateQueries({ queryKey: catalogKeys.services });
+      queryClient.invalidateQueries({ queryKey: catalogKeys.categories });
+      servicesQuery.refetch();
+      categoriesQuery.refetch();
+    };
     socket.on("product:change", handleProductUpdate);
     socket.on("product:updated", handleProductUpdate);
     socket.on("shop:updated", handleShopUpdate);
+    socket.on("service:updated", handleServiceCatalogUpdate);
+    socket.on("category:updated", handleServiceCatalogUpdate);
     socket.on("ads:updated", () => {
       queryClient.invalidateQueries({ queryKey: ["catalog", "home-ads"] });
       adsCarouselQuery.refetch();
@@ -208,11 +220,13 @@ export default function CustomerHomeScreen() {
     socket.on("catalog_updated", () => {
       queryClient.invalidateQueries({ queryKey: catalogKeys.products });
       queryClient.invalidateQueries({ queryKey: catalogKeys.categories });
+      queryClient.invalidateQueries({ queryKey: catalogKeys.services });
       queryClient.invalidateQueries({ queryKey: catalogKeys.banners });
       queryClient.invalidateQueries({ queryKey: ["catalog", "home-ads"] });
       queryClient.invalidateQueries({ queryKey: ["nearbyShops"] });
       productsQuery.refetch();
       categoriesQuery.refetch();
+      servicesQuery.refetch();
       bannersQuery.refetch();
       adsCarouselQuery.refetch();
       shopsQuery.refetch();
@@ -220,7 +234,7 @@ export default function CustomerHomeScreen() {
     return () => {
       socket.disconnect();
     };
-  }, [queryClient, productsQuery, categoriesQuery, bannersQuery, adsCarouselQuery, shopsQuery]);
+  }, [queryClient, productsQuery, categoriesQuery, servicesQuery, bannersQuery, adsCarouselQuery, shopsQuery]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [selectedSubcategory, setSelectedSubcategory] = useState<Subcategory | null>(null);
@@ -282,7 +296,7 @@ export default function CustomerHomeScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([categoriesQuery.refetch(), bannersQuery.refetch(), productsQuery.refetch()]);
+    await Promise.all([categoriesQuery.refetch(), servicesQuery.refetch(), bannersQuery.refetch(), productsQuery.refetch()]);
     setRefreshing(false);
   };
 
@@ -1397,25 +1411,34 @@ export default function CustomerHomeScreen() {
 
           <View style={styles.popularServicesGrid}>
             {categories.slice(0, 6).map((cat) => {
-              const basePrice = cat.subcategories?.[0]?.basePrice || 399;
+              const matchedLive = filterLiveServicesByCategory(liveServices, cat.name);
+              const livePrices = matchedLive.map((s) => Number(s.price) || 0).filter((p) => p > 0);
+              const basePrice = livePrices.length > 0 ? Math.min(...livePrices) : (cat.subcategories?.[0]?.basePrice || 399);
               const normSlug = (cat.slug || cat.id || cat.name || "").toLowerCase();
-              let imgUri = "";
-              if (normSlug.includes("ac") || normSlug.includes("air") || normSlug.includes("wind") || normSlug.includes("cool")) {
-                imgUri = "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80";
-              } else if (normSlug.includes("elec") || normSlug.includes("zap") || normSlug.includes("wiring")) {
-                imgUri = "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80";
-              } else if (normSlug.includes("plumb") || normSlug.includes("water") || normSlug.includes("pipe") || normSlug.includes("tap")) {
-                imgUri = "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80";
-              } else if (normSlug.includes("salon") || normSlug.includes("parlour") || normSlug.includes("beauty") || normSlug.includes("spa")) {
-                imgUri = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=600&q=80";
-              } else if (normSlug.includes("clean") || normSlug.includes("sanit") || normSlug.includes("maid")) {
-                imgUri = "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80";
-              } else if (normSlug.includes("carpenter") || normSlug.includes("wood") || normSlug.includes("furniture")) {
-                imgUri = "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80";
-              } else if (normSlug.includes("mobile") || normSlug.includes("phone")) {
-                imgUri = "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600&q=80";
-              } else {
-                imgUri = (cat.imageUrl && cat.imageUrl.startsWith("http")) ? cat.imageUrl : "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80";
+              const isValidImg = (uri?: string) => !!uri && (uri.startsWith("http") || uri.startsWith("data:image"));
+              let imgUri = isValidImg(cat.imageUrl)
+                ? cat.imageUrl
+                : isValidImg(matchedLive[0]?.imageUrl)
+                ? matchedLive[0].imageUrl
+                : "";
+              if (!imgUri) {
+                if (normSlug.includes("ac") || normSlug.includes("air") || normSlug.includes("wind") || normSlug.includes("cool")) {
+                  imgUri = "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80";
+                } else if (normSlug.includes("elec") || normSlug.includes("zap") || normSlug.includes("wiring")) {
+                  imgUri = "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80";
+                } else if (normSlug.includes("plumb") || normSlug.includes("water") || normSlug.includes("pipe") || normSlug.includes("tap")) {
+                  imgUri = "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80";
+                } else if (normSlug.includes("salon") || normSlug.includes("parlour") || normSlug.includes("beauty") || normSlug.includes("spa")) {
+                  imgUri = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=600&q=80";
+                } else if (normSlug.includes("clean") || normSlug.includes("sanit") || normSlug.includes("maid")) {
+                  imgUri = "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80";
+                } else if (normSlug.includes("carpenter") || normSlug.includes("wood") || normSlug.includes("furniture")) {
+                  imgUri = "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80";
+                } else if (normSlug.includes("mobile") || normSlug.includes("phone")) {
+                  imgUri = "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600&q=80";
+                } else {
+                  imgUri = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80";
+                }
               }
 
               const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Beauty Parlour" : cat.name;
@@ -1800,6 +1823,7 @@ export default function CustomerHomeScreen() {
         visible={isAllServicesOpen}
         onClose={() => setIsAllServicesOpen(false)}
         categories={categories}
+        liveServices={liveServices}
         initialQuery={searchQuery}
         onSelectService={(cat, sub) => {
           setSelectedCategory(cat);
@@ -1844,6 +1868,7 @@ export default function CustomerHomeScreen() {
           onClose={() => setDrillDownService(null)}
           initialCategory={drillDownService.category}
           initialSubCategory={drillDownService.subCategory}
+          liveServices={liveServices}
           onBookService={(svc) => {
             setDrillDownService(null);
             const matchedCat = categories.find(

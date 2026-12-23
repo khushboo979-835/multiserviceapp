@@ -10,15 +10,144 @@ export interface CatalogServiceItem {
     | "Carpenter"
     | "Cleaning"
     | "Appliance Repair"
-    | "Pest Control";
-  subCategory: "Men's Grooming" | "Women's Beauty Services" | "Doorstep Mobile Repair" | "Home Repair";
+    | "Pest Control"
+    | (string & {});
+  subCategory:
+    | "Men's Grooming"
+    | "Women's Beauty Services"
+    | "Doorstep Mobile Repair"
+    | "Home Repair"
+    | (string & {});
   price: number;
+  discountedPrice?: number;
   duration: string;
   imageUrl: string;
   description: string;
   rating?: number;
   isAvailable?: boolean;
 }
+
+export const isBeautyServiceText = (text: string): boolean => {
+  const norm = text.toLowerCase();
+  return (
+    norm.includes("beauty") ||
+    norm.includes("parlour") ||
+    norm.includes("salon") ||
+    norm.includes("groom") ||
+    norm.includes("hair") ||
+    norm.includes("cut") ||
+    norm.includes("beard") ||
+    norm.includes("facial") ||
+    norm.includes("cleanup") ||
+    norm.includes("detan") ||
+    norm.includes("bleach") ||
+    norm.includes("spa") ||
+    norm.includes("massage") ||
+    norm.includes("wax") ||
+    norm.includes("makeup") ||
+    norm.includes("bridal") ||
+    norm.includes("threading") ||
+    norm.includes("nail") ||
+    norm.includes("manicure") ||
+    norm.includes("pedicure")
+  );
+};
+
+export const isWomenBeautyText = (text: string): boolean => {
+  const norm = text.toLowerCase();
+  return (
+    norm.includes("women") ||
+    norm.includes("female") ||
+    norm.includes("bridal") ||
+    norm.includes("saree") ||
+    norm.includes("wax") ||
+    norm.includes("makeup") ||
+    norm.includes("threading") ||
+    norm.includes("mehndi")
+  );
+};
+
+export const isMobileRepairText = (text: string): boolean => {
+  const norm = text.toLowerCase();
+  return (
+    norm.includes("mobile") ||
+    norm.includes("phone") ||
+    norm.includes("screen") ||
+    norm.includes("display") ||
+    norm.includes("jack") ||
+    norm.includes("battery")
+  );
+};
+
+export const detectHomeRepairBucket = (
+  text: string
+): "AC" | "ELECTRICIAN" | "PLUMBER" | "CARPENTER" | "CLEANING" | "APPLIANCE" | "PEST" | null => {
+  const norm = text.toLowerCase().trim();
+  if (!norm) return null;
+  if (norm === "ac" || /\bac\b/.test(norm) || norm.includes("air cond") || norm.includes("cooling")) return "AC";
+  if (norm.includes("elec") || norm.includes("zap") || norm.includes("wire") || norm.includes("wiring") || norm.includes("switch")) return "ELECTRICIAN";
+  if (norm.includes("plumb") || norm.includes("pipe") || norm.includes("tap") || norm.includes("water") || norm.includes("drain")) return "PLUMBER";
+  if (norm.includes("carpent") || norm.includes("wood") || norm.includes("furniture") || norm.includes("door")) return "CARPENTER";
+  if (norm.includes("clean") || norm.includes("sanit") || norm.includes("maid")) return "CLEANING";
+  if (
+    norm.includes("appliance") ||
+    norm.includes("laptop") ||
+    norm.includes("washing") ||
+    norm.includes("fridge") ||
+    norm.includes("refrigerator")
+  ) return "APPLIANCE";
+  if (norm.includes("pest") || norm.includes("termite") || norm.includes("bug")) return "PEST";
+  return null;
+};
+
+/**
+ * Matches live sub-services from /api/categories/sub-services against a selected category/subcategory.
+ */
+export const filterLiveServicesByCategory = (
+  liveServices: CatalogServiceItem[] | undefined,
+  categoryQuery: string,
+  subCategoryQuery = ""
+): CatalogServiceItem[] => {
+  if (!Array.isArray(liveServices) || liveServices.length === 0) return [];
+  const combined = `${categoryQuery} ${subCategoryQuery}`.toLowerCase().trim();
+
+  if (isBeautyServiceText(categoryQuery) || isBeautyServiceText(subCategoryQuery)) {
+    const beautyItems = liveServices.filter((s) =>
+      isBeautyServiceText(`${s.category} ${s.subCategory}`)
+    );
+    if (!subCategoryQuery) return beautyItems;
+    const wantWomen = isWomenBeautyText(subCategoryQuery);
+    const wantMen = subCategoryQuery.toLowerCase().includes("men") && !wantWomen;
+    if (wantWomen) {
+      return beautyItems.filter((s) => isWomenBeautyText(`${s.category} ${s.subCategory}`));
+    }
+    if (wantMen) {
+      return beautyItems.filter((s) => !isWomenBeautyText(`${s.category} ${s.subCategory}`));
+    }
+    return beautyItems;
+  }
+
+  if (isMobileRepairText(combined)) {
+    return liveServices.filter((s) => isMobileRepairText(`${s.category} ${s.subCategory}`));
+  }
+
+  const targetHome = detectHomeRepairBucket(combined);
+  if (targetHome) {
+    return liveServices.filter((s) => {
+      const itemNorm = `${s.category} ${s.subCategory}`.toLowerCase();
+      if (isBeautyServiceText(itemNorm) || isMobileRepairText(itemNorm)) return false;
+      return detectHomeRepairBucket(s.category) === targetHome || detectHomeRepairBucket(itemNorm) === targetHome;
+    });
+  }
+
+  const catLower = categoryQuery.toLowerCase().trim();
+  if (!catLower) return liveServices;
+  return liveServices.filter((s) => {
+    const c = (s.category || "").toLowerCase().trim();
+    const sc = (s.subCategory || "").toLowerCase().trim();
+    return c === catLower || c.includes(catLower) || catLower.includes(c) || sc === catLower;
+  });
+};
 
 // 1. Men's Grooming (15 Services)
 export const MEN_GROOMING_CATALOG: CatalogServiceItem[] = [

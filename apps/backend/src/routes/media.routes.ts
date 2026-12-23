@@ -8,6 +8,7 @@ import { BannerModel } from "../models/Banner";
 import Product from "../models/Product";
 import { CategoryModel } from "../models/Category";
 import { AdBannerModel } from "../models/AdBanner";
+import { Service } from "../models/Service";
 
 const router = Router();
 
@@ -46,6 +47,10 @@ router.get("/inline/:kind/:id", async (req: Request, res: Response) => {
       } else {
         rawImage = doc?.imageUrl || "";
       }
+    } else if (kind === "services") {
+      const filter = isObjectId ? { _id: id } : { serviceId: id };
+      const doc = await Service.findOne(filter).select("imageUrl mediaUrls").lean<any>();
+      rawImage = doc?.imageUrl || (Array.isArray(doc?.mediaUrls) ? doc.mediaUrls[0] : "") || "";
     }
 
     if (!rawImage) {

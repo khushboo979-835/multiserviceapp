@@ -1,9 +1,11 @@
 import { BookingFormConfig, Category, FormFieldType, Product, ProductTypeCategory, Subcategory } from "../types";
+import { CatalogServiceItem } from "../constants/servicesCatalogData";
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
 
 export const catalogKeys = {
   categories: ["catalog", "categories"] as const,
+  services: ["catalog", "services"] as const,
   products: ["catalog", "products"] as const,
   banners: ["catalog", "banners"] as const,
   offers: ["catalog", "offers"] as const,
@@ -292,4 +294,31 @@ export const fetchActiveCoupons = async () => {
   } catch {
     return [];
   }
+};
+
+export const fetchCatalogServices = async (category?: string): Promise<CatalogServiceItem[]> => {
+  const queryParam = category ? `?category=${encodeURIComponent(category)}` : "";
+  const list = asList(await fetchJson(`/categories/sub-services${queryParam}`), "services");
+  const apiOrigin = API_URL.replace(/\/api\/?$/, "");
+  return list
+    .filter((item) => item && typeof item === "object" && item.isActive !== false)
+    .map((item, index) => {
+      const rawImg = nonEmptyString(item.imageUrl, "");
+      const imageUrl = rawImg.startsWith("/")
+        ? `${apiOrigin}${rawImg}`
+        : rawImg || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80";
+      return {
+        id: nonEmptyString(item.id || item.serviceId || item._id, `srv-${index}`),
+        serviceName: nonEmptyString(item.serviceName || item.title, "Service"),
+        category: nonEmptyString(item.category, "General"),
+        subCategory: nonEmptyString(item.subCategory, "Standard"),
+        price: numberOr(item.price, 299),
+        discountedPrice: item.discountedPrice !== undefined ? numberOr(item.discountedPrice, 0) : undefined,
+        duration: nonEmptyString(item.duration, "30 min"),
+        imageUrl,
+        description: nonEmptyString(item.description, "Verified doorstep specialist at transparent pricing."),
+        rating: numberOr(item.rating, 4.9),
+        isAvailable: item.isActive !== false,
+      };
+    });
 };

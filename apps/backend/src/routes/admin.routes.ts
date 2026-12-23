@@ -1968,7 +1968,17 @@ router.post("/services", async (req: Request, res: Response) => {
       reviewCount: 0,
     });
 
-    req.app.get("io")?.emit("catalog_updated", { type: "SERVICE_CREATED", serviceId: newService.serviceId, timestamp: Date.now() });
+    const io = req.app.get("io");
+    const eventPayload = {
+      type: "SERVICE_CREATED",
+      serviceId: newService.serviceId,
+      category: newService.category,
+      subCategory: newService.subCategory,
+      timestamp: Date.now(),
+    };
+    io?.emit("catalog_updated", eventPayload);
+    io?.emit("service:updated", eventPayload);
+    io?.emit("category:updated", eventPayload);
 
     return res.status(201).json({
       success: true,
@@ -1988,7 +1998,11 @@ router.post("/services", async (req: Request, res: Response) => {
 router.put("/services/:id", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const updateData = { ...req.body };
+    const updateData: Record<string, any> = { ...req.body };
+    delete updateData._id;
+    delete updateData.__v;
+    delete updateData.createdAt;
+    delete updateData.updatedAt;
 
     if (updateData.name) {
       if (!updateData.serviceName) updateData.serviceName = updateData.name;
@@ -1999,6 +2013,17 @@ router.put("/services/:id", async (req: Request, res: Response) => {
     }
     if (updateData.title && !updateData.serviceName) {
       updateData.serviceName = updateData.title;
+    }
+    if (updateData.price !== undefined) {
+      const parsedPrice = Number(updateData.price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        return res.status(400).json({ success: false, message: "Invalid service price." });
+      }
+      updateData.price = parsedPrice;
+    }
+    if (updateData.discountedPrice !== undefined) {
+      const parsedDiscount = Number(updateData.discountedPrice);
+      updateData.discountedPrice = Number.isFinite(parsedDiscount) && parsedDiscount >= 0 ? parsedDiscount : 0;
     }
     if (updateData.imageUrl && (!updateData.mediaUrls || updateData.mediaUrls.length === 0)) {
       updateData.mediaUrls = [updateData.imageUrl];
@@ -2013,7 +2038,17 @@ router.put("/services/:id", async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: "Service not found." });
     }
 
-    req.app.get("io")?.emit("catalog_updated", { type: "SERVICE_UPDATED", serviceId: service.serviceId, timestamp: Date.now() });
+    const io = req.app.get("io");
+    const eventPayload = {
+      type: "SERVICE_UPDATED",
+      serviceId: service.serviceId,
+      category: service.category,
+      subCategory: service.subCategory,
+      timestamp: Date.now(),
+    };
+    io?.emit("catalog_updated", eventPayload);
+    io?.emit("service:updated", eventPayload);
+    io?.emit("category:updated", eventPayload);
 
     return res.status(200).json({
       success: true,
@@ -2041,7 +2076,17 @@ router.delete("/services/:id", async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: "Service not found." });
     }
 
-    req.app.get("io")?.emit("catalog_updated", { type: "SERVICE_DELETED", serviceId: service.serviceId, timestamp: Date.now() });
+    const io = req.app.get("io");
+    const eventPayload = {
+      type: "SERVICE_DELETED",
+      serviceId: service.serviceId,
+      category: service.category,
+      subCategory: service.subCategory,
+      timestamp: Date.now(),
+    };
+    io?.emit("catalog_updated", eventPayload);
+    io?.emit("service:updated", eventPayload);
+    io?.emit("category:updated", eventPayload);
 
     return res.status(200).json({
       success: true,

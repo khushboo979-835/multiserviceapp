@@ -45,6 +45,7 @@ import ecommerceRouter from "../src/routes/ecommerce.routes";
 import paymentRouter from "../src/routes/payment.routes";
 import shopRouter from "../src/routes/shop.routes";
 import mediaRouter from "../src/routes/media.routes";
+import categoryRouter from "../src/routes/category.routes";
 import { clearDirectionsCacheAndLimits } from "../src/services/directions.service";
 import { initTrackingSocket } from "../src/sockets/tracking.socket";
 import { User } from "../src/models/User";
@@ -95,6 +96,8 @@ async function runPhase3Tests() {
   app.use("/api/payment", paymentRouter);
   app.use("/api/shops", shopRouter);
   app.use("/api/media", mediaRouter);
+  app.use("/api/categories", categoryRouter);
+  app.use("/api/services", categoryRouter);
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address() as any;
@@ -1052,7 +1055,81 @@ async function runPhase3Tests() {
 
     console.log("  ✓ Test 12 passed (Admin non-ObjectId Product Edit, Custom Category & Shop Menu + Media Upload)");
 
-    console.log("\n[Phase3 E2E] ALL 12 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 13: Admin Sub-Services CRUD -> Live Mobile /categories/sub-services
+    //          + /api/media/inline/services/:id Proxy + Real-time Socket Events
+    // =========================================================================
+    const largeInlinePng =
+      "data:image/png;base64," +
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" +
+      "A".repeat(4500);
+
+    const svcSocketEvents: any[] = [];
+    const svcSock = await connectSocket(custToken);
+    svcSock.on("service:updated", (ev: any) => svcSocketEvents.push(ev));
+
+    const svcCreateRes = await api.post(
+      "/admin/services",
+      {
+        serviceName: "AC SERVICEING",
+        category: "AC Repair",
+        subCategory: "Home Repair",
+        price: 799,
+        duration: "30 min",
+        description: "Serviceing cleaning",
+        imageUrl: largeInlinePng,
+      },
+      adminHdr
+    );
+    assert.equal(svcCreateRes.status, 201, JSON.stringify(svcCreateRes.data));
+    const createdSrvId = svcCreateRes.data.service.serviceId;
+    const createdSrvMongoId = String(svcCreateRes.data.service._id);
+
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(
+      svcSocketEvents.some((e) => e.serviceId === createdSrvId && e.type === "SERVICE_CREATED"),
+      "Admin Sub-Service create must emit real-time service:updated event"
+    );
+
+    const pubSubRes = await api.get("/categories/sub-services");
+    assert.equal(pubSubRes.status, 200, JSON.stringify(pubSubRes.data));
+    const acItem = pubSubRes.data.services.find((s: any) => s.serviceId === createdSrvId);
+    assert.ok(acItem, "Created service must immediately appear in GET /api/categories/sub-services");
+    assert.equal(acItem.serviceName, "AC SERVICEING");
+    assert.equal(acItem.price, 799);
+    assert.ok(
+      String(acItem.imageUrl).includes(`/api/media/inline/services/${createdSrvMongoId}`),
+      `Expected oversized inline PNG to be rewritten to inline proxy URL, got: ${acItem.imageUrl}`
+    );
+
+    const aliasSubRes = await api.get("/services/sub-services");
+    assert.equal(aliasSubRes.status, 200);
+    assert.ok(aliasSubRes.data.services.some((s: any) => s.serviceId === createdSrvId));
+
+    const mediaProxyRes = await axios.get(acItem.imageUrl, { responseType: "arraybuffer", validateStatus: () => true });
+    assert.equal(mediaProxyRes.status, 200, "Inline service photo proxy must return HTTP 200");
+    assert.match(String(mediaProxyRes.headers["content-type"] || ""), /image\/png/i);
+
+    const svcEditRes = await api.put(
+      `/admin/services/${createdSrvId}`,
+      { price: 849, duration: "45 min", description: "Updated deep jet clean" },
+      adminHdr
+    );
+    assert.equal(svcEditRes.status, 200, JSON.stringify(svcEditRes.data));
+
+    const pubAfterEdit = await api.get("/categories/sub-services");
+    const editedItem = pubAfterEdit.data.services.find((s: any) => s.serviceId === createdSrvId);
+    assert.equal(editedItem.price, 849);
+    assert.equal(editedItem.duration, "45 min");
+
+    const svcDelRes = await api.delete(`/admin/services/${createdSrvId}`, adminHdr);
+    assert.equal(svcDelRes.status, 200);
+    const pubAfterDel = await api.get("/categories/sub-services");
+    assert.ok(!pubAfterDel.data.services.some((s: any) => s.serviceId === createdSrvId));
+
+    console.log("  ✓ Test 13 passed (Admin Sub-Services CRUD -> Live Mobile Sync + Inline Media Proxy + Socket)");
+
+    console.log("\n[Phase3 E2E] ALL 13 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

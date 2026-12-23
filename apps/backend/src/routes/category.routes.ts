@@ -1,6 +1,12 @@
 import { Router, Request, Response } from "express";
 import { CategoryModel } from "../models/Category";
+import { Service } from "../models/Service";
 import { requireAdmin } from "../middleware/adminAuth";
+import {
+  compactImageExpr,
+  compactSubcategoriesExpr,
+  getPublicBaseUrl,
+} from "../utils/inlineMediaProxy";
 
 const router = Router();
 
@@ -486,9 +492,19 @@ const SEED_CATEGORIES = [
  * Returns all active categories & subcategories from MongoDB
  * (Auto-seeds if database collection is empty)
  */
-router.get("/", async (_req: Request, res: Response) => {
+router.get("/", async (req: Request, res: Response) => {
   try {
-    const categories = await CategoryModel.find({ isActive: true }).sort({ orderIndex: 1 }).lean();
+    const baseUrl = getPublicBaseUrl(req);
+    const categories = await CategoryModel.aggregate([
+      { $match: { isActive: true } },
+      { $sort: { orderIndex: 1 } },
+      {
+        $addFields: {
+          imageUrl: compactImageExpr("$imageUrl", baseUrl, "categories"),
+          subcategories: compactSubcategoriesExpr(baseUrl),
+        },
+      },
+    ]);
     const seenKeys = new Set<string>();
     const result = categories
       .filter((c) => {
@@ -520,6 +536,65 @@ router.get("/", async (_req: Request, res: Response) => {
   } catch (error: any) {
     console.error("Category list error:", error);
     return res.status(503).json({ success: false, message: "Unable to load categories from the database" });
+  }
+});
+
+/**
+ * GET /api/categories/sub-services (and /api/services/sub-services)
+ * Public live list of active sub-services managed in Admin's Services collection.
+ */
+router.get("/sub-services", async (req: Request, res: Response) => {
+  try {
+    const baseUrl = getPublicBaseUrl(req);
+    const categoryFilter = String(req.query.category || "").trim();
+    const match: Record<string, any> = { isActive: { $ne: false } };
+    if (categoryFilter) {
+      match.category = { $regex: categoryFilter, $options: "i" };
+    }
+
+    const docs = await Service.aggregate([
+      { $match: match },
+      { $sort: { category: 1, subCategory: 1, price: 1 } },
+      {
+        $addFields: {
+          imageUrl: compactImageExpr("$imageUrl", baseUrl, "services"),
+        },
+      },
+      {
+        $project: {
+          mediaUrls: 0,
+          __v: 0,
+        },
+      },
+    ]);
+
+    const services = docs.map((s: any) => ({
+      _id: s._id?.toString(),
+      id: s.serviceId || s._id?.toString(),
+      serviceId: s.serviceId || s._id?.toString(),
+      serviceName: s.serviceName || s.title || "Service",
+      title: s.title || s.serviceName || "Service",
+      category: s.category || "General",
+      subCategory: s.subCategory || "Standard",
+      description: s.description || "",
+      price: Number(s.price) || 0,
+      discountedPrice: Number(s.discountedPrice) || 0,
+      duration: s.duration || "30 min",
+      imageUrl: s.imageUrl || "",
+      isActive: s.isActive !== false,
+      rating: Number(s.rating) || 4.9,
+      reviewCount: Number(s.reviewCount) || 0,
+      brands: Array.isArray(s.brands) ? s.brands : undefined,
+    }));
+
+    return res.status(200).json({
+      success: true,
+      count: services.length,
+      services,
+    });
+  } catch (error: any) {
+    console.error("Sub-services list error:", error);
+    return res.status(503).json({ success: false, message: "Unable to load services from the database" });
   }
 });
 

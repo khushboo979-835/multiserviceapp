@@ -30,6 +30,11 @@ import {
   MOBILE_REPAIR_CATALOG,
   OTHER_HOME_SERVICES_CATALOG,
   CatalogServiceItem,
+  filterLiveServicesByCategory,
+  detectHomeRepairBucket,
+  isBeautyServiceText,
+  isWomenBeautyText,
+  isMobileRepairText,
 } from "../../constants/servicesCatalogData";
 
 const { width } = Dimensions.get("window");
@@ -59,6 +64,7 @@ export interface ServiceSubListDrillDownProps {
     description?: string;
     imageUrl?: string;
   }>;
+  liveServices?: CatalogServiceItem[];
   onBookService: (service: {
     serviceName: string;
     category: string;
@@ -77,51 +83,16 @@ export default function ServiceSubListDrillDown({
   initialCategory = "Beauty Parlour",
   initialSubCategory = "Men's Grooming",
   customServices,
+  liveServices,
   onBookService,
 }: ServiceSubListDrillDownProps) {
   const insets = useSafeAreaInsets();
   // Category state
   const combined = `${initialCategory} ${initialSubCategory}`.toLowerCase();
 
-  const isBeauty =
-    combined.includes("beauty") ||
-    combined.includes("parlour") ||
-    combined.includes("salon") ||
-    combined.includes("groom") ||
-    combined.includes("hair") ||
-    combined.includes("cut") ||
-    combined.includes("beard") ||
-    combined.includes("facial") ||
-    combined.includes("cleanup") ||
-    combined.includes("detan") ||
-    combined.includes("bleach") ||
-    combined.includes("spa") ||
-    combined.includes("massage") ||
-    combined.includes("wax") ||
-    combined.includes("makeup") ||
-    combined.includes("bridal") ||
-    combined.includes("threading") ||
-    combined.includes("nail") ||
-    combined.includes("manicure") ||
-    combined.includes("pedicure");
-
-  const isWomenPreferred =
-    combined.includes("women") ||
-    combined.includes("female") ||
-    combined.includes("bridal") ||
-    combined.includes("saree") ||
-    combined.includes("wax") ||
-    combined.includes("makeup") ||
-    combined.includes("threading") ||
-    combined.includes("mehndi");
-
-  const isMobile =
-    combined.includes("mobile") ||
-    combined.includes("phone") ||
-    combined.includes("screen") ||
-    combined.includes("display") ||
-    combined.includes("jack") ||
-    combined.includes("battery");
+  const isBeauty = isBeautyServiceText(combined);
+  const isWomenPreferred = isWomenBeautyText(combined);
+  const isMobile = isMobileRepairText(combined);
 
   const [activeTab, setActiveTab] = useState<"MEN" | "WOMEN">(
     isWomenPreferred ? "WOMEN" : "MEN"
@@ -136,57 +107,58 @@ export default function ServiceSubListDrillDown({
     }
   }, [visible, isWomenPreferred, initialCategory]);
 
-  // Determine current active catalog list
+  // Determine current active catalog list (live MongoDB services first, static catalog fallback)
   const activeCatalog: CatalogServiceItem[] = useMemo(() => {
     let list: CatalogServiceItem[] = [];
 
-    if (isBeauty) {
-      list = activeTab === "MEN" ? MEN_GROOMING_CATALOG : WOMEN_BEAUTY_CATALOG;
-    } else if (isMobile) {
-      list = MOBILE_REPAIR_CATALOG;
-    } else {
-      // Home repairs (AC, Electrician, Plumber, Cleaning, Appliance Repair, Pest Control, or Custom)
-      const catNorm = combined;
-      if (catNorm.includes("ac") || catNorm.includes("air") || catNorm.includes("cool")) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "AC Repair");
-      } else if (
-        catNorm.includes("elec") ||
-        catNorm.includes("zap") ||
-        catNorm.includes("wire") ||
-        catNorm.includes("switch")
-      ) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Electrician");
-      } else if (catNorm.includes("plumb") || catNorm.includes("pipe") || catNorm.includes("tap") || catNorm.includes("water") || catNorm.includes("drain")) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Plumber");
-      } else if (catNorm.includes("carpent") || catNorm.includes("wood") || catNorm.includes("furniture") || catNorm.includes("door")) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Carpenter");
-      } else if (catNorm.includes("clean") || catNorm.includes("sanit") || catNorm.includes("maid")) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Cleaning");
-      } else if (
-        catNorm.includes("appliance") ||
-        catNorm.includes("laptop") ||
-        catNorm.includes("washing") ||
-        catNorm.includes("fridge") ||
-        catNorm.includes("refrigerator")
-      ) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Appliance Repair");
-      } else if (catNorm.includes("pest") || catNorm.includes("termite") || catNorm.includes("bug")) {
-        list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Pest Control");
-      } else if (Array.isArray(customServices) && customServices.length > 0) {
-        list = customServices.map((cs) => ({
-          id: cs.id,
-          serviceName: cs.name,
-          category: "Electrician",
-          subCategory: "Home Repair",
-          price: cs.basePrice || 299,
-          duration: "45 Min",
-          imageUrl: cs.imageUrl || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80",
-          description: cs.description || "Verified doorstep expert at transparent pricing.",
-          rating: 4.9,
-          isAvailable: true,
-        }));
+    if (Array.isArray(liveServices) && liveServices.length > 0) {
+      const subQuery = isBeauty
+        ? activeTab === "MEN"
+          ? "Men's Grooming"
+          : "Women's Beauty Services"
+        : isMobile
+        ? "Doorstep Mobile Repair"
+        : "";
+      list = filterLiveServicesByCategory(liveServices, initialCategory, subQuery);
+    }
+
+    if (list.length === 0) {
+      if (isBeauty) {
+        list = activeTab === "MEN" ? MEN_GROOMING_CATALOG : WOMEN_BEAUTY_CATALOG;
+      } else if (isMobile) {
+        list = MOBILE_REPAIR_CATALOG;
       } else {
-        list = OTHER_HOME_SERVICES_CATALOG;
+        const homeBucket = detectHomeRepairBucket(combined);
+        if (homeBucket === "AC") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "AC Repair");
+        } else if (homeBucket === "ELECTRICIAN") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Electrician");
+        } else if (homeBucket === "PLUMBER") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Plumber");
+        } else if (homeBucket === "CARPENTER") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Carpenter");
+        } else if (homeBucket === "CLEANING") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Cleaning");
+        } else if (homeBucket === "APPLIANCE") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Appliance Repair");
+        } else if (homeBucket === "PEST") {
+          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Pest Control");
+        } else if (Array.isArray(customServices) && customServices.length > 0) {
+          list = customServices.map((cs) => ({
+            id: cs.id,
+            serviceName: cs.name,
+            category: initialCategory || "General",
+            subCategory: "Home Repair",
+            price: cs.basePrice || 299,
+            duration: "45 Min",
+            imageUrl: cs.imageUrl || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80",
+            description: cs.description || "Verified doorstep expert at transparent pricing.",
+            rating: 4.9,
+            isAvailable: true,
+          }));
+        } else {
+          list = OTHER_HOME_SERVICES_CATALOG;
+        }
       }
     }
 
@@ -198,7 +170,7 @@ export default function ServiceSubListDrillDown({
         s.serviceName.toLowerCase().includes(query) ||
         s.description.toLowerCase().includes(query)
     );
-  }, [isBeauty, isMobile, activeTab, combined, searchQuery]);
+  }, [isBeauty, isMobile, activeTab, combined, initialCategory, searchQuery, liveServices, customServices]);
 
   const categoryHeaderTitle = useMemo(() => {
     if (isBeauty) {

@@ -23,7 +23,7 @@ export const getPublicBaseUrl = (req: Request): string => {
 export const compactImageExpr = (
   fieldPath: string,
   baseUrl: string,
-  kind: "banners" | "products" | "categories" | "ads",
+  kind: "banners" | "products" | "categories" | "ads" | "services",
   querySuffix = ""
 ) => ({
   $let: {

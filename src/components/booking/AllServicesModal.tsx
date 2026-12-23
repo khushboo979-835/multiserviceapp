@@ -36,6 +36,8 @@ import {
   WOMEN_BEAUTY_CATALOG,
   MOBILE_REPAIR_CATALOG,
   OTHER_HOME_SERVICES_CATALOG,
+  CatalogServiceItem,
+  filterLiveServicesByCategory,
 } from "../../constants/servicesCatalogData";
 
 const { width } = Dimensions.get("window");
@@ -45,6 +47,7 @@ interface AllServicesModalProps {
   visible: boolean;
   onClose: () => void;
   categories: Category[];
+  liveServices?: CatalogServiceItem[];
   initialQuery?: string;
   onSelectService: (category: Category, subcategory: Subcategory) => void;
 }
@@ -237,6 +240,7 @@ export default function AllServicesModal({
   visible,
   onClose,
   categories,
+  liveServices = [],
   initialQuery = "",
   onSelectService,
 }: AllServicesModalProps) {
@@ -312,27 +316,59 @@ export default function AllServicesModal({
       });
     });
 
-    return [...CORE_CITY_BOXES, ...extraBoxes];
-  }, [categories]);
+    // Update counts and starting prices from live sub-services when available
+    const baseBoxes = [...CORE_CITY_BOXES, ...extraBoxes];
+    const hasLive = Array.isArray(liveServices) && liveServices.length > 0;
+    const enrichedBoxes = hasLive
+      ? baseBoxes.map((box) => {
+          const isBeautyBox = box.id === "box_men_grooming" || box.id === "box_women_beauty";
+          const matched = filterLiveServicesByCategory(
+            liveServices,
+            box.drillCategory,
+            isBeautyBox ? box.drillSubCategory : ""
+          );
+          if (matched.length === 0) return box;
+          const prices = matched.map((m) => Number(m.price) || 0).filter((p) => p > 0);
+          const minPrice = prices.length > 0 ? Math.min(...prices) : box.startsAt;
+          return {
+            ...box,
+            startsAt: minPrice,
+            serviceCountLabel: `${matched.length} Service${matched.length === 1 ? "" : "s"}`,
+          };
+        })
+      : baseBoxes;
 
-  // Search filter across all catalog items when typing in Search
+    return enrichedBoxes;
+  }, [categories, liveServices]);
+
+  // Search filter across live sub-services (plus unseeded static fallbacks) when typing in Search
   const searchResults = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
 
-    const allCatalog = [
+    const staticFallback = [
       ...MEN_GROOMING_CATALOG,
       ...WOMEN_BEAUTY_CATALOG,
       ...MOBILE_REPAIR_CATALOG,
       ...OTHER_HOME_SERVICES_CATALOG,
     ];
+    const hasLive = Array.isArray(liveServices) && liveServices.length > 0;
+    const liveCategories = new Set(
+      (liveServices || []).map((s) => `${s.category}|${s.subCategory}`.toLowerCase())
+    );
+    const mergedCatalog = hasLive
+      ? [
+          ...liveServices,
+          ...staticFallback.filter((s) => !liveCategories.has(`${s.category}|${s.subCategory}`.toLowerCase())),
+        ]
+      : staticFallback;
 
-    return allCatalog.filter((item) => {
+    return mergedCatalog.filter((item) => {
       const hay = `${item.serviceName} ${item.category} ${item.subCategory} ${item.description}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
-  }, [searchQuery]);
+  }, [searchQuery, liveServices]);
 
   const handleBoxPress = (box: CityCategoryBox) => {
     if (box.isMobileRepair) {
@@ -522,6 +558,7 @@ export default function AllServicesModal({
           initialCategory={drillDownState.category}
           initialSubCategory={drillDownState.subCategory}
           customServices={drillDownState.customServices}
+          liveServices={liveServices}
           onBookService={(selectedSvc) => {
             const fallbackCat: Category = drillDownState.parentCategory ||
               categories[0] || {

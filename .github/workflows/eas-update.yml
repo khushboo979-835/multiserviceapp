@@ -24,6 +24,7 @@ on:
         default: 'staging'
         type: choice
         options:
+          - preview
           - staging
           - production
       message:
@@ -45,16 +46,16 @@ jobs:
       (github.event_name == 'push' && (github.ref == 'refs/heads/fix-order-flow' || github.ref == 'refs/heads/main')) ||
       (github.event_name == 'workflow_dispatch' && (
         (inputs.channel == 'staging' && github.ref == 'refs/heads/fix-order-flow') ||
-        (inputs.channel == 'production' && github.ref == 'refs/heads/main')
+        ((inputs.channel == 'preview' || inputs.channel == 'production') && github.ref == 'refs/heads/main')
       ))
     runs-on: ubuntu-latest
     environment:
-      name: ${{ (github.ref == 'refs/heads/main' || inputs.channel == 'production') && 'production' || 'staging' }}
+      name: ${{ inputs.channel == 'production' && 'production' || (github.ref == 'refs/heads/main' && 'preview' || 'staging') }}
     env:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN || secrets.EAS_TOKEN }}
       EXPO_PUBLIC_API_URL: https://multiserviceapp-4pdw.onrender.com/api
       EXPO_PUBLIC_SOCKET_URL: https://multiserviceapp-4pdw.onrender.com
-      TARGET_CHANNEL: ${{ inputs.channel || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
+      TARGET_CHANNEL: ${{ inputs.channel || (github.ref == 'refs/heads/main' && 'preview' || 'staging') }}
       UPDATE_MSG: ${{ inputs.message || github.event.head_commit.message || 'Inisha mobile update' }}
 
     steps:

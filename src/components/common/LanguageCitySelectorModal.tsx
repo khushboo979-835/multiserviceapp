@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -6,9 +6,18 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
+  ActivityIndicator,
 } from "react-native";
-import { MapPin, Globe, X, Check, Building2 } from "lucide-react-native";
-import { MOCK_CITIES } from "../../constants/mockData";
+import { MapPin, Globe, X, Check, Building2, RefreshCw } from "lucide-react-native";
+import { apiClient } from "../../api/apiClient";
+
+interface OperationalCity {
+  id: string;
+  cityName: string;
+  state: string;
+  shopsCount: number;
+  partnersCount: number;
+}
 
 interface LanguageCitySelectorModalProps {
   visible: boolean;
@@ -34,6 +43,31 @@ export default function LanguageCitySelectorModal({
   onSelectLanguage,
 }: LanguageCitySelectorModalProps) {
   const [activeTab, setActiveTab] = useState<"CITY" | "LANGUAGE">("CITY");
+  const [cities, setCities] = useState<OperationalCity[]>([]);
+  const [loadingCities, setLoadingCities] = useState<boolean>(false);
+  const [cityError, setCityError] = useState<string>("");
+
+  const loadOperationalCities = async () => {
+    setLoadingCities(true);
+    setCityError("");
+    try {
+      const res = await apiClient.get("/location/cities");
+      if (!res.data?.success || !Array.isArray(res.data.cities)) {
+        throw new Error(res.data?.message || "Failed to load cities.");
+      }
+      setCities(res.data.cities);
+    } catch (err: any) {
+      setCityError(err?.response?.data?.message || err?.message || "Unable to load operational cities.");
+    } finally {
+      setLoadingCities(false);
+    }
+  };
+
+  useEffect(() => {
+    if (visible && activeTab === "CITY") {
+      void loadOperationalCities();
+    }
+  }, [visible, activeTab]);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -77,7 +111,23 @@ export default function LanguageCitySelectorModal({
                 <Text style={styles.sectionNote}>
                   Choose your operational service hub for instant doorstep delivery:
                 </Text>
-                {MOCK_CITIES.map((city) => {
+                {loadingCities ? (
+                  <View style={{ paddingVertical: 24, alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#ef4444" />
+                  </View>
+                ) : cityError ? (
+                  <View style={{ backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 12, padding: 14, alignItems: "center", gap: 8 }}>
+                    <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", textAlign: "center" }}>{cityError}</Text>
+                    <TouchableOpacity onPress={() => void loadOperationalCities()} style={{ flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 }}>
+                      <RefreshCw size={12} color="#ffffff" />
+                      <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : cities.length === 0 ? (
+                  <View style={{ padding: 20, alignItems: "center" }}>
+                    <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>No operational service hubs found yet.</Text>
+                  </View>
+                ) : cities.map((city) => {
                   const isSelected = selectedCity.toLowerCase().includes(city.cityName.toLowerCase());
                   return (
                     <TouchableOpacity
@@ -96,7 +146,7 @@ export default function LanguageCitySelectorModal({
                             {city.cityName}, {city.state}
                           </Text>
                           <Text style={styles.citySub}>
-                            {city.totalProviders}+ Verified Technicians Active
+                            {city.shopsCount} Stores • {city.partnersCount} Verified Partners
                           </Text>
                         </View>
                       </View>

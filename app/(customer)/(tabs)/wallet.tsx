@@ -1,15 +1,13 @@
-import React, { useState, useEffect } from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
-import { Wallet, Plus, ArrowUpRight, ArrowDownLeft, ShieldCheck, Clock } from "lucide-react-native";
+import React, { useState, useEffect, useCallback } from "react";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, RefreshControl } from "react-native";
+import { Wallet, Plus, ArrowUpRight, ArrowDownLeft, ShieldCheck, AlertCircle, RefreshCw } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import WalletTopUpModal from "../../../src/components/wallet/WalletTopUpModal";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-
-import { db } from "../../../src/config/firebase";
-import { collection, query, orderBy, onSnapshot, doc } from "firebase/firestore";
+import { apiClient } from "../../../src/api/apiClient";
 
 interface TransactionItem {
   id: string;
@@ -27,58 +25,45 @@ export default function WalletScreen() {
   const { bookingHistory } = useBookingStore();
   const [topUpModalVisible, setTopUpModalVisible] = useState(false);
   const [customTransactions, setCustomTransactions] = useState<TransactionItem[]>([]);
-  const [liveBalance, setLiveBalance] = useState<number>(user?.walletBalance ?? 250);
+  const [liveBalance, setLiveBalance] = useState<number>(Number(user?.walletBalance || 0));
+  const [walletError, setWalletError] = useState<string>("");
+  const [refreshing, setRefreshing] = useState<boolean>(false);
 
   const walletBalance = liveBalance;
 
-  // Real-time Firestore user wallet balance sync
-  useEffect(() => {
+  const fetchWalletLedger = useCallback(async () => {
     if (!user?.id && !user?.phoneNumber) return;
-    const userId = user.id || `usr_${(user.phoneNumber || "").replace(/\D/g, "").slice(-10)}`;
-
+    setWalletError("");
     try {
-      const unsubUser = onSnapshot(doc(db, "users", userId), (docSnap) => {
-        if (docSnap.exists()) {
-          const d = docSnap.data();
-          if (d.walletBalance !== undefined) {
-            setLiveBalance(d.walletBalance);
-            updateUser({ walletBalance: d.walletBalance });
-          }
-        }
-      });
+      const res = await apiClient.get("/payment/wallet/transactions");
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || "Failed to load wallet ledger.");
+      }
+      const bal = Number(res.data.walletBalance ?? 0);
+      setLiveBalance(bal);
+      updateUser({ walletBalance: bal });
+      if (Array.isArray(res.data.transactions)) {
+        setCustomTransactions(res.data.transactions);
+      }
+    } catch (err: any) {
+      setWalletError(err?.response?.data?.message || err?.message || "Unable to fetch wallet balance.");
+    } finally {
+      setRefreshing(false);
+    }
+  }, [user?.id, user?.phoneNumber, updateUser]);
 
-      // Real-time wallet transactions from Firestore
-      const q = query(collection(db, "wallet_transactions"), orderBy("createdAt", "desc"));
-      const unsubTx = onSnapshot(q, (snapshot) => {
-        const txList: TransactionItem[] = [];
-        snapshot.forEach((snap) => {
-          const d = snap.data();
-          if (d.userId === userId || !d.userId || d.userName === user.name) {
-            txList.push({
-              id: snap.id,
-              title: d.type === "CREDIT" ? "Wallet Top-up / Cashback" : "Service Payment",
-              subtitle: d.description || "Inisha City Service Wallet",
-              amount: Number(d.amount || 0),
-              type: d.type || "CREDIT",
-              status: "COMPLETED",
-              date: new Date(d.createdAt || Date.now()).toLocaleDateString("en-IN"),
-            });
-          }
-        });
-        if (txList.length > 0) {
-          setCustomTransactions(txList);
-        }
-      });
+  useEffect(() => {
+    void fetchWalletLedger();
+  }, [fetchWalletLedger]);
 
-      return () => {
-        unsubUser();
-        unsubTx();
-      };
-    } catch {}
-  }, [user]);
+  useFocusEffect(
+    useCallback(() => {
+      void fetchWalletLedger();
+    }, [fetchWalletLedger])
+  );
 
-  const handleTopUpSuccess = (amt: number, txId: string) => {
-    setLiveBalance((prev) => prev + amt);
+  const handleTopUpSuccess = () => {
+    void fetchWalletLedger();
   };
 
   return (
@@ -86,6 +71,15 @@ export default function WalletScreen() {
       style={[styles.container, { paddingTop: insets.top + 10 }]}
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 60 }}
       showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => {
+            setRefreshing(true);
+            void fetchWalletLedger();
+          }}
+        />
+      }
     >
       {/* Header */}
       <View style={styles.header}>
@@ -126,8 +120,29 @@ export default function WalletScreen() {
       {/* Transactions Section */}
       <Text style={styles.sectionTitle}>Recent Transactions</Text>
 
+      {walletError ? (
+        <View style={{ backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 16, padding: 14, marginBottom: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+            <AlertCircle size={18} color="#dc2626" />
+            <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>{walletError}</Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => void fetchWalletLedger()}
+            style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "#dc2626", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }}
+          >
+            <RefreshCw size={12} color="#ffffff" />
+            <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <View style={styles.transactionsList}>
-        {/* Custom top-ups */}
+        {customTransactions.length === 0 && bookingHistory.length === 0 && !walletError ? (
+          <View style={{ padding: 20, borderRadius: 16, backgroundColor: "#f8fafc", borderWidth: 1, borderColor: "#e2e8f0", alignItems: "center" }}>
+            <Text style={{ color: "#64748b", fontSize: 13, fontWeight: "700" }}>No wallet transactions yet.</Text>
+          </View>
+        ) : null}
+        {/* Verified backend wallet ledger */}
         {customTransactions.map((tx) => (
           <View key={tx.id} style={styles.txCard}>
             <View style={styles.txLeft}>
@@ -144,24 +159,10 @@ export default function WalletScreen() {
               </View>
             </View>
             <Text style={tx.type === "CREDIT" ? styles.txCredit : styles.txDebit}>
-              {tx.type === "CREDIT" ? "+" : "-"}₹{tx.amount.toFixed(2)}
+              {tx.type === "CREDIT" ? "+" : "-"}₹{Number(tx.amount || 0).toFixed(2)}
             </Text>
           </View>
         ))}
-
-        {/* Welcome Credit */}
-        <View style={styles.txCard}>
-          <View style={styles.txLeft}>
-            <View style={[styles.txIconBox, { backgroundColor: "#f0fdf4" }]}>
-              <ArrowDownLeft size={20} color="#16a34a" />
-            </View>
-            <View style={styles.txDetails}>
-              <Text style={styles.txTitle}>Welcome Promotional Credit</Text>
-              <Text style={styles.txSubtitle}>Account Activation Bonus</Text>
-            </View>
-          </View>
-          <Text style={styles.txCredit}>+₹250.00</Text>
-        </View>
 
         {/* Real User Bookings Ledger */}
         {bookingHistory.map((booking, index) => (
@@ -172,14 +173,12 @@ export default function WalletScreen() {
               </View>
               <View style={styles.txDetails}>
                 <Text style={styles.txTitle}>
-                  {booking.subcategoryId === "sub_mob_doorstep"
-                    ? "Doorstep Mobile Repair"
-                    : "Doorstep Service Order"}
+                  {booking.serviceName || booking.serviceTitle || "Doorstep Service Order"}
                 </Text>
-                <Text style={styles.txSubtitle}>Booking #{booking.id.slice(-6)} • {booking.status}</Text>
+                <Text style={styles.txSubtitle}>Booking #{String(booking.id || "").slice(-6)} • {booking.status}</Text>
               </View>
             </View>
-            <Text style={styles.txDebit}>-₹{booking.pricing?.finalAmount || 499}.00</Text>
+            <Text style={styles.txDebit}>-₹{Number(booking.pricing?.finalAmount || 0).toFixed(2)}</Text>
           </View>
         ))}
       </View>

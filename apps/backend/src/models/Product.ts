@@ -56,6 +56,7 @@ export interface IProduct extends Document {
   imageUrl: string;
   images: string[];
   inStock: boolean;
+  isActive?: boolean;
   stock?: number;
   rating: number;
   ratingsCount?: number;
@@ -74,8 +75,8 @@ export interface IProduct extends Document {
 const ProductSchema: Schema = new Schema(
   {
     id: { type: String, required: true, unique: true },
-    shopId: { type: String, default: "inisha_official", index: true },
-    shopName: { type: String, default: "Inisha Central Store" },
+    shopId: { type: String, default: "", index: true },
+    shopName: { type: String, default: "" },
     productType: {
       type: String,
       enum: ["RETAIL", "FOOD", "GROCERY", "ELECTRONICS"],
@@ -102,11 +103,12 @@ const ProductSchema: Schema = new Schema(
     imageUrl: { type: String, required: true },
     images: { type: [String], default: [] },
     inStock: { type: Boolean, default: true },
+    isActive: { type: Boolean, default: true, index: true },
     stock: { type: Number, default: 100 },
     rating: { type: Number, default: 4.8 },
     ratingsCount: { type: Number, default: 120 },
     deliveryTimeMins: { type: Number, default: 30 },
-    sellerName: { type: String, default: "Inisha Retail Partner" },
+    sellerName: { type: String, default: "" },
     brand: { type: String, default: "" },
     foodAttributes: {
       isVeg: { type: Boolean, default: true },

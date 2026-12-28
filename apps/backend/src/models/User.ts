@@ -12,11 +12,18 @@ export type AppUserRole =
 export interface ISavedAddress {
   id: string;
   tag: "Home" | "Work" | "Other";
+  state?: string;
+  district?: string;
+  block?: string;
+  city: string;
+  wardNumber?: number;
+  mohalla?: string;
+  road?: string;
   houseNo?: string;
   street: string;
   landmark?: string;
-  city: string;
   pincode?: string;
+  contactName?: string;
   receiverPhone?: string;
   formattedAddress: string;
   latitude?: number;
@@ -130,11 +137,18 @@ const UserSchema = new Schema<IUser>(
       {
         id: { type: String, required: true },
         tag: { type: String, enum: ["Home", "Work", "Other"], default: "Home" },
+        state: { type: String, default: "" },
+        district: { type: String, default: "" },
+        block: { type: String, default: "" },
+        city: { type: String, default: "Sultanganj" },
+        wardNumber: { type: Number },
+        mohalla: { type: String, default: "" },
+        road: { type: String, default: "" },
         houseNo: { type: String, default: "" },
         street: { type: String, default: "" },
         landmark: { type: String, default: "" },
-        city: { type: String, default: "Bhagalpur" },
         pincode: { type: String, default: "" },
+        contactName: { type: String, default: "" },
         receiverPhone: { type: String, default: "" },
         formattedAddress: { type: String, required: true },
         latitude: { type: Number },

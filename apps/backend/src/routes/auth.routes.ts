@@ -89,16 +89,12 @@ router.post("/firebase-sync", async (req: Request, res: Response) => {
           kycStatus: "APPROVED",
         });
       }
-    } catch {
-      user = {
-        _id: "usr_" + cleanPhone,
-        phoneNumber: formattedPhone,
-        role: role || "CUSTOMER",
-        name: name || `Customer ${cleanPhone.slice(-4)}`,
-        email: email || `user_${cleanPhone}@inishacityservice.com`,
-        walletBalance: 0,
-        isVerified: true,
-      };
+    } catch (dbErr: any) {
+      console.error("[Auth] MongoDB user persistence failed during firebase-sync:", dbErr?.message || dbErr);
+      return res.status(503).json({
+        success: false,
+        message: "Database temporarily unavailable. Please retry signing in.",
+      });
     }
 
     const assignedRole = user.role || "CUSTOMER";

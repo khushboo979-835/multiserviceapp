@@ -234,8 +234,8 @@ export default function ProductDetailsScreen() {
         price: currentPricing.price,
         originalPrice: currentPricing.originalPrice,
       },
-      undefined,
-      undefined,
+      product.shopId,
+      product.shopName,
       variantLabel
     );
     setShowCartToast(true);
@@ -252,8 +252,8 @@ export default function ProductDetailsScreen() {
           price: currentPricing.price,
           originalPrice: currentPricing.originalPrice,
         },
-        undefined,
-        undefined,
+        product.shopId,
+        product.shopName,
         variantLabel
       );
     }
@@ -277,16 +277,23 @@ export default function ProductDetailsScreen() {
   if (isError || !product) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorTitle}>Product Not Found</Text>
+        <Text style={styles.errorTitle}>{isError ? "Could Not Load Product" : "Product Not Found"}</Text>
         <Text style={styles.errorSubtitle}>
-          The item you are looking for is currently unavailable.
+          The item you are looking for is currently unavailable or hidden.
         </Text>
-        <TouchableOpacity
-          style={styles.retryButton}
-          onPress={() => router.back()}
-        >
-          <Text style={styles.retryButtonText}>Go Back</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          {isError && (
+            <TouchableOpacity style={styles.retryButton} onPress={() => void refetch()}>
+              <Text style={styles.retryButtonText}>Retry</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            style={[styles.retryButton, { backgroundColor: "#334155" }]}
+            onPress={() => router.back()}
+          >
+            <Text style={styles.retryButtonText}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }

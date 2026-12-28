@@ -304,6 +304,37 @@ export default function ExploreScreen() {
         </View>
 
         {/* Product Grid */}
+        {productsQuery.isLoading && products.length === 0 ? (
+          <View style={styles.productGrid}>
+            {[0, 1, 2, 3].map((k) => (
+              <View
+                key={k}
+                style={[styles.productCard, { height: 220, backgroundColor: "#f1f5f9" }]}
+              />
+            ))}
+          </View>
+        ) : productsQuery.isError && products.length === 0 ? (
+          <View style={{ marginHorizontal: 16, backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 16, padding: 18, alignItems: "center", gap: 10 }}>
+            <Text style={{ color: "#991b1b", fontSize: 13, fontWeight: "700", textAlign: "center" }}>
+              Could not load products from server.
+            </Text>
+            <TouchableOpacity
+              onPress={() => void productsQuery.refetch()}
+              style={{ backgroundColor: "#dc2626", paddingHorizontal: 18, paddingVertical: 8, borderRadius: 10 }}
+            >
+              <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : filteredProducts.length === 0 ? (
+          <View style={{ marginHorizontal: 16, backgroundColor: "#ffffff", borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 16, padding: 24, alignItems: "center", gap: 8 }}>
+            <Text style={{ color: "#0f172a", fontSize: 14, fontWeight: "800" }}>No products available yet</Text>
+            <Text style={{ color: "#64748b", fontSize: 12, textAlign: "center" }}>
+              {selectedCategory !== "ALL" || searchQuery.trim()
+                ? "Try clearing filters or pull down to refresh."
+                : "Products added from Admin or Vendors will appear here."}
+            </Text>
+          </View>
+        ) : (
         <View style={styles.productGrid}>
           {filteredProducts.map((product) => {
             const qty = getItemQuantity(product.id);
@@ -411,6 +442,7 @@ export default function ExploreScreen() {
             );
           })}
         </View>
+        )}
 
         {/* Bottom padding for tab bar */}
         <View style={{ height: (insets.bottom > 0 ? insets.bottom : 10) + 130 }} />

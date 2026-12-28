@@ -59,10 +59,23 @@ interface StoreProduct {
   name: string;
   category: string;
   categoryName?: string;
+  shopId?: string;
+  shopName?: string;
   price: number;
   mrp: number;
   stock: number;
   imageUrl: string;
+  isActive?: boolean;
+}
+
+interface ShopOption {
+  id: string;
+  name: string;
+  category?: string;
+  isActive?: boolean;
+  isApproved?: boolean;
+  isBlocked?: boolean;
+  kycStatus?: string;
 }
 
 const STORE_PRODUCT_CATEGORIES = [
@@ -372,6 +385,7 @@ export default function AdminCategoriesAndServices() {
 
   // Store Products state (loaded live from MongoDB)
   const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
+  const [shopsList, setShopsList] = useState<ShopOption[]>([]);
 
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editProductModalOpen, setEditProductModalOpen] = useState(false);
@@ -382,10 +396,12 @@ export default function AdminCategoriesAndServices() {
     category: "MOBILE_ACCESSORIES",
     categoryName: "Mobile Accessories & Cables",
     customCategory: "",
+    shopId: "",
     price: 499,
     mrp: 799,
     stock: 50,
-    imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
+    imageUrl: "",
+    isActive: true,
   });
   const [editCustomCategory, setEditCustomCategory] = useState("");
 
@@ -393,7 +409,7 @@ export default function AdminCategoriesAndServices() {
   useEffect(() => {
     const loadLiveBackendData = async () => {
       try {
-        const resCat = await apiClient.get("/categories");
+        const resCat = await apiClient.get("/categories/admin/all").catch(() => apiClient.get("/categories"));
         const apiCats = resCat.data?.categories || resCat.data;
         if (Array.isArray(apiCats)) {
           const formatted: ServiceCategory[] = apiCats.map((c: any) => {
@@ -430,16 +446,40 @@ export default function AdminCategoriesAndServices() {
       }
 
       try {
-        const resProd = await apiClient.get("/ecommerce/products");
+        const [resProd, resShops] = await Promise.all([
+          apiClient.get("/ecommerce/products"),
+          apiClient.get("/shops?activeOnly=false").catch(() => ({ data: { shops: [] } })),
+        ]);
+        const apiShops = Array.isArray(resShops.data?.shops)
+          ? resShops.data.shops
+          : Array.isArray(resShops.data)
+          ? resShops.data
+          : [];
+        setShopsList(
+          apiShops.map((s: any) => ({
+            id: s.id || s._id?.toString(),
+            name: s.name || s.shopName || s.id,
+            category: s.category || "RETAIL",
+            isActive: s.isActive !== false,
+            isApproved: Boolean(s.isApproved),
+            isBlocked: Boolean(s.isBlocked),
+            kycStatus: String(s.kycStatus || "PENDING").toUpperCase(),
+          }))
+        );
+
         const prods = Array.isArray(resProd.data) ? resProd.data : [];
         const mapped: StoreProduct[] = prods.map((p: any) => ({
           id: p.id || p._id?.toString(),
           name: p.name,
-          category: p.categoryName || p.category || "General",
+          category: p.category || "General",
+          categoryName: p.categoryName || p.category || "General",
+          shopId: p.shopId && p.shopId !== "inisha_official" ? p.shopId : p.shopId || "",
+          shopName: p.shopName || "",
           price: Number(p.price) || 0,
           mrp: Number(p.originalPrice || p.mrp) || Number(p.price) || 0,
-          stock: p.stock !== undefined ? Number(p.stock) : 50,
+          stock: p.stock !== undefined ? Number(p.stock) : 0,
           imageUrl: p.imageUrl || "",
+          isActive: p.isActive !== false,
         }));
         setStoreProducts(mapped);
       } catch (prodErr) {
@@ -537,7 +577,7 @@ export default function AdminCategoriesAndServices() {
   const handleToggleSubServiceActive = async (service: CatalogSubService) => {
     try {
       const id = service._id || service.serviceId;
-      const targetActive = !service.isActive;
+      const targetActive = service.isActive === false;
       setSubServices((prev) =>
         prev.map((s) => (s._id === id || s.serviceId === id ? { ...s, isActive: targetActive } : s))
       );
@@ -546,6 +586,60 @@ export default function AdminCategoriesAndServices() {
       console.warn("Failed to toggle service active:", err);
       await fetchSubServices();
     }
+  };
+
+  const handleToggleCategoryActive = async (srv: ServiceCategory) => {
+    const targetActive = srv.isActive === false;
+    try {
+      await apiClient.put(`/categories/${srv.id}`, { isActive: targetActive });
+      setServices((prev) =>
+        prev.map((s) => (s.id === srv.id ? { ...s, isActive: targetActive } : s))
+      );
+      if (selectedService?.id === srv.id) {
+        setSelectedService({ ...selectedService, isActive: targetActive });
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || "Failed to toggle category visibility");
+    }
+  };
+
+  const handleToggleStoreProductActive = async (prod: StoreProduct) => {
+    const targetActive = prod.isActive === false;
+    try {
+      await apiClient.put(`/ecommerce/products/${prod.id}`, { isActive: targetActive });
+      setStoreProducts((prev) =>
+        prev.map((p) => (p.id === prod.id ? { ...p, isActive: targetActive } : p))
+      );
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || "Failed to toggle product visibility");
+    }
+  };
+
+  const getSubServiceHiddenReason = (svc: CatalogSubService): string | null => {
+    if (svc.isActive === false) return "Hidden by Admin";
+    const parentCat = services.find(
+      (c) => c.name.trim().toLowerCase() === String(svc.category || "").trim().toLowerCase()
+    );
+    if (parentCat && parentCat.isActive === false) {
+      return "Parent category hidden";
+    }
+    return null;
+  };
+
+  const getStoreProductHiddenReason = (prod: StoreProduct): string | null => {
+    if (!prod.shopId || prod.shopId === "inisha_official") {
+      return "No shop linked";
+    }
+    const shop = shopsList.find((s) => s.id === prod.shopId);
+    if (shop) {
+      if (shop.isBlocked) return "Shop blocked";
+      if (String(shop.kycStatus || "").toUpperCase() !== "APPROVED") return "Shop KYC not approved";
+      if (!shop.isApproved) return "Shop not approved";
+      if (shop.isActive === false) return "Shop hidden";
+    }
+    if (prod.isActive === false) return "Hidden by Admin";
+    if (Number(prod.stock || 0) <= 0) return "Out of stock";
+    return null;
   };
 
   const handleSeed57Services = async () => {
@@ -732,6 +826,10 @@ export default function AdminCategoriesAndServices() {
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newProd.name.trim()) return;
+    if (!newProd.shopId) {
+      alert("Please select a linked Shop / Store for this product.");
+      return;
+    }
 
     const isCustom = newProd.category === "CUSTOM";
     const resolvedLabel = isCustom
@@ -743,21 +841,28 @@ export default function AdminCategoriesAndServices() {
       ? resolvedLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "GENERAL"
       : newProd.category;
 
-    const prod: StoreProduct & { shopId?: string; shopName?: string } = {
+    const selectedShop = shopsList.find((s) => s.id === newProd.shopId);
+    const prod: StoreProduct = {
       id: `prod_${Date.now()}`,
       name: newProd.name.trim(),
       category: resolvedCode,
       categoryName: resolvedLabel,
-      shopId: "inisha_official",
-      shopName: "Inisha Central Store",
+      shopId: newProd.shopId,
+      shopName: selectedShop?.name || "",
       price: Number(newProd.price),
       mrp: Number(newProd.mrp),
       stock: Number(newProd.stock),
-      imageUrl: newProd.imageUrl || "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
+      imageUrl: newProd.imageUrl || "",
+      isActive: true,
     };
 
     try {
-      await apiClient.post("/ecommerce/products", prod);
+      const res = await apiClient.post("/ecommerce/products", prod);
+      const savedProd = res.data?.product;
+      if (savedProd) {
+        prod.id = savedProd.id || prod.id;
+        prod.shopName = savedProd.shopName || prod.shopName;
+      }
     } catch (err: any) {
       console.warn("Product backend save error:", err);
       alert(err.response?.data?.message || err.message || "Product could not be saved");
@@ -773,15 +878,18 @@ export default function AdminCategoriesAndServices() {
       category: "MOBILE_ACCESSORIES",
       categoryName: "Mobile Accessories & Cables",
       customCategory: "",
+      shopId: shopsList[0]?.id || "",
       price: 499,
       mrp: 799,
       stock: 50,
-      imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=80",
+      imageUrl: "",
+      isActive: true,
     });
-    alert(`Product "${prod.name}" (${resolvedLabel}) added to Quick Store catalog!`);
+    alert(`Product "${prod.name}" (${resolvedLabel}) added to store catalog!`);
   };
 
   const handleOpenEditProduct = (prod: StoreProduct) => {
+    const cleanShopId = prod.shopId && prod.shopId !== "inisha_official" ? prod.shopId : "";
     const known = STORE_PRODUCT_CATEGORIES.find(
       (c) =>
         c.value !== "CUSTOM" &&
@@ -789,10 +897,10 @@ export default function AdminCategoriesAndServices() {
           c.label.toLowerCase() === String(prod.categoryName || prod.category || "").toLowerCase())
     );
     if (known) {
-      setEditingProduct({ ...prod, category: known.value, categoryName: known.label });
+      setEditingProduct({ ...prod, shopId: cleanShopId, category: known.value, categoryName: known.label });
       setEditCustomCategory("");
     } else {
-      setEditingProduct({ ...prod, category: "CUSTOM" });
+      setEditingProduct({ ...prod, shopId: cleanShopId, category: "CUSTOM" });
       setEditCustomCategory(prod.categoryName || prod.category || "");
     }
     setEditProductModalOpen(true);
@@ -801,6 +909,10 @@ export default function AdminCategoriesAndServices() {
   const handleSaveEditedProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct) return;
+    if (!editingProduct.shopId || editingProduct.shopId === "inisha_official") {
+      alert("Please select a real Shop / Store for this product.");
+      return;
+    }
 
     const isCustom = editingProduct.category === "CUSTOM";
     const resolvedLabel = isCustom
@@ -811,11 +923,14 @@ export default function AdminCategoriesAndServices() {
     const resolvedCode = isCustom
       ? resolvedLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "GENERAL"
       : editingProduct.category;
+    const selectedShop = shopsList.find((s) => s.id === editingProduct.shopId);
 
     const payloadToSave: StoreProduct = {
       ...editingProduct,
       category: resolvedCode,
       categoryName: resolvedLabel,
+      shopName: selectedShop?.name || editingProduct.shopName || "",
+      isActive: editingProduct.isActive !== false,
     };
 
     try {
@@ -1087,16 +1202,25 @@ export default function AdminCategoriesAndServices() {
                       <span className="text-xs text-slate-400 ml-2 font-medium">⏱ {svc.duration}</span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {getSubServiceHiddenReason(svc) ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                          Hidden: {getSubServiceHiddenReason(svc)}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Live in App
+                        </span>
+                      )}
                       <button
                         onClick={() => handleToggleSubServiceActive(svc)}
                         className={`text-[10px] font-bold px-2 py-1 rounded-lg transition ${
                           svc.isActive !== false
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-slate-100 text-slate-500"
+                            ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                            : "bg-slate-200 text-slate-700 hover:bg-slate-300"
                         }`}
                       >
-                        {svc.isActive !== false ? "Active" : "Inactive"}
+                        {svc.isActive !== false ? "Active" : "Hidden"}
                       </button>
                       <button
                         onClick={() => handleOpenEditSubServiceModal(svc)}
@@ -1165,7 +1289,21 @@ export default function AdminCategoriesAndServices() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleCategoryActive(srv);
+                        }}
+                        className={`text-[10px] font-bold px-2 py-1 rounded-lg transition ${
+                          srv.isActive !== false
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                            : "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                        }`}
+                        title={srv.isActive !== false ? "Click to hide in customer app" : "Click to activate in app"}
+                      >
+                        {srv.isActive !== false ? "Active" : "Hidden"}
+                      </button>
                       <span className="font-mono font-black text-xs text-slate-900 bg-white px-2 py-1 rounded-lg border border-slate-200">
                         ₹{srv.basePrice}
                       </span>
@@ -1204,6 +1342,16 @@ export default function AdminCategoriesAndServices() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleToggleCategoryActive(selectedService)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                        selectedService.isActive !== false
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border border-amber-200"
+                      }`}
+                    >
+                      {selectedService.isActive !== false ? "Active (Live)" : "Hidden from App"}
+                    </button>
                     <button
                       onClick={() => handleOpenEditServiceModal(selectedService)}
                       className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
@@ -1294,47 +1442,86 @@ export default function AdminCategoriesAndServices() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {filteredProducts.map((prod) => (
-              <div
-                key={prod.id}
-                className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col justify-between space-y-3 hover:border-slate-300 transition"
-              >
-                <div className="h-32 bg-white rounded-xl overflow-hidden border border-slate-200 relative group">
-                  <img src={prod.imageUrl} alt={prod.name} className="w-full h-full object-cover" />
-                  <span className="absolute top-2 right-2 bg-emerald-600 text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-sm">
-                    {prod.stock} IN STOCK
-                  </span>
-                </div>
+            {filteredProducts.map((prod) => {
+              const hiddenReason = getStoreProductHiddenReason(prod);
+              return (
+                <div
+                  key={prod.id}
+                  className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col justify-between space-y-3 hover:border-slate-300 transition"
+                >
+                  <div className="h-32 bg-white rounded-xl overflow-hidden border border-slate-200 relative group">
+                    {prod.imageUrl ? (
+                      <img src={prod.imageUrl} alt={prod.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs font-bold">
+                        No Image
+                      </div>
+                    )}
+                    <span
+                      className={`absolute top-2 right-2 text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-sm ${
+                        prod.stock > 0 ? "bg-emerald-600" : "bg-red-600"
+                      }`}
+                    >
+                      {prod.stock > 0 ? `${prod.stock} IN STOCK` : "OUT OF STOCK"}
+                    </span>
+                  </div>
 
-                <div>
-                  <span className="text-[10px] font-bold text-red-600 uppercase tracking-wider">
-                    {prod.category}
-                  </span>
-                  <h4 className="font-bold text-slate-900 text-xs line-clamp-2 mt-0.5">{prod.name}</h4>
-                  <div className="flex items-center gap-2 mt-2">
-                    <span className="font-black text-slate-900 font-mono text-sm">₹{prod.price}</span>
-                    <span className="text-[10px] text-slate-400 line-through font-mono">₹{prod.mrp}</span>
+                  <div>
+                    <div className="flex items-center justify-between gap-1 flex-wrap mb-1">
+                      <span className="text-[10px] font-bold text-red-600 uppercase tracking-wider">
+                        {prod.categoryName || prod.category}
+                      </span>
+                      {hiddenReason ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                          Hidden: {hiddenReason}
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-200">
+                          Live in App
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="font-bold text-slate-900 text-xs line-clamp-2 mt-0.5">{prod.name}</h4>
+                    <p className="text-[10px] text-slate-500 mt-0.5 truncate">
+                      Shop: {prod.shopName || (prod.shopId ? prod.shopId : "Unlinked")}
+                    </p>
+                    <div className="flex items-center gap-2 mt-2">
+                      <span className="font-black text-slate-900 font-mono text-sm">₹{prod.price}</span>
+                      <span className="text-[10px] text-slate-400 line-through font-mono">₹{prod.mrp}</span>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200 flex justify-between items-center gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleToggleStoreProductActive(prod)}
+                        className={`text-[10px] font-bold px-2 py-1 rounded-lg transition ${
+                          prod.isActive !== false
+                            ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                            : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                        }`}
+                      >
+                        {prod.isActive !== false ? "Active" : "Hidden"}
+                      </button>
+                      <button
+                        onClick={() => handleOpenEditProduct(prod)}
+                        className="text-xs text-slate-600 hover:text-slate-900 font-bold flex items-center gap-1 bg-white border border-slate-200 px-2.5 py-1 rounded-lg"
+                      >
+                        <Edit3 size={12} className="text-red-600" />
+                        Edit
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteProduct(prod.id)}
+                      className="text-slate-400 hover:text-red-600 p-1 rounded-lg hover:bg-red-50 transition"
+                      title="Delete product"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 </div>
-
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
-                  <button
-                    onClick={() => handleOpenEditProduct(prod)}
-                    className="text-xs text-slate-600 hover:text-slate-900 font-bold flex items-center gap-1 bg-white border border-slate-200 px-2.5 py-1 rounded-lg"
-                  >
-                    <Edit3 size={12} className="text-red-600" />
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleDeleteProduct(prod.id)}
-                    className="text-slate-400 hover:text-red-600 p-1 rounded-lg hover:bg-red-50 transition"
-                    title="Delete product"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1666,6 +1853,25 @@ export default function AdminCategoriesAndServices() {
             <form onSubmit={handleCreateProduct} className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
               <div>
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
+                  Linked Shop / Store *
+                </label>
+                <select
+                  required
+                  value={newProd.shopId}
+                  onChange={(e) => setNewProd({ ...newProd, shopId: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                >
+                  <option value="">-- Select Shop / Store --</option>
+                  {shopsList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.category}){s.kycStatus === "APPROVED" && s.isActive && s.isApproved && !s.isBlocked ? " — Live" : " — Hidden/Pending"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                   Product Title *
                 </label>
                 <input
@@ -1808,6 +2014,25 @@ export default function AdminCategoriesAndServices() {
             </div>
 
             <form onSubmit={handleSaveEditedProduct} className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
+              <div>
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
+                  Linked Shop / Store *
+                </label>
+                <select
+                  required
+                  value={editingProduct.shopId || ""}
+                  onChange={(e) => setEditingProduct({ ...editingProduct, shopId: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                >
+                  <option value="">-- Select Shop / Store --</option>
+                  {shopsList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.category}){s.kycStatus === "APPROVED" && s.isActive && s.isApproved && !s.isBlocked ? " — Live" : " — Hidden/Pending"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                   Product Title *

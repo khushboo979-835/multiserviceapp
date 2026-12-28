@@ -239,7 +239,7 @@ async function runTests() {
     const codBooking = codCreate.data.booking;
     assert.equal(codBooking.serviceTitle, "AC Repair & Service - Split AC Foam Jet Service");
     assert.equal(codBooking.pricing.basePrice, 499, "Server must ignore spoofed client price");
-    assert.equal(codBooking.status, "PLACED");
+    assert.equal(codBooking.status, "PENDING_ADMIN_APPROVAL");
     assert.equal(codBooking.paymentStatus, "PENDING", "COD payment must stay PENDING until completed + cashCollected");
 
     // Cross-customer isolation check
@@ -420,7 +420,7 @@ async function runTests() {
 
     const reloadedUpi = await api.get(`/bookings/${upiBooking.bookingId}`, { headers: custHeaders });
     assert.equal(reloadedUpi.data.booking.paymentStatus, "SUCCESS");
-    assert.equal(reloadedUpi.data.booking.status, "PLACED", "Verifying UPI UTR must NOT auto-complete unfulfilled booking");
+    assert.equal(reloadedUpi.data.booking.status, "PENDING_ADMIN_APPROVAL", "Verifying UPI UTR must NOT auto-complete unfulfilled booking");
 
     // 12. Customer 360 Exact Phone Search & Stored Timeline Check
     const c360Res = await api.get(`/admin/users/${customerUser._id}/customer-360`, { headers: adminHeaders });
@@ -617,18 +617,18 @@ async function runTests() {
     assert.equal(orderCheckout.status, 201);
     const ord = orderCheckout.data.order;
     const ordId = ord.orderNumber || ord.orderId;
-    assert.equal(ord.status, "PLACED");
+    assert.equal(ord.status, "PENDING_ADMIN_APPROVAL");
     assert.equal(ord.paymentStatus, "PENDING");
     assert.ok(ord.pricing.subtotal === 480, `Server must calculate subtotal=480 ignoring price=1, got ${ord.pricing.subtotal}`);
 
-    // Shop rejects -> returns to PLACED + Admin notification created
+    // Shop rejects -> returns to PENDING_ADMIN_APPROVAL + Admin notification created
     const shopReject = await api.put(
       `/orders/${ordId}/shop-response`,
       { action: "REJECT", reason: "Chef stepped out" },
       { headers: shopHeaders }
     );
     assert.equal(shopReject.status, 200);
-    assert.equal(shopReject.data.order.status, "PLACED");
+    assert.equal(shopReject.data.order.status, "PENDING_ADMIN_APPROVAL");
 
     // Shop accepts -> PREPARING -> READY_FOR_PICKUP
     assert.equal((await api.put(`/orders/${ordId}/shop-response`, { action: "ACCEPT" }, { headers: shopHeaders })).status, 200);

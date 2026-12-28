@@ -139,11 +139,11 @@ export default function BookingsManagementPage() {
     }
   }, [router.isReady, router.query.search]);
 
-  // 1. Primary Single Source of Truth Loader (MongoDB + Firestore fallback)
+  // 1. Primary Single Source of Truth Loader (MongoDB)
   const fetchBookings = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const res = await apiClient.get("/admin/bookings").catch(() => apiClient.get("/bookings/admin/all"));
+      const res = await apiClient.get("/admin/bookings");
       if (res.data?.bookings && Array.isArray(res.data.bookings)) {
         const backendList: BookingItem[] = res.data.bookings
           .filter((b: any) => {
@@ -177,7 +177,7 @@ export default function BookingsManagementPage() {
               pricing: b.pricing || undefined,
               paymentMethod: b.paymentMethod || "CASH_AFTER_SERVICE",
               paymentStatus: b.paymentStatus || "PENDING",
-              status: (b.status || "PLACED").toUpperCase(),
+              status: (b.status || "PENDING_ADMIN_APPROVAL").toUpperCase(),
               otp: b.startServiceOtp || b.otp || "",
               createdAt:
                 typeof b.createdAt === "string"
@@ -196,10 +196,11 @@ export default function BookingsManagementPage() {
         }
         return;
       }
-      setBookings([]);
-    } catch (err) {
-      console.warn("Bookings fetch notice:", err);
-      setBookings([]);
+      throw new Error(res.data?.message || "Failed to load bookings.");
+    } catch (err: any) {
+      if (!silent) {
+        showToast("error", err?.response?.data?.message || err?.message || "Failed to load bookings.");
+      }
     } finally {
       if (!silent) setLoading(false);
     }

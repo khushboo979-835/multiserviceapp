@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -19,13 +19,12 @@ import {
   ShieldCheck,
   QrCode,
   Smartphone,
-  CreditCard,
-  CheckCircle2,
   Copy,
   ExternalLink,
+  RefreshCw,
 } from "lucide-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { apiClient } from "../../api/apiClient";
 
 interface WalletTopUpModalProps {
   visible: boolean;
@@ -38,16 +37,39 @@ export default function WalletTopUpModal({
   onClose,
   onSuccess,
 }: WalletTopUpModalProps) {
-  const { user, setAuth } = useAuthStore();
+  const { user } = useAuthStore();
   const [selectedAmount, setSelectedAmount] = useState<number>(500);
   const [customAmount, setCustomAmount] = useState<string>("500");
   const [step, setStep] = useState<"AMOUNT" | "PAYMENT" | "UTR_CONFIRM">("AMOUNT");
-  const [paymentMethod, setPaymentMethod] = useState<"UPI_APP" | "QR_CODE" | "CARD">("UPI_APP");
   const [utrNumber, setUtrNumber] = useState("");
   const [loading, setLoading] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [companyUpi, setCompanyUpi] = useState<string>("");
+  const [merchantName, setMerchantName] = useState<string>("Inisha City Service");
+  const [configError, setConfigError] = useState<string>("");
 
   const quickAmounts = [100, 200, 500, 1000, 2000];
-  const companyUpi = "inishacityservice@pnb";
+
+  const loadPaymentConfig = async () => {
+    setConfigError("");
+    try {
+      const res = await apiClient.get("/payment/config");
+      const cfg = res.data?.config;
+      if (!res.data?.success || !cfg?.companyUpiId) {
+        throw new Error("UPI configuration unavailable.");
+      }
+      setCompanyUpi(cfg.companyUpiId);
+      if (cfg.merchantName) setMerchantName(cfg.merchantName);
+    } catch (err: any) {
+      setConfigError(err?.response?.data?.message || err?.message || "Unable to load UPI details from server.");
+    }
+  };
+
+  useEffect(() => {
+    if (visible) {
+      void loadPaymentConfig();
+    }
+  }, [visible]);
 
   const handleSelectQuick = (amt: number) => {
     setSelectedAmount(amt);
@@ -69,9 +91,13 @@ export default function WalletTopUpModal({
     setStep("PAYMENT");
   };
 
-  const handleOpenUpiApp = async (appName: string) => {
+  const handleOpenUpiApp = async (_appName: string) => {
+    if (!companyUpi) {
+      Alert.alert("UPI Unavailable", configError || "Company UPI ID is not loaded yet. Please retry.");
+      return;
+    }
     const amt = selectedAmount || 500;
-    const upiUrl = `upi://pay?pa=${companyUpi}&pn=Inisha%20City%20Service&am=${amt}&cu=INR&tn=Wallet%20TopUp%20${user?.phoneNumber || ""}`;
+    const upiUrl = `upi://pay?pa=${encodeURIComponent(companyUpi)}&pn=${encodeURIComponent(merchantName)}&am=${amt}&cu=INR&tn=${encodeURIComponent(`Wallet TopUp ${user?.phoneNumber || ""}`)}`;
     try {
       const supported = await Linking.canOpenURL(upiUrl);
       if (supported) {
@@ -85,67 +111,41 @@ export default function WalletTopUpModal({
     setStep("UTR_CONFIRM");
   };
 
-  const handleConfirmTopUp = async () => {
-    const amt = selectedAmount || 500;
-    if (step === "UTR_CONFIRM" && utrNumber.trim().length < 6) {
-      Alert.alert("UTR Required", "Please enter the 12-digit UPI Transaction Ref (UTR) number.");
+  const handleSubmitTopUpUtr = async () => {
+    const amt = selectedAmount || 0;
+    if (amt < 10) {
+      Alert.alert("Invalid Amount", "Minimum wallet top-up amount is ₹10.");
+      return;
+    }
+    const cleanUtr = utrNumber.trim().replace(/\D/g, "");
+    if (cleanUtr.length !== 12) {
+      setSubmitError("UTR must be exactly 12 numeric digits (e.g. 425619284719).");
       return;
     }
 
+    setSubmitError("");
     setLoading(true);
-
     try {
-      const txId = "TXN_TOPUP_" + Date.now().toString().slice(-8);
-      const newBalance = (user?.walletBalance || 0) + amt;
-
-      const updatedUser = {
-        ...user!,
-        walletBalance: newBalance,
-      };
-
-      // 1. Update Auth Store
-      setAuth(updatedUser, "");
-
-      // 2. Persist in AsyncStorage
-      await AsyncStorage.setItem("@user_profile", JSON.stringify(updatedUser));
-      await AsyncStorage.setItem("@inisha_user_profile", JSON.stringify(updatedUser));
-
-      // 3. Save to local wallet transactions list
-      const existingTxStr = await AsyncStorage.getItem("@wallet_transactions");
-      const existingTx = existingTxStr ? JSON.parse(existingTxStr) : [];
-      const newTx = {
-        id: txId,
-        title: "Wallet Instant Top-up",
-        subtitle: `UPI Settlement • Ref: ${utrNumber || "INSTANT"}`,
+      const res = await apiClient.post("/payment/wallet/request-topup", {
         amount: amt,
-        type: "CREDIT",
-        status: "SUCCESS",
-        date: new Date().toISOString(),
-      };
-      await AsyncStorage.setItem("@wallet_transactions", JSON.stringify([newTx, ...existingTx]));
-
-      // 4. Backend sync if online
-      const API_URL = process.env.EXPO_PUBLIC_API_URL || "https://multiserviceapp-4pdw.onrender.com/api";
-      fetch(`${API_URL}/wallet/topup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user?.id,
-          phone: user?.phoneNumber,
-          amount: amt,
-          utr: utrNumber || "INSTANT",
-          transactionId: txId,
-        }),
-      }).catch(() => {});
-
-      setLoading(false);
-      onSuccess(amt, txId);
-      Alert.alert("Top-Up Successful 🎉", `₹${amt} has been added to your Inisha Wallet instantly!`);
+        utrNumber: cleanUtr,
+      });
+      if (!res.data?.success || !res.data?.transaction?.transactionId) {
+        throw new Error(res.data?.message || "Top-up request could not be verified by server.");
+      }
+      const txId = res.data.transaction.transactionId;
+      onSuccess(0, txId);
+      Alert.alert(
+        "UTR Submitted for Verification",
+        `Your ₹${amt} top-up request (UTR: ${cleanUtr}) is pending Admin bank verification. Your balance will update once approved.`
+      );
       handleClose();
-    } catch {
+    } catch (err: any) {
+      setSubmitError(
+        err?.response?.data?.message || err?.message || "Failed to submit UTR request. Please retry."
+      );
+    } finally {
       setLoading(false);
-      Alert.alert("Notice", "Top-up balance updated.");
-      handleClose();
     }
   };
 
@@ -250,25 +250,28 @@ export default function WalletTopUpModal({
                 </View>
 
                 {/* Company UPI QR Option */}
-                <TouchableOpacity onPress={() => setStep("UTR_CONFIRM")} style={styles.qrOptionCard}>
-                  <View style={styles.qrLeft}>
-                    <QrCode size={24} color="#ef4444" />
-                    <View style={{ marginLeft: 12 }}>
-                      <Text style={styles.qrTitle}>Pay via Company UPI QR</Text>
-                      <Text style={styles.qrSub}>{companyUpi}</Text>
+                {configError ? (
+                  <View style={[styles.qrOptionCard, { borderColor: "#fecaca", backgroundColor: "#fef2f2" }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.qrTitle, { color: "#991b1b" }]}>{configError}</Text>
                     </View>
+                    <TouchableOpacity onPress={() => void loadPaymentConfig()} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <RefreshCw size={14} color="#dc2626" />
+                      <Text style={{ color: "#dc2626", fontWeight: "800", fontSize: 12 }}>Retry</Text>
+                    </TouchableOpacity>
                   </View>
-                  <ExternalLink size={18} color="#94a3b8" />
-                </TouchableOpacity>
-
-                {/* Instant Demo Top-Up */}
-                <TouchableOpacity onPress={handleConfirmTopUp} style={styles.instantDemoBtn}>
-                  {loading ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <Text style={styles.instantDemoText}>⚡ Instant Direct Wallet Credit (₹{selectedAmount})</Text>
-                  )}
-                </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity onPress={() => setStep("UTR_CONFIRM")} style={styles.qrOptionCard}>
+                    <View style={styles.qrLeft}>
+                      <QrCode size={24} color="#ef4444" />
+                      <View style={{ marginLeft: 12 }}>
+                        <Text style={styles.qrTitle}>Pay via Company UPI ID & Submit UTR</Text>
+                        <Text style={styles.qrSub}>{companyUpi || "Loading UPI ID..."}</Text>
+                      </View>
+                    </View>
+                    <ExternalLink size={18} color="#94a3b8" />
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
@@ -277,14 +280,16 @@ export default function WalletTopUpModal({
                 <View style={styles.upiDetailsBox}>
                   <Text style={styles.upiDetailsLabel}>OFFICIAL COMPANY UPI ID</Text>
                   <View style={styles.upiIdRow}>
-                    <Text style={styles.upiIdText}>{companyUpi}</Text>
-                    <TouchableOpacity
-                      onPress={() => Alert.alert("Copied", "UPI ID copied to clipboard.")}
-                      style={styles.copyBtn}
-                    >
-                      <Copy size={14} color="#ef4444" />
-                      <Text style={styles.copyText}>Copy</Text>
-                    </TouchableOpacity>
+                    <Text style={styles.upiIdText}>{companyUpi || "Unavailable"}</Text>
+                    {companyUpi ? (
+                      <TouchableOpacity
+                        onPress={() => Alert.alert("Copied", `Pay to UPI ID: ${companyUpi}`)}
+                        style={styles.copyBtn}
+                      >
+                        <Copy size={14} color="#ef4444" />
+                        <Text style={styles.copyText}>Copy</Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                   <Text style={styles.upiAmountNote}>Amount to Pay: ₹{selectedAmount}</Text>
                 </View>
@@ -296,17 +301,28 @@ export default function WalletTopUpModal({
                     placeholder="e.g. 425619284719"
                     placeholderTextColor="#94a3b8"
                     value={utrNumber}
-                    onChangeText={setUtrNumber}
+                    onChangeText={(txt) => {
+                      setUtrNumber(txt);
+                      if (submitError) setSubmitError("");
+                    }}
                     keyboardType="number-pad"
-                    maxLength={16}
+                    maxLength={12}
                   />
                 </View>
 
-                <TouchableOpacity onPress={handleConfirmTopUp} disabled={loading} style={styles.confirmUtrBtn}>
+                {submitError ? (
+                  <View style={{ marginBottom: 12, padding: 10, borderRadius: 10, backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca" }}>
+                    <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700" }}>{submitError}</Text>
+                  </View>
+                ) : null}
+
+                <TouchableOpacity onPress={handleSubmitTopUpUtr} disabled={loading} style={styles.confirmUtrBtn}>
                   {loading ? (
                     <ActivityIndicator size="small" color="#ffffff" />
                   ) : (
-                    <Text style={styles.confirmUtrText}>Confirm & Add ₹{selectedAmount} to Wallet</Text>
+                    <Text style={styles.confirmUtrText}>
+                      {submitError ? "Retry Submit UTR" : `Submit ₹${selectedAmount} UTR for Verification`}
+                    </Text>
                   )}
                 </TouchableOpacity>
               </View>

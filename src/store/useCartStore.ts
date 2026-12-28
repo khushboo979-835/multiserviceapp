@@ -5,6 +5,7 @@ export interface AddItemResult {
   success: boolean;
   conflict: boolean;
   existingShopName?: string;
+  error?: string;
 }
 
 interface CartStore {
@@ -69,8 +70,15 @@ export const useCartStore = create<CartStore>((set, get) => ({
     selectedVariant?: string
   ): AddItemResult => {
     const state = get();
-    const targetShopId = shopId || product.shopId || "inisha_official";
-    const targetShopName = shopName || product.shopName || product.sellerName || "Inisha Store";
+    const targetShopId = String(shopId || product.shopId || "").trim();
+    if (!targetShopId) {
+      return {
+        success: false,
+        conflict: false,
+        error: "Store information is missing for this product. Please refresh and try again.",
+      };
+    }
+    const targetShopName = shopName || product.shopName || product.sellerName || "";
     const normalizedVariant = String(
       selectedVariant ?? (product as any)?.selectedVariant ?? ""
     ).trim();
@@ -123,8 +131,9 @@ export const useCartStore = create<CartStore>((set, get) => ({
     shopName?: string,
     selectedVariant?: string
   ) => {
-    const targetShopId = shopId || product.shopId || "inisha_official";
-    const targetShopName = shopName || product.shopName || product.sellerName || "Inisha Store";
+    const targetShopId = String(shopId || product.shopId || "").trim();
+    if (!targetShopId) return;
+    const targetShopName = shopName || product.shopName || product.sellerName || "";
     const normalizedVariant = String(
       selectedVariant ?? (product as any)?.selectedVariant ?? ""
     ).trim();
@@ -278,7 +287,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
       giftWrapFee: giftWrap,
       taxAmount: tax,
       totalAmount: total,
-      status: (backendOrder.status as StoreOrderStatus) || "PLACED",
+      status: (backendOrder.status as StoreOrderStatus) || "PENDING_ADMIN_APPROVAL",
       otp: backendOrder.deliveryInfo?.deliveryOtp || "",
       pickupOtp: backendOrder.deliveryInfo?.pickupOtp || "",
       deliveryOtp: backendOrder.deliveryInfo?.deliveryOtp || "",

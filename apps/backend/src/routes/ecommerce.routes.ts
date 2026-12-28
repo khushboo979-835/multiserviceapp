@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { compactImageExpr, compactImagesArrayExpr, getPublicBaseUrl } from "../utils/inlineMediaProxy";
 import mongoose from "mongoose";
 import Product from "../models/Product";
+import Shop from "../models/Shop";
 import Coupon from "../models/Coupon";
 import { requireAdmin } from "../middleware/adminAuth";
 import { deleteCloudinaryAssets } from "../services/cloudinary.service";
@@ -670,6 +671,21 @@ router.post("/products", requireAdmin, async (req: Request, res: Response) => {
     delete cleanBody.createdAt;
     delete cleanBody.updatedAt;
 
+    const cleanShopId = String(cleanBody.shopId || "").trim();
+    if (!cleanShopId || cleanShopId.toLowerCase() === "inisha_official") {
+      return res.status(400).json({
+        success: false,
+        error: "Please select a real valid shop before creating a product.",
+      });
+    }
+    const linkedShop = await Shop.findOne({ shopId: cleanShopId }).select("shopId name").lean<any>();
+    if (!linkedShop) {
+      return res.status(400).json({
+        success: false,
+        error: "Selected shop does not exist.",
+      });
+    }
+
     const prodId = cleanBody.id || `prod_${Date.now()}`;
     const images = Array.isArray(cleanBody.images) && cleanBody.images.length > 0
       ? cleanBody.images.filter((img: any) => typeof img === "string" && img.trim().length > 0)
@@ -684,9 +700,13 @@ router.post("/products", requireAdmin, async (req: Request, res: Response) => {
       {
         ...cleanBody,
         id: prodId,
+        shopId: linkedShop.shopId,
+        shopName: linkedShop.name,
+        sellerName: linkedShop.name,
         imageUrl: primaryImage,
         images: images.length > 0 ? images : primaryImage ? [primaryImage] : [],
         inStock: cleanBody.inStock ?? true,
+        isActive: cleanBody.isActive !== undefined ? Boolean(cleanBody.isActive) : true,
         stock: cleanBody.stock !== undefined ? Number(cleanBody.stock) : 100,
         category: normalizeProductCategory(cleanBody.category || cleanBody.categoryName),
         categoryName: cleanBody.categoryName || cleanBody.category || "General",
@@ -696,7 +716,6 @@ router.post("/products", requireAdmin, async (req: Request, res: Response) => {
         discountPercentage: discount,
         variants: sanitizeVariants(cleanBody.variants),
         specifications: sanitizeSpecifications(cleanBody.specifications),
-        sellerName: cleanBody.sellerName || "Inisha Retail Partner",
         brand: cleanBody.brand || "",
       },
       { upsert: true, new: true }
@@ -767,11 +786,22 @@ router.put("/products/:id", requireAdmin, async (req: Request, res: Response) =>
       ...(productData.stock !== undefined && Number.isFinite(Number(productData.stock))
         ? { stock: Number(productData.stock) }
         : {}),
+      ...(productData.isActive !== undefined ? { isActive: Boolean(productData.isActive) } : {}),
       ...(productData.variants !== undefined ? { variants: sanitizeVariants(productData.variants) } : {}),
       ...(productData.specifications !== undefined
         ? { specifications: sanitizeSpecifications(productData.specifications) }
         : {}),
     };
+
+    if (typeof productData.shopId === "string" && productData.shopId.trim()) {
+      const targetShop = await Shop.findOne({ shopId: productData.shopId.trim() }).select("shopId name").lean<any>();
+      if (!targetShop) {
+        return res.status(400).json({ success: false, error: "Selected shop does not exist." });
+      }
+      updatePayload.shopId = targetShop.shopId;
+      updatePayload.shopName = targetShop.name;
+      updatePayload.sellerName = targetShop.name;
+    }
 
     if (images) {
       updatePayload.images = images;
@@ -819,6 +849,89 @@ router.put("/products/:id", requireAdmin, async (req: Request, res: Response) =>
   } catch (error: any) {
     console.error("Error updating product:", error);
     return res.status(500).json({ error: error.message || "Failed to update product" });
+  }
+});
+
+// POST /api/ecommerce/products/bulk - Admin bulk assign shop or hide/show (no deletes)
+router.post("/products/bulk", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { productIds, action, shopId } = req.body || {};
+    if (!Array.isArray(productIds) || productIds.length === 0) {
+      return res.status(400).json({ success: false, message: "Select at least one product." });
+    }
+    const cleanIds = productIds.map((v: any) => String(v || "").trim()).filter(Boolean);
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ success: false, message: "No valid product IDs provided." });
+    }
+    const objectIds = cleanIds
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    const filter: any =
+      objectIds.length > 0
+        ? { $or: [{ id: { $in: cleanIds } }, { _id: { $in: objectIds } }] }
+        : { id: { $in: cleanIds } };
+
+    if (action === "ASSIGN_SHOP") {
+      const cleanShopId = String(shopId || "").trim();
+      if (!cleanShopId || cleanShopId.toLowerCase() === "inisha_official") {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a real approved shop.",
+        });
+      }
+      const targetShop = await Shop.findOne({ shopId: cleanShopId }).lean<any>();
+      if (
+        !targetShop ||
+        targetShop.isActive === false ||
+        !targetShop.isApproved ||
+        targetShop.isBlocked ||
+        String(targetShop.kycStatus || "").toUpperCase() !== "APPROVED"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Target shop must exist and be active, approved & KYC verified.",
+        });
+      }
+      const result = await Product.updateMany(filter, {
+        $set: {
+          shopId: targetShop.shopId,
+          shopName: targetShop.name,
+          sellerName: targetShop.name,
+        },
+      });
+      const io = req.app.get("io");
+      if (io) {
+        io.emit("catalog_updated", { type: "PRODUCTS_BULK_ASSIGNED", shopId: targetShop.shopId, timestamp: Date.now() });
+      }
+      return res.status(200).json({
+        success: true,
+        action,
+        shopId: targetShop.shopId,
+        shopName: targetShop.name,
+        matchedCount: result.matchedCount,
+        modifiedCount: result.modifiedCount,
+      });
+    }
+
+    if (action === "HIDE" || action === "SHOW") {
+      const nextActive = action === "SHOW";
+      const result = await Product.updateMany(filter, { $set: { isActive: nextActive } });
+      const io = req.app.get("io");
+      if (io) {
+        io.emit("catalog_updated", { type: "PRODUCTS_BULK_VISIBILITY", isActive: nextActive, timestamp: Date.now() });
+      }
+      return res.status(200).json({
+        success: true,
+        action,
+        isActive: nextActive,
+        matchedCount: result.matchedCount,
+        modifiedCount: result.modifiedCount,
+      });
+    }
+
+    return res.status(400).json({ success: false, message: "Unsupported bulk action." });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Bulk update failed." });
   }
 });
 

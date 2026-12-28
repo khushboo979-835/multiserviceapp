@@ -86,6 +86,13 @@ export const requireAdmin = (_req: Request, res: Response, next: NextFunction) =
       throw new Error("Invalid admin claims");
     }
 
+    (_req as any).user = {
+      id: "admin_super_user",
+      userId: "admin_super_user",
+      role: "ADMIN",
+      phoneNumber: "",
+    };
+
     return next();
   } catch {
     return res.status(401).json({ success: false, message: "Admin session is invalid or expired" });

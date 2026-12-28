@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -13,7 +13,7 @@ import {
   Image,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter, useLocalSearchParams } from "expo-router";
+import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import {
   ArrowLeft,
   Search,
@@ -71,6 +71,7 @@ export default function ShopsDirectoryScreen() {
   const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Sync category/vertical param change
   useEffect(() => {
@@ -80,27 +81,37 @@ export default function ShopsDirectoryScreen() {
     setSelectedVertical(params.vertical ? String(params.vertical).toUpperCase() : "");
   }, [params.category, params.vertical]);
 
-  const fetchShops = async () => {
+  const fetchShops = useCallback(async () => {
+    setLoadError(null);
     try {
-      const qs = new URLSearchParams({ activeOnly: "true" });
+      const qs = new URLSearchParams();
       if (selectedVertical) qs.set("vertical", selectedVertical);
       if (selectedCategory && selectedCategory !== "ALL") qs.set("category", selectedCategory);
 
-      const res = await apiClient.get(`/shops?${qs.toString()}`, { timeout: 10000 });
+      const queryStr = qs.toString();
+      const res = await apiClient.get(`/catalog/shops${queryStr ? `?${queryStr}` : ""}`, { timeout: 10000 });
       if (res.data?.success && Array.isArray(res.data.shops)) {
         setShops(res.data.shops);
+      } else {
+        throw new Error(res.data?.message || "Failed to load shops.");
       }
     } catch (err: any) {
-      console.warn("Notice: Live shops sync notice:", err?.message || err);
+      setLoadError(err?.response?.data?.message || err?.message || "Could not load local shops.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [selectedCategory, selectedVertical]);
 
   useEffect(() => {
     fetchShops();
-  }, [selectedCategory, selectedVertical]);
+  }, [fetchShops]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchShops();
+    }, [fetchShops])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -285,10 +296,20 @@ export default function ShopsDirectoryScreen() {
           <Text style={styles.resultsLivePill}>⚡ Live Delivery</Text>
         </View>
 
-        {loading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#dc2626" />
-            <Text style={styles.loadingText}>Fetching neighborhood stores & menus...</Text>
+        {loading && shops.length === 0 ? (
+          <View style={{ gap: 12 }}>
+            {[0, 1, 2].map((k) => (
+              <View key={k} style={{ height: 185, borderRadius: 18, backgroundColor: "#e2e8f0" }} />
+            ))}
+          </View>
+        ) : loadError && shops.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Store size={48} color="#ef4444" />
+            <Text style={styles.emptyTitle}>Could not load shops</Text>
+            <Text style={styles.emptySub}>{loadError}</Text>
+            <TouchableOpacity onPress={fetchShops} style={styles.emptyResetBtn}>
+              <Text style={styles.emptyResetBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
         ) : filteredShops.length === 0 ? (
           <View style={styles.emptyContainer}>

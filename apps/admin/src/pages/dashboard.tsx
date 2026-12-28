@@ -157,12 +157,15 @@ export default function AdminDashboard() {
   const [bookings, setBookings] = useState<LiveBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastSyncTime, setLastSyncTime] = useState<string>("Live Telemetry Active");
+  const [lastSyncTime, setLastSyncTime] = useState<string>("");
+  const [fetchError, setFetchError] = useState<string>("");
+  const [socketConnected, setSocketConnected] = useState<boolean>(false);
 
   // Real-Time MongoDB Aggregations & Live Dispatch Feed Loader
   const fetchDashboardData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
+      setFetchError("");
 
       const [analyticsRes, bookingsRes, ordersRes] = await Promise.allSettled([
         apiClient.get("/admin/analytics"),
@@ -170,8 +173,15 @@ export default function AdminDashboard() {
         apiClient.get("/admin/orders"),
       ]);
 
+      const errors: string[] = [];
       if (analyticsRes.status === "fulfilled" && analyticsRes.value?.data?.analytics) {
         setAnalytics(analyticsRes.value.data.analytics);
+      } else if (analyticsRes.status === "rejected") {
+        errors.push(
+          analyticsRes.reason?.response?.data?.message ||
+            analyticsRes.reason?.message ||
+            "Analytics API failed"
+        );
       }
 
       const combinedFeed: LiveBooking[] = [];
@@ -187,10 +197,12 @@ export default function AdminDashboard() {
             partnerName: o.assignedPartner?.name || o.deliveryInfo?.partnerName || null,
             partnerId: o.assignedPartner?.id || o.deliveryInfo?.partnerId || null,
             amount: Number(o.pricing?.total || 0),
-            status: (o.status || "AWAITING_APPROVAL").toUpperCase(),
+            status: (o.status || "PENDING_ADMIN_APPROVAL").toUpperCase(),
             createdAt: o.createdAt || Date.now(),
           });
         });
+      } else if (ordersRes.status === "rejected") {
+        errors.push(ordersRes.reason?.response?.data?.message || ordersRes.reason?.message || "Orders API failed");
       }
 
       if (bookingsRes.status === "fulfilled" && Array.isArray(bookingsRes.value?.data?.bookings)) {
@@ -206,29 +218,36 @@ export default function AdminDashboard() {
               partnerName: b.assignedPartner?.name || b.providerName || b.partnerName || null,
               partnerId: b.assignedPartner?.id || b.providerId || b.partnerId,
               amount: Number(b.pricing?.finalAmount || b.amount || 0),
-              status: (b.status || "AWAITING_APPROVAL").toUpperCase(),
+              status: (b.status || "PENDING_ADMIN_APPROVAL").toUpperCase(),
               createdAt: b.createdAt || Date.now(),
             });
           });
+      } else if (bookingsRes.status === "rejected") {
+        errors.push(bookingsRes.reason?.response?.data?.message || bookingsRes.reason?.message || "Bookings API failed");
       }
 
       combinedFeed.sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
       setBookings(combinedFeed.slice(0, 30));
+
+      if (errors.length > 0) {
+        setFetchError(errors[0]);
+      } else {
+        setLastSyncTime(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      }
     } catch (err: any) {
-      console.warn("Dashboard stats fetch error:", err?.message);
+      setFetchError(err?.response?.data?.message || err?.message || "Failed to load dashboard data.");
     } finally {
       setLoading(false);
       setIsRefreshing(false);
-      setLastSyncTime(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
     }
   };
 
   useEffect(() => {
     fetchDashboardData(false);
 
-    // 5-second live polling + Socket.io sync
+    // 5-second live polling fallback + authenticated Socket.io room "admins"
     const interval = setInterval(() => {
       fetchDashboardData(true);
     }, 5000);
@@ -237,9 +256,17 @@ export default function AdminDashboard() {
     try {
       const ioClient = require("socket.io-client");
       const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || "https://multiserviceapp-4pdw.onrender.com";
-      socket = ioClient.io(socketUrl, { transports: ["websocket", "polling"] });
+      const adminToken = typeof window !== "undefined" ? localStorage.getItem("admin_token") || "" : "";
+      socket = ioClient.io(socketUrl, {
+        auth: { token: adminToken },
+        transports: ["websocket", "polling"],
+      });
+      socket.on("connect", () => setSocketConnected(true));
+      socket.on("disconnect", () => setSocketConnected(false));
+      socket.on("connect_error", () => setSocketConnected(false));
       socket.on("admin:order:new", () => fetchDashboardData(true));
       socket.on("admin:booking:new", () => fetchDashboardData(true));
+      socket.on("admin:notification", () => fetchDashboardData(true));
       socket.on("order:status_update", () => fetchDashboardData(true));
       socket.on("booking:status_update", () => fetchDashboardData(true));
       socket.on("shop:updated", () => fetchDashboardData(true));
@@ -363,12 +390,48 @@ export default function AdminDashboard() {
             />
             {isRefreshing ? "Syncing..." : "Refresh"}
           </button>
-          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 rounded-xl text-xs font-black text-emerald-700 shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="hidden xs:inline">Real-time</span> Live
+          <div
+            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black shadow-sm border ${
+              fetchError
+                ? "bg-red-50 border-red-200 text-red-700"
+                : socketConnected
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : "bg-amber-50 border-amber-200 text-amber-700"
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                fetchError
+                  ? "bg-red-500"
+                  : socketConnected
+                  ? "bg-emerald-500 animate-pulse"
+                  : "bg-amber-500"
+              }`}
+            />
+            <span>
+              {fetchError ? "API Error" : socketConnected ? "Socket Live" : "Polling 5s"}
+            </span>
           </div>
         </div>
       </div>
+
+      {fetchError && (
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3 text-red-800">
+            <AlertCircle size={18} className="shrink-0 text-red-600" />
+            <div>
+              <p className="text-xs font-black uppercase tracking-wider">Dashboard Telemetry Failed</p>
+              <p className="text-xs font-semibold mt-0.5">{fetchError}</p>
+            </div>
+          </div>
+          <button
+            onClick={handleManualRefresh}
+            className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-black px-4 py-2 rounded-xl transition shrink-0"
+          >
+            <RefreshCw size={13} /> Retry
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards Grid with Skeleton Loader */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">

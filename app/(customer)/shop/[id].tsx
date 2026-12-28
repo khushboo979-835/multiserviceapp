@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -10,10 +10,11 @@ import {
   Modal,
   Platform,
   ActivityIndicator,
+  RefreshControl,
   TextInput,
   Alert,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowLeft,
@@ -48,6 +49,8 @@ export default function ShopStorefrontScreen() {
   const [shop, setShop] = useState<Shop | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSubCat, setSelectedSubCat] = useState("ALL");
   const [vegOnlyFilter, setVegOnlyFilter] = useState(false);
@@ -66,31 +69,37 @@ export default function ShopStorefrontScreen() {
       ? Math.max(insets.bottom, 48) + 24
       : Math.max(insets.bottom, 20) + 16;
 
-  const fetchShopDetails = async () => {
+  const fetchShopDetails = useCallback(async (isRefresh = false) => {
+    if (!id) return;
+    setLoadError(null);
+    if (!isRefresh) setLoading(true);
     try {
-      setLoading(true);
-      const res = await apiClient.get(`/shops/${id}`, { timeout: 8000 });
+      const res = await apiClient.get(`/catalog/shops/${encodeURIComponent(id)}/products`, { timeout: 10000 });
       if (res.data?.success && res.data.shop) {
         setShop(res.data.shop);
         setProducts(Array.isArray(res.data.products) ? res.data.products : []);
       } else {
-        setShop(null);
-        setProducts([]);
+        throw new Error(res.data?.message || "Shop not found or unavailable.");
       }
     } catch (err: any) {
-      console.warn("Shop details fetch error:", err?.message || err);
+      setLoadError(err?.response?.data?.message || err?.message || "Could not load store catalog.");
       setShop(null);
       setProducts([]);
     } finally {
       setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (id) {
-      fetchShopDetails();
+      setRefreshing(false);
     }
   }, [id]);
+
+  useEffect(() => {
+    fetchShopDetails();
+  }, [fetchShopDetails]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchShopDetails(true);
+    }, [fetchShopDetails])
+  );
 
   useEffect(() => {
     if (!id) return;
@@ -157,11 +166,13 @@ export default function ShopStorefrontScreen() {
     });
   }, [products, searchQuery, selectedSubCat, vegOnlyFilter]);
 
-  if (loading) {
+  if (loading && !shop) {
     return (
-      <View style={[styles.centerContainer, { paddingTop: insets.top }]}>
-        <ActivityIndicator size="large" color="#dc2626" />
-        <Text style={styles.loadingText}>Opening store catalog...</Text>
+      <View style={[styles.centerContainer, { paddingTop: insets.top, paddingHorizontal: 20, gap: 14 }]}>
+        <View style={{ width: "100%", height: 180, borderRadius: 18, backgroundColor: "#e2e8f0" }} />
+        <View style={{ width: "70%", height: 22, borderRadius: 8, backgroundColor: "#e2e8f0", alignSelf: "flex-start" }} />
+        <View style={{ width: "100%", height: 84, borderRadius: 14, backgroundColor: "#e2e8f0" }} />
+        <View style={{ width: "100%", height: 84, borderRadius: 14, backgroundColor: "#e2e8f0" }} />
       </View>
     );
   }
@@ -169,11 +180,18 @@ export default function ShopStorefrontScreen() {
   if (!shop) {
     return (
       <View style={[styles.centerContainer, { paddingTop: insets.top }]}>
-        <Text style={styles.notFoundTitle}>Shop Not Found</Text>
-        <Text style={styles.notFoundDesc}>The requested local store is not active or unavailable.</Text>
-        <TouchableOpacity style={styles.backBtnAction} onPress={() => router.back()}>
-          <Text style={styles.backBtnActionText}>Go Back</Text>
-        </TouchableOpacity>
+        <Text style={styles.notFoundTitle}>{loadError ? "Failed to Load Shop" : "Shop Not Found"}</Text>
+        <Text style={styles.notFoundDesc}>{loadError || "The requested local store is not active or unavailable."}</Text>
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          {loadError && (
+            <TouchableOpacity style={styles.backBtnAction} onPress={() => fetchShopDetails()}>
+              <Text style={styles.backBtnActionText}>Retry</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={[styles.backBtnAction, { backgroundColor: "#334155" }]} onPress={() => router.back()}>
+            <Text style={styles.backBtnActionText}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -202,6 +220,17 @@ export default function ShopStorefrontScreen() {
       <ScrollView
         contentContainerStyle={[styles.scrollContent, { paddingBottom: totalCartCount > 0 ? 110 : safeBottomPadding }]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              fetchShopDetails(true);
+            }}
+            colors={["#dc2626"]}
+            tintColor="#dc2626"
+          />
+        }
       >
         {/* Shop Info Card */}
         <View style={styles.shopInfoCard}>

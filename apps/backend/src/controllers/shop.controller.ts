@@ -489,7 +489,7 @@ export const getShopDashboardStats = async (req: AuthenticatedRequest, res: Resp
       }),
       Order.countDocuments({
         shopId: shop.shopId,
-        status: { $in: ["PLACED", "PENDING", "SHOP_ACCEPTED", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "ADMIN_APPROVED"] },
+        status: { $in: ["PLACED", "PENDING_ADMIN_APPROVAL", "PENDING", "SHOP_ACCEPTED", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "ADMIN_APPROVED"] },
       }),
       Product.countDocuments({
         $or: [{ shopId: shop.shopId }, { sellerName: shop.name }],

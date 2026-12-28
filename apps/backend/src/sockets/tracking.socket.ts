@@ -62,6 +62,7 @@ export const initTrackingSocket = (io: Server) => {
     if (user) {
       if (user.role === "ADMIN") {
         socket.join("admins");
+        socket.join("admin");
       }
       if (user.id) {
         socket.join(`user:${user.id}`);

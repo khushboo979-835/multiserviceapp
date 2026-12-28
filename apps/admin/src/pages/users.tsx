@@ -90,6 +90,28 @@ export interface Customer360PaymentItem {
   timestamp: any;
 }
 
+export interface Customer360SavedAddress {
+  id: string;
+  tag: "Home" | "Work" | "Other";
+  state?: string;
+  district?: string;
+  block?: string;
+  city?: string;
+  wardNumber?: number;
+  mohalla?: string;
+  road?: string;
+  houseNo?: string;
+  street?: string;
+  landmark?: string;
+  pincode?: string;
+  contactName?: string;
+  receiverPhone?: string;
+  formattedAddress: string;
+  latitude?: number;
+  longitude?: number;
+  isDefault?: boolean;
+}
+
 export interface Customer360Data {
   profile: {
     id: string;
@@ -98,11 +120,13 @@ export interface Customer360Data {
     email: string;
     address: string;
     city: string;
+    savedAddresses?: Customer360SavedAddress[];
     walletBalance: number;
     isBlocked: boolean;
     joinDate: any;
     role: string;
   };
+  savedAddresses?: Customer360SavedAddress[];
   summary: {
     totalOrders: number;
     totalBookings: number;
@@ -124,6 +148,8 @@ export default function UserManagementPage() {
   const [customer360User, setCustomer360User] = useState<UserProfile | null>(null);
   const [customer360Data, setCustomer360Data] = useState<Customer360Data | null>(null);
   const [loading360, setLoading360] = useState(false);
+  const [error360, setError360] = useState<string | null>(null);
+  const [usersError, setUsersError] = useState<string | null>(null);
   const [selectedTimelineItem, setSelectedTimelineItem] = useState<Customer360HistoryItem | null>(null);
   const [customer360Tab, setCustomer360Tab] = useState<"HISTORY" | "PAYMENTS">("HISTORY");
 
@@ -158,17 +184,19 @@ export default function UserManagementPage() {
   };
 
   const fetchBackendUsers = async () => {
+    setLoading(true);
+    setUsersError(null);
     try {
       const res = await apiClient.get("/admin/users");
       const userList = res.data?.users || res.data?.data;
       if (Array.isArray(userList)) {
         setUsers(userList);
       } else {
-        setUsers([]);
+        throw new Error(res.data?.message || "Invalid response loading users.");
       }
-    } catch (e) {
-      console.warn("Backend users fetch notice:", e);
+    } catch (e: any) {
       setUsers([]);
+      setUsersError(e?.response?.data?.message || e?.message || "Failed to load customers.");
     } finally {
       setLoading(false);
     }
@@ -178,54 +206,34 @@ export default function UserManagementPage() {
     fetchUsers();
   }, []);
 
-  const fallback360Data = (user: UserProfile) => {
-    setCustomer360Data({
-      profile: {
-        id: user.id,
-        name: user.name,
-        phone: user.phone,
-        email: user.email || "",
-        address: user.address || "",
-        city: user.city || "",
-        walletBalance: user.walletBalance || 0,
-        isBlocked: user.status === "BLOCKED",
-        joinDate: user.createdAt,
-        role: user.role || "customer",
-      },
-      summary: {
-        totalOrders: 0,
-        totalBookings: 0,
-        totalSpend: 0,
-        cancelledCount: 0,
-      },
-      history: [],
-      payments: [],
-    });
+  const loadCustomer360 = async (target: UserProfile) => {
+    setLoading360(true);
+    setError360(null);
+    setCustomer360Data(null);
+    try {
+      const lookupKey = target.id || target.phone;
+      const res = await apiClient.get(`/admin/users/${encodeURIComponent(lookupKey)}/customer-360`);
+      if (res.data?.success && res.data?.profile) {
+        setCustomer360Data(res.data);
+      } else {
+        throw new Error(res.data?.message || "Customer profile not found.");
+      }
+    } catch (err: any) {
+      setError360(err?.response?.data?.message || err?.message || "Failed to load Customer 360 profile.");
+      setCustomer360Data(null);
+    } finally {
+      setLoading360(false);
+    }
   };
 
-  // Fetch Customer 360 data on user selection
+  // Fetch Customer 360 data strictly from backend on selection (zero fallback360Data)
   useEffect(() => {
     if (!customer360User) {
       setCustomer360Data(null);
+      setError360(null);
       return;
     }
-    const fetch360 = async () => {
-      setLoading360(true);
-      try {
-        const res = await apiClient.get(`/admin/users/${customer360User.id}/customer-360`);
-        if (res.data?.success && res.data?.profile) {
-          setCustomer360Data(res.data);
-        } else {
-          fallback360Data(customer360User);
-        }
-      } catch (err) {
-        console.warn("Customer 360 backend fetch warning, using responsive fallback:", err);
-        fallback360Data(customer360User);
-      } finally {
-        setLoading360(false);
-      }
-    };
-    fetch360();
+    void loadCustomer360(customer360User);
   }, [customer360User]);
 
   // Handle URL query deep links (e.g. ?userId=... or ?phone=... or ?search=...)
@@ -546,6 +554,18 @@ Book 15+ verified home repair & doorstep services anytime.`;
             {Array.from({ length: 4 }).map((_, idx) => (
               <div key={idx} className="h-14 bg-slate-100 rounded-xl animate-pulse" />
             ))}
+          </div>
+        ) : usersError ? (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-6 text-center space-y-3">
+            <ShieldAlert size={28} className="mx-auto text-red-600" />
+            <h4 className="font-black text-sm text-red-900">Could not load customers</h4>
+            <p className="text-xs text-red-700">{usersError}</p>
+            <button
+              onClick={fetchUsers}
+              className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl"
+            >
+              Retry
+            </button>
           </div>
         ) : filteredUsers.length === 0 ? (
           <div className="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
@@ -1130,29 +1150,29 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="font-black text-lg text-white">
-                      {customer360User.name}
+                      {customer360Data?.profile?.name || customer360User.name}
                     </h3>
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-red-500/20 text-red-300 border border-red-500/40">
                       Customer 360
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                        customer360User.status === "ACTIVE"
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                          : "bg-red-500/30 text-red-200 border border-red-500/50"
+                        customer360Data?.profile?.isBlocked
+                          ? "bg-red-500/30 text-red-200 border border-red-500/50"
+                          : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                       }`}
                     >
-                      {customer360User.status}
+                      {customer360Data?.profile?.isBlocked ? "BLOCKED" : "ACTIVE"}
                     </span>
                   </div>
                   <div className="text-xs text-slate-300 flex items-center gap-2 mt-1 font-mono">
                     <span className="flex items-center gap-1">
                       <Phone size={12} className="text-slate-400" />
-                      {customer360User.phone}
+                      {customer360Data?.profile?.phone || customer360User.phone}
                     </span>
                     <span>•</span>
                     <span className="text-slate-400 truncate max-w-[200px] sm:max-w-none">
-                      {customer360User.email || `${customer360User.phone}@inishacityservice.com`}
+                      {customer360Data?.profile?.email || customer360User.email || "—"}
                     </span>
                   </div>
                 </div>
@@ -1199,6 +1219,18 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                     ))}
                   </div>
                   <div className="h-60 bg-slate-200/70 rounded-2xl animate-pulse" />
+                </div>
+              ) : error360 ? (
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-6 text-center space-y-3">
+                  <ShieldAlert size={30} className="mx-auto text-red-600" />
+                  <h4 className="font-black text-sm text-red-900">Could not load Customer 360</h4>
+                  <p className="text-xs text-red-700">{error360}</p>
+                  <button
+                    onClick={() => void loadCustomer360(customer360User)}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl"
+                  >
+                    Retry
+                  </button>
                 </div>
               ) : (
                 <>
@@ -1306,7 +1338,7 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                         <Wallet size={16} className="text-amber-600" />
                       </div>
                       <div className="text-2xl font-black text-slate-900 mt-2 font-mono">
-                        ₹{(customer360User.walletBalance ?? 0).toLocaleString("en-IN")}
+                        ₹{(customer360Data?.profile?.walletBalance ?? customer360User.walletBalance ?? 0).toLocaleString("en-IN")}
                       </div>
                       <button
                         onClick={() => setWalletModalUser(customer360User)}
@@ -1315,6 +1347,54 @@ App Link: https://multiserviceapp-mobile.vercel.app`;
                         + Adjust Wallet
                       </button>
                     </div>
+                  </div>
+
+                  {/* Saved Structured Addresses */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                        <MapPin size={14} className="text-red-600" />
+                        Saved Structured Addresses ({(customer360Data?.savedAddresses || customer360Data?.profile?.savedAddresses || []).length})
+                      </h4>
+                    </div>
+                    {(customer360Data?.savedAddresses || customer360Data?.profile?.savedAddresses || []).length === 0 ? (
+                      <p className="text-xs text-slate-500">No saved structured addresses yet for this customer.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {(customer360Data?.savedAddresses || customer360Data?.profile?.savedAddresses || []).map((addr) => (
+                          <div key={addr.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-black text-slate-900">{addr.tag}</span>
+                              <div className="flex items-center gap-1.5">
+                                {addr.wardNumber ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                    Ward {addr.wardNumber}
+                                  </span>
+                                ) : null}
+                                {addr.isDefault ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                    DEFAULT
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <p className="text-slate-700 font-medium">{addr.formattedAddress}</p>
+                            {addr.mohalla ? (
+                              <p className="text-[11px] text-slate-500">
+                                Mohalla: <span className="font-semibold">{addr.mohalla}</span>
+                                {addr.landmark ? ` • Landmark: ${addr.landmark}` : ""}
+                              </p>
+                            ) : null}
+                            {(addr.contactName || addr.receiverPhone) && (
+                              <p className="text-[11px] text-slate-500 font-mono">
+                                {addr.contactName ? `${addr.contactName} • ` : ""}
+                                {addr.receiverPhone}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* Tab Selector */}

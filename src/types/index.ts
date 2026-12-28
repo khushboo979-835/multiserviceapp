@@ -21,11 +21,18 @@ export interface GeoLocation {
 export interface SavedAddress {
   id: string;
   tag: "Home" | "Work" | "Other";
+  state?: string;
+  district?: string;
+  block?: string;
+  city: string;
+  wardNumber?: number;
+  mohalla?: string;
+  road?: string;
   houseNo?: string;
   street: string;
   landmark?: string;
-  city: string;
   pincode?: string;
+  contactName?: string;
   receiverPhone?: string;
   formattedAddress: string;
   latitude?: number;
@@ -606,4 +613,44 @@ export interface AttendanceRecord {
   checkOutTime?: string;
   totalHours: number;
   status: "PRESENT" | "HALF_DAY" | "ABSENT";
+}
+
+export interface CatalogServiceItem {
+  id: string;
+  serviceName: string;
+  category: string;
+  subCategory: string;
+  price: number;
+  discountedPrice?: number;
+  duration: string;
+  imageUrl: string;
+  description: string;
+  rating?: number;
+  isAvailable?: boolean;
+}
+
+export interface CatalogShop {
+  id: string;
+  name: string;
+  ownerName?: string;
+  phone?: string;
+  category: string;
+  description?: string;
+  address?: string;
+  city?: string;
+  pincode?: string;
+  imageUrl: string;
+  bannerUrl?: string;
+  rating: number;
+  totalRatings?: number;
+  isOpenNow: boolean;
+  deliveryRadiusKm?: number;
+  deliveryTimeMinutes?: number;
+  minOrderAmount?: number;
+  commissionRate?: number;
+  location?: {
+    latitude: number;
+    longitude: number;
+    address?: string;
+  };
 }

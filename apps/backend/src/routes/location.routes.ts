@@ -19,6 +19,61 @@ import { normalizePhoneLast10 } from "../utils/bookingLifecycle";
 const router = Router();
 
 /**
+ * GET /api/location/cities
+ * Returns active operational cities aggregated from MongoDB shops and verified partners.
+ */
+router.get("/cities", async (_req, res: Response) => {
+  try {
+    const [shopCities, partnerCities] = await Promise.all([
+      Shop.aggregate([
+        { $match: { isActive: true, isApproved: true, isBlocked: { $ne: true }, "address.city": { $exists: true, $ne: "" } } },
+        { $group: { _id: { city: "$address.city", state: "$address.state" }, shopsCount: { $sum: 1 } } },
+      ]),
+      Partner.aggregate([
+        { $match: { isDeleted: { $ne: true }, isVerified: true, isBlocked: { $ne: true }, city: { $exists: true, $ne: "" } } },
+        { $group: { _id: "$city", partnersCount: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const cityMap = new Map<string, { id: string; cityName: string; state: string; shopsCount: number; partnersCount: number }>();
+    for (const s of shopCities) {
+      const cityName = String(s._id?.city || "").trim();
+      if (!cityName) continue;
+      const key = cityName.toLowerCase();
+      cityMap.set(key, {
+        id: `city_${key.replace(/[^a-z0-9]+/g, "_")}`,
+        cityName,
+        state: String(s._id?.state || "Bihar").trim() || "Bihar",
+        shopsCount: Number(s.shopsCount || 0),
+        partnersCount: 0,
+      });
+    }
+    for (const p of partnerCities) {
+      const cityName = String(p._id || "").trim();
+      if (!cityName) continue;
+      const key = cityName.toLowerCase();
+      const existing = cityMap.get(key);
+      if (existing) {
+        existing.partnersCount = Number(p.partnersCount || 0);
+      } else {
+        cityMap.set(key, {
+          id: `city_${key.replace(/[^a-z0-9]+/g, "_")}`,
+          cityName,
+          state: "Bihar",
+          shopsCount: 0,
+          partnersCount: Number(p.partnersCount || 0),
+        });
+      }
+    }
+
+    const cities = Array.from(cityMap.values()).sort((a, b) => a.cityName.localeCompare(b.cityName));
+    return res.status(200).json({ success: true, cities });
+  } catch (error: any) {
+    return res.status(503).json({ success: false, message: error?.message || "Failed to load operational cities." });
+  }
+});
+
+/**
  * GET /api/location/directions
  * Protected backend proxy for Google Directions API (never exposes API key to clients).
  * Supports either:

@@ -22,22 +22,23 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
-import {
-  MEN_GROOMING_CATALOG,
-  WOMEN_BEAUTY_CATALOG,
-  MOBILE_REPAIR_CATALOG,
-  OTHER_HOME_SERVICES_CATALOG,
-  filterLiveServicesByCategory,
-} from "../../../src/constants/servicesCatalogData";
 import { Category, Subcategory, Booking, BookingStatus, BookingFormConfig } from "../../../src/types";
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
-import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
-import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts, fetchCatalogServices } from "../../../src/api/catalog";
-import InishaHeader from "../../../src/components/common/InishaHeader";
+import {
+  catalogKeys,
+  fetchCatalogBanners,
+  fetchCatalogCategories,
+  fetchCatalogOffers,
+  fetchCatalogProducts,
+  fetchCatalogServices,
+  filterLiveServicesByCategory,
+} from "../../../src/api/catalog";
 import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
+import UnserviceableBanner from "../../../src/components/location/UnserviceableBanner";
+import { useAddressStore } from "../../../src/store/useAddressStore";
 import { sendNewJobDispatchNotification } from "../../../src/utils/notifications";
 import AIChatSupportModal from "../../../src/components/common/AIChatSupportModal";
 import VoiceBookingModal from "../../../src/components/common/VoiceBookingModal";
@@ -95,6 +96,8 @@ import {
   ShoppingCart,
   Lock,
   Truck,
+  Wallet,
+  CheckCircle2,
 } from "lucide-react-native";
 
 const SUGGESTIONS = [
@@ -172,7 +175,14 @@ export default function CustomerHomeScreen() {
   const topDeals = (productsQuery.data ?? []).filter(
     (p) => Number(p.price) > 0 && !p.name?.toLowerCase().includes("home")
   );
-  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops?activeOnly=true"); return res.data?.shops || []; } catch { return []; } }, staleTime: 10000 });
+  const shopsQuery = useQuery({
+    queryKey: ["nearbyShops"],
+    queryFn: async () => {
+      const res = await apiClient.get("/catalog/shops");
+      return Array.isArray(res.data?.shops) ? res.data.shops : [];
+    },
+    staleTime: 0,
+  });
   const localShops = Array.isArray(shopsQuery.data) ? shopsQuery.data : [];
 
   // Focus refetch for instant live sync
@@ -244,6 +254,15 @@ export default function CustomerHomeScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [liveLocation, setLiveLocation] = useState<UserAddressDetails | null>(null);
   const [detectingGps, setDetectingGps] = useState(false);
+  const serviceability = useAddressStore((s) => s.serviceability);
+  const verifyServiceability = useAddressStore((s) => s.verifyServiceability);
+  const activeSavedAddress = useAddressStore((s) =>
+    s.savedAddresses.find((a) => a.id === s.activeAddressId) ||
+    s.savedAddresses.find((a) => a.isDefault) ||
+    s.savedAddresses[0] ||
+    null
+  );
+  const isUnserviceable = serviceability.checked && !serviceability.serviceable;
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [activeOfferIndex, setActiveOfferIndex] = useState(0);
   const offersScrollRef = useRef<ScrollView>(null);
@@ -285,6 +304,7 @@ export default function CustomerHomeScreen() {
   const [isShopRegisterOpen, setIsShopRegisterOpen] = useState(false);
   const [isMerchantHubOpen, setIsMerchantHubOpen] = useState(false);
   const [selectedShopFilter, setSelectedShopFilter] = useState("ALL");
+  const [activeHomeMode, setActiveHomeMode] = useState<"ALL" | "DELIVERY" | "SERVICES">("ALL");
   const [isCallOpen, setIsCallOpen] = useState(false);
   const [callType, setCallType] = useState<"AUDIO" | "VIDEO">("AUDIO");
 
@@ -324,11 +344,17 @@ export default function CustomerHomeScreen() {
             Number.isFinite(Number(parsed[1])) &&
             (Number(parsed[0]) !== 0 || Number(parsed[1]) !== 0)
           ) {
-            setLiveLocation({
+            const hydrated: UserAddressDetails = {
               formattedAddress: savedAddr,
               city: savedCity || "",
               latitude: Number(parsed[1]),
               longitude: Number(parsed[0]),
+            };
+            setLiveLocation(hydrated);
+            void verifyServiceability({
+              lat: hydrated.latitude,
+              lng: hydrated.longitude,
+              city: hydrated.city || undefined,
             });
             return;
           }
@@ -344,6 +370,11 @@ export default function CustomerHomeScreen() {
     try {
       const loc = await LocationService.getCurrentLocation();
       setLiveLocation(loc);
+      void verifyServiceability({
+        lat: loc.latitude,
+        lng: loc.longitude,
+        pincode: loc.postalCode,
+      });
     } catch (error) {
       setLiveLocation(null);
       console.error("Could not load customer GPS location:", error);
@@ -473,19 +504,13 @@ export default function CustomerHomeScreen() {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
-    const allServices = [
-      ...MEN_GROOMING_CATALOG,
-      ...WOMEN_BEAUTY_CATALOG,
-      ...MOBILE_REPAIR_CATALOG,
-      ...OTHER_HOME_SERVICES_CATALOG,
-    ];
-    return allServices
+    return (liveServices || [])
       .filter((item) => {
         const hay = `${item.serviceName} ${item.category} ${item.subCategory} ${item.description}`.toLowerCase();
         return tokens.every((t) => hay.includes(t));
       })
       .slice(0, 6);
-  }, [searchQuery]);
+  }, [searchQuery, liveServices]);
 
   const liveSearchProducts = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -511,6 +536,13 @@ export default function CustomerHomeScreen() {
   };
 
   const handleFormSubmit = async (formValues: Record<string, any>) => {
+    if (isUnserviceable) {
+      Alert.alert(
+        "Unserviceable Area",
+        serviceability.message || "We are not available in your selected location yet."
+      );
+      return;
+    }
     const chosenServiceName =
       selectedSubcategory?.name ||
       draftBooking?.formValues?.service_name;
@@ -554,7 +586,26 @@ export default function CustomerHomeScreen() {
       Alert.alert("Location Required", "Please select or auto-detect your doorstep address with GPS.");
       return;
     }
-    const selectedAddress = { ...resolvedAddress, latitude, longitude };
+    const selectedAddress = {
+      ...(activeSavedAddress
+        ? {
+            state: activeSavedAddress.state,
+            district: activeSavedAddress.district,
+            block: activeSavedAddress.block,
+            city: activeSavedAddress.city,
+            wardNumber: activeSavedAddress.wardNumber,
+            mohalla: activeSavedAddress.mohalla,
+            road: activeSavedAddress.road,
+            houseNo: activeSavedAddress.houseNo,
+            pincode: activeSavedAddress.pincode,
+            contactName: activeSavedAddress.contactName,
+            receiverPhone: activeSavedAddress.receiverPhone,
+          }
+        : {}),
+      ...resolvedAddress,
+      latitude,
+      longitude,
+    };
 
     setBookingLoading(true);
     const idempotencyKey = `bk_idem_${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -678,7 +729,7 @@ export default function CustomerHomeScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: insets.top + 8,
+            paddingTop: 0,
             paddingBottom: Math.max(insets.bottom, 24) + 64,
           },
         ]}
@@ -687,65 +738,95 @@ export default function CustomerHomeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={["#2563eb"]}
-            tintColor="#2563eb"
+            colors={["#0b532f"]}
+            tintColor="#0b532f"
           />
         }
       >
-        {/* Official Inisha Brand Header (Matching Design Mockup) */}
-        <InishaHeader
-          onProfilePress={() => router.push("/(customer)/(tabs)/profile")}
-          onSearchPress={handleHeaderSearchPress}
-          onNotificationPress={() => {
-            Alert.alert("Inisha Notifications", "Your latest updates & order alerts appear here.");
-          }}
-        />
-
-        {/* 1. Location Bar: Deliver/Service at Sultanganj */}
-        <View style={styles.topHeader}>
-          <TouchableOpacity
-            onPress={() => setIsLocationModalOpen(true)}
-            style={styles.locationContainer}
-            activeOpacity={0.8}
-          >
-            <View style={styles.locationPinBox}>
-              <MapPin size={18} color="#0f172a" />
-            </View>
-            <View>
-              <Text style={styles.deliverLabel}>Deliver/Service at</Text>
-              <View style={styles.cityNameRow}>
-                <Text style={styles.cityNameText}>{userLocationCity}</Text>
-                <ChevronRight size={16} color="#0f172a" style={{ marginTop: 2 }} />
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          <View style={styles.headerRightButtons}>
+        {/* Reference-inspired Green Hero Header (own Inisha assets & real modes only) */}
+        <View style={[styles.heroHeader, { paddingTop: insets.top + 10 }]}>
+          <View style={styles.heroTopRow}>
             <TouchableOpacity
               onPress={() => setIsLocationModalOpen(true)}
-              style={styles.headerIconBtn}
-              activeOpacity={0.7}
+              style={styles.heroLocationBtn}
+              activeOpacity={0.8}
             >
-              <Compass size={18} color="#0f172a" />
+              <Image
+                source={require("../../../assets/icon.png")}
+                style={styles.heroBrandLogo}
+                resizeMode="cover"
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.heroDeliverLabel}>INISHA CITY • DELIVER / SERVICE AT</Text>
+                <View style={styles.heroCityRow}>
+                  <MapPin size={14} color="#a7f3d0" />
+                  <Text style={styles.heroCityText} numberOfLines={1}>
+                    {userLocationCity}
+                    {activeSavedAddress?.wardNumber ? ` • Ward ${activeSavedAddress.wardNumber}` : ""}
+                  </Text>
+                  <ChevronRight size={15} color="#ffffff" />
+                </View>
+              </View>
             </TouchableOpacity>
-          </View>
-        </View>
 
-        {/* 2. Search Bar with Mic & Suggestions (Matching Image 1) */}
-        <View style={styles.searchContainer}>
-          <View style={styles.searchBar}>
+            <View style={styles.heroActionsRow}>
+              <TouchableOpacity
+                onPress={() => router.push("/(customer)/(tabs)/wallet" as any)}
+                style={styles.heroWalletBtn}
+                activeOpacity={0.8}
+              >
+                <Wallet size={14} color="#fde047" />
+                <Text style={styles.heroWalletText}>₹{Number(user?.walletBalance || 0).toFixed(0)}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => router.push("/(customer)/(tabs)/profile")}
+                style={styles.heroIconBtn}
+                activeOpacity={0.8}
+              >
+                <User size={17} color="#ffffff" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Segmented Mode Tabs: only real features (All, Delivery, Services) */}
+          <View style={styles.heroModeBar}>
+            {(
+              [
+                { id: "ALL", label: "ALL" },
+                { id: "DELIVERY", label: "DELIVERY" },
+                { id: "SERVICES", label: "SERVICES" },
+              ] as const
+            ).map((tab) => {
+              const active = activeHomeMode === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  onPress={() => setActiveHomeMode(tab.id)}
+                  style={[styles.heroModeTab, active && styles.heroModeTabActive]}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.heroModeTabText, active && styles.heroModeTabTextActive]}>
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Hero Search Input */}
+          <View style={styles.heroSearchBar}>
             <TouchableOpacity onPress={handleSearchSubmit} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Search size={20} color="#2563eb" />
+              <Search size={18} color="#a7f3d0" />
             </TouchableOpacity>
             <TextInput
               ref={searchInputRef}
-              placeholder="Search products, services..."
-              placeholderTextColor="#94a3b8"
+              placeholder="Search products, local shops, electrician..."
+              placeholderTextColor="#cbd5e1"
               value={searchQuery}
               onChangeText={setSearchQuery}
               returnKeyType="search"
               onSubmitEditing={handleSearchSubmit}
-              style={styles.searchInput}
+              style={styles.heroSearchInput}
             />
             {searchQuery.length > 0 && (
               <TouchableOpacity
@@ -753,7 +834,7 @@ export default function CustomerHomeScreen() {
                 style={{ padding: 6 }}
                 activeOpacity={0.7}
               >
-                <X size={16} color="#64748b" />
+                <X size={16} color="#ffffff" />
               </TouchableOpacity>
             )}
             <TouchableOpacity
@@ -761,30 +842,44 @@ export default function CustomerHomeScreen() {
               style={styles.voiceMicBtn}
               activeOpacity={0.7}
             >
-              <Mic size={18} color="#475569" />
+              <Mic size={17} color="#e2e8f0" />
             </TouchableOpacity>
           </View>
 
-          {/* Suggestion Chips Row */}
-          <View style={styles.suggestionRow}>
-            <Text style={styles.suggestionLabel}>Suggestion: </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {/* Quick Suggestions */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               {SUGGESTIONS.map((sug, idx) => (
                 <TouchableOpacity
                   key={idx}
                   onPress={() => handleSuggestionClick(sug)}
-                  style={styles.suggestionChip}
+                  style={styles.heroSuggestionChip}
                 >
-                  <Text style={styles.suggestionText}>
-                    {sug}
-                    {idx < SUGGESTIONS.length - 1 ? "," : ""}
-                  </Text>
+                  <Text style={styles.heroSuggestionText}>{sug}</Text>
                 </TouchableOpacity>
               ))}
-            </ScrollView>
-          </View>
+            </View>
+          </ScrollView>
 
-          {/* Live Home Search Results Panel */}
+          {/* Compact Serviceability Status Strip when checked & serviceable */}
+          {serviceability.checked && serviceability.serviceable && (
+            <TouchableOpacity
+              onPress={() => setIsLocationModalOpen(true)}
+              style={styles.heroServiceablePill}
+              activeOpacity={0.85}
+            >
+              <CheckCircle2 size={14} color="#86efac" />
+              <Text style={styles.heroServiceableText} numberOfLines={1}>
+                Serviceable in {serviceability.area?.city || "your area"}
+                {serviceability.area?.pincodes?.[0] ? ` (${serviceability.area.pincodes[0]})` : ""}
+              </Text>
+              <Text style={styles.heroServiceableAction}>Change</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Live Home Search Results Panel */}
+        <View style={styles.searchContainer}>
           {searchQuery.trim().length > 0 && (
             <View
               style={{
@@ -902,8 +997,18 @@ export default function CustomerHomeScreen() {
           )}
         </View>
 
-        {/* Main 2x2 Visual Hub Grid: City Service, Inisha Store, Inisha Food, Inisha Grocery */}
+        {/* Full Unserviceable Gate when outside active areas; hides ordering & booking */}
+        {isUnserviceable ? (
+          <UnserviceableBanner
+            message={serviceability.message}
+            cityLabel={liveLocation?.formattedAddress || userLocationCity}
+            onChangeLocation={() => setIsLocationModalOpen(true)}
+          />
+        ) : (
+        <>
+        {/* Main Visual Hub Grid: Own icons only (no external Unsplash food/shop images) */}
         <View style={styles.mainHubGridWrapper}>
+          {activeHomeMode !== "DELIVERY" && (
           <View style={styles.mainHubRow}>
             {/* 1. City Service Card */}
             <TouchableOpacity
@@ -914,7 +1019,7 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#dbeafe" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#dbeafe" }]}>
-                  <Text style={[styles.hubPillText, { color: "#1d4ed8" }]}>15+ Services</Text>
+                  <Text style={[styles.hubPillText, { color: "#1d4ed8" }]}>Verified Experts</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
@@ -927,12 +1032,8 @@ export default function CustomerHomeScreen() {
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#0284c7" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#eff6ff" }]}>
+                  <Wrench size={26} color="#0284c7" />
                 </View>
               </View>
             </TouchableOpacity>
@@ -946,30 +1047,28 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#ffedd5" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#ffedd5" }]}>
-                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>Fast Delivery</Text>
+                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>Local Delivery</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Store</Text>
                 <Text style={styles.hubCardSubSingle} numberOfLines={2}>
-                  Fashion, Electronics, Mobiles & Retail
+                  Electronics, Mobiles & Local Retail
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#ea580c" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#fff7ed" }]}>
+                  <ShoppingBag size={26} color="#ea580c" />
                 </View>
               </View>
             </TouchableOpacity>
           </View>
+          )}
 
+          {activeHomeMode !== "SERVICES" && (
           <View style={styles.mainHubRow}>
             {/* 3. Inisha Food Card */}
             <TouchableOpacity
@@ -985,25 +1084,21 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#fee2e2" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#fee2e2" }]}>
-                  <Text style={[styles.hubPillText, { color: "#b91c1c" }]}>30-Min Delivery</Text>
+                  <Text style={[styles.hubPillText, { color: "#b91c1c" }]}>Fresh Delivery</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Food</Text>
                 <Text style={styles.hubCardSubSingle} numberOfLines={2}>
-                  Restaurants, Biryani, Fast Food & Meals
+                  Local Restaurants & Meals
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#dc2626" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#fef2f2" }]}>
+                  <Utensils size={26} color="#dc2626" />
                 </View>
               </View>
             </TouchableOpacity>
@@ -1022,45 +1117,26 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#dcfce7" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#dcfce7" }]}>
-                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>10-Min Fast</Text>
+                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>Daily Essentials</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Grocery</Text>
                 <Text style={styles.hubCardSubSingle} numberOfLines={2}>
-                  Fresh Vegetables, Atta, Oil & Essentials
+                  Fresh Vegetables, Atta, Oil & Kirana
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#16a34a" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#f0fdf4" }]}>
+                  <ShoppingCart size={26} color="#16a34a" />
                 </View>
               </View>
             </TouchableOpacity>
           </View>
-        </View>
-
-        {/* Floating Notification Banner (Matching Image 2 Mockup) */}
-        <View style={styles.notifBannerCard}>
-          <View style={styles.notifBadgeCircle}>
-            <Bell size={18} color="#ffffff" />
-            <View style={styles.notifDot} />
-          </View>
-          <View style={styles.notifContent}>
-            <Text style={styles.notifTitle}>Notification</Text>
-            <Text style={styles.notifDesc} numberOfLines={2}>
-              Welcome to Inisha! Doorstep home repair, salon & instant grocery delivery is ready for you.
-            </Text>
-            <Text style={styles.notifTime}>1 min ago</Text>
-          </View>
-          <ChevronRight size={18} color="#94a3b8" />
+          )}
         </View>
 
         {/* 3. Special Offers Banner Carousel (Single Auto-Scrolling Carousel) */}
@@ -1149,7 +1225,17 @@ export default function CustomerHomeScreen() {
                     </View>
                   </View>
                   <View style={styles.offerImgBox}>
-                    <SafeImage uri={offer.imageUrl || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=800&q=80"} style={styles.offerImg} resizeMode="cover" />
+                    {offer.imageUrl ? (
+                      <SafeImage uri={offer.imageUrl} style={styles.offerImg} resizeMode="cover" />
+                    ) : (
+                      <View style={{ flex: 1, backgroundColor: "#0b532f", alignItems: "center", justifyContent: "center" }}>
+                        <Image
+                          source={require("../../../assets/icon.png")}
+                          style={{ width: 52, height: 52, borderRadius: 12 }}
+                          resizeMode="cover"
+                        />
+                      </View>
+                    )}
                   </View>
                 </TouchableOpacity>
               );
@@ -1171,6 +1257,7 @@ export default function CustomerHomeScreen() {
         </View>
 
         {/* 4. Explore Categories: MongoDB-backed live catalog */}
+        {activeHomeMode !== "DELIVERY" && (
         <View style={styles.exploreSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Explore Categories</Text>
@@ -1304,8 +1391,10 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        )}
 
         {/* 4.8 Local Neighborhood Shops & Food Express Delivery */}
+        {activeHomeMode !== "SERVICES" && (
         <View style={styles.topDealsSection}>
           <View style={styles.sectionHeaderRow}>
             <View>
@@ -1342,42 +1431,72 @@ export default function CustomerHomeScreen() {
             })}
           </ScrollView>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
-            {localShops
-              .filter((shop: any) => selectedShopFilter === "ALL" || shop.category === selectedShopFilter)
-              .map((shop: any) => (
-                <TouchableOpacity
-                  key={shop.shopId}
-                  style={styles.localShopCard}
-                  activeOpacity={0.88}
-                  onPress={() => router.push(`/(customer)/shop/${shop.shopId}` as any)}
-                >
-                  <View style={styles.shopCoverContainer}>
-                    <SafeImage uri={shop.coverImageUrl || shop.logoUrl} style={styles.shopLogoThumbnail} resizeMode="cover" />
-                    <View style={styles.zomatoRatingBadge}>
-                      <Text style={styles.zomatoRatingText}>{shop.rating || 4.8} ★</Text>
-                    </View>
-                  </View>
-                  <View style={styles.shopCardContent}>
-                    <Text style={styles.shopCardName} numberOfLines={1}>{shop.name}</Text>
-                    <Text style={styles.zomatoCuisineText} numberOfLines={1}>
-                      {shop.subCategories?.slice(0, 2).join(", ") || String(shop.category || "Store").replace("_", " ")} • {shop.address?.city || "Patna"}
-                    </Text>
-                    <View style={styles.shopCardMetaRow}>
-                      <View style={styles.zomatoTimePill}>
-                        <Clock size={11} color="#16a34a" />
-                        <Text style={styles.zomatoTimeText}>{shop.deliverySettings?.estimatedPrepMins || 20} mins</Text>
-                      </View>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                        <Text style={styles.shopCardActionBtnText}>Order Now</Text>
-                        <ArrowRight size={11} color="#dc2626" />
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
+          {shopsQuery.isLoading && localShops.length === 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
+              {[0, 1, 2].map((idx) => (
+                <View
+                  key={idx}
+                  style={[styles.localShopCard, { backgroundColor: "#f1f5f9", height: 170 }]}
+                />
               ))}
-          </ScrollView>
+            </ScrollView>
+          ) : shopsQuery.isError && localShops.length === 0 ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 14, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+              <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>
+                Could not load local shops.
+              </Text>
+              <TouchableOpacity
+                onPress={() => void shopsQuery.refetch()}
+                style={{ backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10 }}
+              >
+                <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : localShops.filter((shop: any) => selectedShopFilter === "ALL" || shop.category === selectedShopFilter).length === 0 ? (
+            <View style={{ backgroundColor: "#f8fafc", borderRadius: 14, padding: 16, alignItems: "center", marginTop: 8, borderWidth: 1, borderColor: "#e2e8f0" }}>
+              <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>
+                No approved shops live in this category yet.
+              </Text>
+            </View>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
+              {localShops
+                .filter((shop: any) => selectedShopFilter === "ALL" || shop.category === selectedShopFilter)
+                .map((shop: any) => (
+                  <TouchableOpacity
+                    key={shop.shopId || shop._id}
+                    style={styles.localShopCard}
+                    activeOpacity={0.88}
+                    onPress={() => router.push(`/(customer)/shop/${shop.shopId}` as any)}
+                  >
+                    <View style={styles.shopCoverContainer}>
+                      <SafeImage uri={shop.coverImageUrl || shop.logoUrl} style={styles.shopLogoThumbnail} resizeMode="cover" />
+                      <View style={styles.zomatoRatingBadge}>
+                        <Text style={styles.zomatoRatingText}>{shop.rating || 4.8} ★</Text>
+                      </View>
+                    </View>
+                    <View style={styles.shopCardContent}>
+                      <Text style={styles.shopCardName} numberOfLines={1}>{shop.name}</Text>
+                      <Text style={styles.zomatoCuisineText} numberOfLines={1}>
+                        {shop.subCategories?.slice(0, 2).join(", ") || String(shop.category || "Store").replace("_", " ")} • {shop.address?.city || "Local"}
+                      </Text>
+                      <View style={styles.shopCardMetaRow}>
+                        <View style={styles.zomatoTimePill}>
+                          <Clock size={11} color="#16a34a" />
+                          <Text style={styles.zomatoTimeText}>{shop.deliverySettings?.estimatedPrepMins || 20} mins</Text>
+                        </View>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                          <Text style={styles.shopCardActionBtnText}>Order Now</Text>
+                          <ArrowRight size={11} color="#dc2626" />
+                        </View>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+            </ScrollView>
+          )}
         </View>
+        )}
 
         {/* Sponsored Ads (Middle Slot - Admin Controlled) */}
         <SponsoredAdsBanner
@@ -1401,6 +1520,7 @@ export default function CustomerHomeScreen() {
         />
 
         {/* 5. Popular Services (2-Column Vertical Up/Down Grid - Dynamic Live Data) */}
+        {activeHomeMode !== "DELIVERY" && (
         <View style={styles.popularServicesSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Popular Services</Text>
@@ -1409,70 +1529,86 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.popularServicesGrid}>
-            {categories.slice(0, 6).map((cat) => {
-              const matchedLive = filterLiveServicesByCategory(liveServices, cat.name);
-              const livePrices = matchedLive.map((s) => Number(s.price) || 0).filter((p) => p > 0);
-              const basePrice = livePrices.length > 0 ? Math.min(...livePrices) : (cat.subcategories?.[0]?.basePrice || 399);
-              const normSlug = (cat.slug || cat.id || cat.name || "").toLowerCase();
-              const isValidImg = (uri?: string) => !!uri && (uri.startsWith("http") || uri.startsWith("data:image"));
-              let imgUri = isValidImg(cat.imageUrl)
-                ? cat.imageUrl
-                : isValidImg(matchedLive[0]?.imageUrl)
-                ? matchedLive[0].imageUrl
-                : "";
-              if (!imgUri) {
-                if (normSlug.includes("ac") || normSlug.includes("air") || normSlug.includes("wind") || normSlug.includes("cool")) {
-                  imgUri = "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80";
-                } else if (normSlug.includes("elec") || normSlug.includes("zap") || normSlug.includes("wiring")) {
-                  imgUri = "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80";
-                } else if (normSlug.includes("plumb") || normSlug.includes("water") || normSlug.includes("pipe") || normSlug.includes("tap")) {
-                  imgUri = "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80";
-                } else if (normSlug.includes("salon") || normSlug.includes("parlour") || normSlug.includes("beauty") || normSlug.includes("spa")) {
-                  imgUri = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=600&q=80";
-                } else if (normSlug.includes("clean") || normSlug.includes("sanit") || normSlug.includes("maid")) {
-                  imgUri = "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80";
-                } else if (normSlug.includes("carpenter") || normSlug.includes("wood") || normSlug.includes("furniture")) {
-                  imgUri = "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80";
-                } else if (normSlug.includes("mobile") || normSlug.includes("phone")) {
-                  imgUri = "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600&q=80";
-                } else {
-                  imgUri = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80";
-                }
-              }
+          {(categoriesQuery.isLoading || servicesQuery.isLoading) && categories.length === 0 ? (
+            <View style={styles.popularServicesGrid}>
+              {[0, 1, 2, 3].map((k) => (
+                <View
+                  key={k}
+                  style={[styles.popularServiceCard, { backgroundColor: "#f1f5f9", height: 195 }]}
+                />
+              ))}
+            </View>
+          ) : (categoriesQuery.isError || servicesQuery.isError) && categories.length === 0 ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 14, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>
+                Could not load services.
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  void categoriesQuery.refetch();
+                  void servicesQuery.refetch();
+                }}
+                style={{ backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10 }}
+              >
+                <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : categories.length === 0 ? (
+            <View style={{ backgroundColor: "#f8fafc", borderRadius: 14, padding: 18, alignItems: "center", borderWidth: 1, borderColor: "#e2e8f0" }}>
+              <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>
+                No services published yet. Add categories in Admin to show them here.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.popularServicesGrid}>
+              {categories.slice(0, 6).map((cat) => {
+                const matchedLive = filterLiveServicesByCategory(liveServices, cat.name);
+                const livePrices = matchedLive.map((s) => Number(s.price) || 0).filter((p) => p > 0);
+                const basePrice = livePrices.length > 0 ? Math.min(...livePrices) : (cat.subcategories?.[0]?.basePrice || 0);
+                const isValidImg = (uri?: string) => !!uri && (uri.startsWith("http") || uri.startsWith("data:image"));
+                const imgUri = isValidImg(cat.imageUrl)
+                  ? cat.imageUrl
+                  : isValidImg(matchedLive[0]?.imageUrl)
+                  ? matchedLive[0].imageUrl
+                  : "";
 
-              const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Beauty Parlour" : cat.name;
+                const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Beauty Parlour" : cat.name;
 
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  onPress={() => handleCategoryPress(cat)}
-                  activeOpacity={0.9}
-                  style={styles.popularServiceCard}
-                >
-                  <SafeImage uri={imgUri} style={styles.popularServiceImg} resizeMode="cover" />
-                  <View style={styles.popularServiceContent}>
-                    <Text style={styles.popularServiceName} numberOfLines={1}>
-                      {serviceDisplayName}
-                    </Text>
-                    <View style={styles.ratingRow}>
-                      <Star size={12} color="#f59e0b" fill="#f59e0b" />
-                      <Text style={styles.ratingText}>4.9 Rating</Text>
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    onPress={() => handleCategoryPress(cat)}
+                    activeOpacity={0.9}
+                    style={styles.popularServiceCard}
+                  >
+                    <SafeImage uri={imgUri} style={styles.popularServiceImg} resizeMode="cover" />
+                    <View style={styles.popularServiceContent}>
+                      <Text style={styles.popularServiceName} numberOfLines={1}>
+                        {serviceDisplayName}
+                      </Text>
+                      <View style={styles.ratingRow}>
+                        <Star size={12} color="#f59e0b" fill="#f59e0b" />
+                        <Text style={styles.ratingText}>4.9 Rating</Text>
+                      </View>
+
+                      <Text style={styles.popularPriceText}>
+                        {basePrice > 0 ? `Starting ₹${basePrice}` : "View Options"}
+                      </Text>
+
+                      <View style={styles.bookNowBtn}>
+                        <Text style={styles.bookNowBtnText}>Book Now</Text>
+                      </View>
                     </View>
-
-                    <Text style={styles.popularPriceText}>Starting ₹{basePrice}</Text>
-
-                    <View style={styles.bookNowBtn}>
-                      <Text style={styles.bookNowBtnText}>Book Now</Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
         </View>
+        )}
 
         {/* 6. Top Deals (2-Column Vertical Grid with Real Product Photos & Add button) */}
+        {activeHomeMode !== "SERVICES" && (
         <View style={styles.topDealsSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Top Deals</Text>
@@ -1481,49 +1617,77 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.topDealsGrid}>
-            {topDeals.map((deal) => (
+          {productsQuery.isLoading && topDeals.length === 0 ? (
+            <View style={styles.topDealsGrid}>
+              {[0, 1, 2, 3].map((k) => (
+                <View
+                  key={k}
+                  style={[styles.topDealGridCard, { backgroundColor: "#f1f5f9", height: 210 }]}
+                />
+              ))}
+            </View>
+          ) : productsQuery.isError && topDeals.length === 0 ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 14, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>
+                Could not load store products.
+              </Text>
               <TouchableOpacity
-                key={deal.id}
-                style={styles.topDealGridCard}
-                activeOpacity={0.9}
-                onPress={() => router.push(`/product/${deal.id}` as any)}
+                onPress={() => void productsQuery.refetch()}
+                style={{ backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10 }}
               >
-                <SafeImage uri={deal.imageUrl} style={styles.topDealGridImg} resizeMode="cover" />
-                {deal.discountPercentage > 0 && (
-                  <View style={styles.dealDiscountBadge}>
-                    <Text style={styles.dealDiscountText}>{deal.discountPercentage}% OFF</Text>
-                  </View>
-                )}
-
-                <View style={styles.topDealContent}>
-                  <Text style={styles.topDealName} numberOfLines={1}>
-                    {deal.name}
-                  </Text>
-                  {deal.originalPrice > deal.price ? (
-                    <Text style={styles.dealOriginalPrice}>₹{deal.originalPrice}</Text>
-                  ) : null}
-
-                  <View style={styles.topDealBottomRow}>
-                    <Text style={styles.dealFinalPrice}>₹{deal.price}</Text>
-                    <TouchableOpacity
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        router.push(`/product/${deal.id}` as any);
-                      }}
-                      style={styles.dealAddBtn}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={styles.dealAddBtnText}>View</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
+                <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
               </TouchableOpacity>
-            ))}
-          </View>
+            </View>
+          ) : topDeals.length === 0 ? (
+            <View style={{ backgroundColor: "#f8fafc", borderRadius: 14, padding: 18, alignItems: "center", borderWidth: 1, borderColor: "#e2e8f0" }}>
+              <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>
+                No store products live yet.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.topDealsGrid}>
+              {topDeals.map((deal) => (
+                <TouchableOpacity
+                  key={deal.id}
+                  style={styles.topDealGridCard}
+                  activeOpacity={0.9}
+                  onPress={() => router.push(`/product/${deal.id}` as any)}
+                >
+                  <SafeImage uri={deal.imageUrl} style={styles.topDealGridImg} resizeMode="cover" />
+                  {deal.discountPercentage > 0 && (
+                    <View style={styles.dealDiscountBadge}>
+                      <Text style={styles.dealDiscountText}>{deal.discountPercentage}% OFF</Text>
+                    </View>
+                  )}
+
+                  <View style={styles.topDealContent}>
+                    <Text style={styles.topDealName} numberOfLines={1}>
+                      {deal.name}
+                    </Text>
+                    {deal.originalPrice > deal.price ? (
+                      <Text style={styles.dealOriginalPrice}>₹{deal.originalPrice}</Text>
+                    ) : null}
+
+                    <View style={styles.topDealBottomRow}>
+                      <Text style={styles.dealFinalPrice}>₹{deal.price}</Text>
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          router.push(`/product/${deal.id}` as any);
+                        }}
+                        style={styles.dealAddBtn}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.dealAddBtnText}>View</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
-
-
+        )}
 
         {/* Sponsored Ads (Bottom Slot - Admin Controlled) */}
         <SponsoredAdsBanner
@@ -1536,6 +1700,8 @@ export default function CustomerHomeScreen() {
             });
           }}
         />
+        </>
+        )}
 
         {/* Inisha AI Assistant Floating Box */}
         <TouchableOpacity
@@ -1734,6 +1900,16 @@ export default function CustomerHomeScreen() {
         onSelectLocation={(loc) => {
           setLiveLocation(loc);
           if (loc.city) setSelectedCity(loc.city);
+          void verifyServiceability({
+            lat: loc.latitude,
+            lng: loc.longitude,
+            pincode: loc.postalCode,
+            state: loc.state,
+            district: loc.district,
+            block: loc.block,
+            city: loc.city,
+            wardNumber: loc.wardNumber,
+          });
           if (loc.formattedAddress) {
             const AsyncStorage = require("@react-native-async-storage/async-storage").default;
             AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});
@@ -1786,13 +1962,15 @@ export default function CustomerHomeScreen() {
         booking={activeBooking}
       />
 
-      <RatingReviewModal
-        visible={isRatingOpen}
-        onClose={() => setIsRatingOpen(false)}
-        bookingId={activeBooking?.id || "bk_demo"}
-        providerName={activeBooking?.providerName || "Verified Technician"}
-        onSubmit={() => {}}
-      />
+      {activeBooking?.id ? (
+        <RatingReviewModal
+          visible={isRatingOpen}
+          onClose={() => setIsRatingOpen(false)}
+          bookingId={activeBooking.id}
+          providerName={activeBooking.providerName || "Verified Technician"}
+          onSubmit={() => {}}
+        />
+      ) : null}
 
       <LanguageCitySelectorModal
         visible={isLangCityOpen}
@@ -1824,6 +2002,16 @@ export default function CustomerHomeScreen() {
         onClose={() => setIsAllServicesOpen(false)}
         categories={categories}
         liveServices={liveServices}
+        loading={categoriesQuery.isLoading || servicesQuery.isLoading}
+        error={
+          categoriesQuery.isError || servicesQuery.isError
+            ? "Could not load city services. Please retry."
+            : null
+        }
+        onRetry={() => {
+          void categoriesQuery.refetch();
+          void servicesQuery.refetch();
+        }}
         initialQuery={searchQuery}
         onSelectService={(cat, sub) => {
           setSelectedCategory(cat);
@@ -1869,6 +2057,9 @@ export default function CustomerHomeScreen() {
           initialCategory={drillDownService.category}
           initialSubCategory={drillDownService.subCategory}
           liveServices={liveServices}
+          loading={servicesQuery.isLoading}
+          error={servicesQuery.isError ? "Could not load services. Please retry." : null}
+          onRetry={() => void servicesQuery.refetch()}
           onBookService={(svc) => {
             setDrillDownService(null);
             const matchedCat = categories.find(
@@ -1952,6 +2143,165 @@ const styles = StyleSheet.create({
   screenContainer: {
     flex: 1,
     backgroundColor: "#f8fafc",
+  },
+  heroHeader: {
+    backgroundColor: "#0b532f",
+    marginHorizontal: -18,
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    marginBottom: 10,
+  },
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+    gap: 8,
+  },
+  heroLocationBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  heroBrandLogo: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+  },
+  heroDeliverLabel: {
+    fontSize: 9,
+    fontWeight: "800",
+    color: "#a7f3d0",
+    letterSpacing: 0.6,
+  },
+  heroCityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 1,
+  },
+  heroCityText: {
+    fontSize: 14,
+    fontWeight: "900",
+    color: "#ffffff",
+    flexShrink: 1,
+  },
+  heroActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  heroWalletBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
+  heroWalletText: {
+    fontSize: 12,
+    fontWeight: "900",
+    color: "#ffffff",
+  },
+  heroIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroModeBar: {
+    flexDirection: "row",
+    backgroundColor: "#083d22",
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 10,
+    gap: 4,
+  },
+  heroModeTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroModeTabActive: {
+    backgroundColor: "#ffffff",
+  },
+  heroModeTabText: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#cbd5e1",
+    letterSpacing: 0.4,
+  },
+  heroModeTabTextActive: {
+    color: "#0b532f",
+  },
+  heroSearchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#14663c",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  heroSearchInput: {
+    flex: 1,
+    marginLeft: 8,
+    fontSize: 13,
+    color: "#ffffff",
+    fontWeight: "600",
+    paddingVertical: 0,
+  },
+  heroSuggestionChip: {
+    backgroundColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.15)",
+  },
+  heroSuggestionText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#ecfdf5",
+  },
+  heroServiceablePill: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(6, 78, 59, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(134, 239, 172, 0.35)",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 6,
+  },
+  heroServiceableText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#dcfce7",
+  },
+  heroServiceableAction: {
+    fontSize: 11,
+    fontWeight: "900",
+    color: "#86efac",
   },
   scrollView: {
     flex: 1,

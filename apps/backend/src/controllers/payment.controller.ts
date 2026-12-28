@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { Request, Response } from "express";
 import { Booking } from "../models/Booking";
 import { User } from "../models/User";
@@ -5,6 +6,8 @@ import { Transaction } from "../models/Transaction";
 import { AdminSettings } from "../models/AdminSettings";
 import { ProviderProfile } from "../models/ProviderProfile";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { dispatchNotification } from "../services/notification.service";
+import { buildExactPhoneVariants, normalizePhoneLast10 } from "../utils/bookingLifecycle";
 
 const isBookingOwnerOrAdmin = (req: AuthenticatedRequest, booking: any): boolean => {
   if (req.user?.role === "ADMIN") return true;
@@ -314,11 +317,56 @@ export const verifyTransactionAndSettle = async (req: Request, res: Response) =>
       });
     }
 
+    if (transaction.status === "VERIFIED") {
+      return res.status(200).json({
+        success: true,
+        alreadyVerified: true,
+        message: "Transaction was already verified.",
+        transaction,
+      });
+    }
+
     transaction.status = "VERIFIED";
     transaction.verifiedAt = new Date();
     transaction.verifiedBy = "Admin";
     if (notes) transaction.notes = notes;
     await transaction.save();
+
+    const isWalletTopUp = String(transaction.bookingId || "").startsWith("WALLET_TOPUP_");
+    if (isWalletTopUp && transaction.customerId) {
+      const custFilter = mongoose.Types.ObjectId.isValid(transaction.customerId)
+        ? { _id: transaction.customerId }
+        : { phoneNumber: transaction.customerPhone };
+      const updatedUser = await User.findOneAndUpdate(
+        custFilter,
+        { $inc: { walletBalance: Number(transaction.amount || 0) } },
+        { new: true }
+      ).catch(() => null);
+
+      const io = req.app.get("io");
+      if (io && updatedUser) {
+        const cleanPhone = normalizePhoneLast10(updatedUser.phoneNumber || "");
+        io.to(`user:${updatedUser._id.toString()}`).emit("wallet:updated", {
+          walletBalance: updatedUser.walletBalance,
+          creditedAmount: Number(transaction.amount || 0),
+          transactionId: transaction.transactionId,
+        });
+        if (cleanPhone) {
+          io.to(`user:${cleanPhone}`).emit("wallet:updated", {
+            walletBalance: updatedUser.walletBalance,
+            creditedAmount: Number(transaction.amount || 0),
+            transactionId: transaction.transactionId,
+          });
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: `Wallet top-up verified. Customer wallet credited ₹${transaction.amount}.`,
+        transaction,
+        walletBalance: updatedUser?.walletBalance,
+      });
+    }
 
     // Update associated booking paymentStatus (without bypassing service lifecycle state)
     if (transaction.bookingId) {
@@ -361,33 +409,185 @@ export const verifyTransactionAndSettle = async (req: Request, res: Response) =>
 };
 
 /**
- * 6. Recharge user Wallet balances
+ * 5b. Customer Submits 12-Digit UTR for Wallet Top-Up (Pending Admin Verification — zero direct credit)
+ * POST /api/payment/wallet/request-topup
+ */
+export const requestWalletTopUp = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rawUserId = String(req.user?.id || req.user?.userId || "");
+    const numAmount = Number(req.body?.amount);
+    const cleanUtr = String(req.body?.utrNumber || "").trim().replace(/\D/g, "");
+
+    if (!rawUserId) {
+      return res.status(401).json({ success: false, message: "Authentication required." });
+    }
+    if (!Number.isFinite(numAmount) || numAmount < 10 || numAmount > 50000) {
+      return res.status(400).json({ success: false, message: "Top-up amount must be between ₹10 and ₹50,000." });
+    }
+    if (cleanUtr.length !== 12) {
+      return res.status(400).json({ success: false, message: "Valid 12-digit numeric UTR is required." });
+    }
+
+    let user: any = null;
+    if (mongoose.Types.ObjectId.isValid(rawUserId)) {
+      user = await User.findById(rawUserId).catch(() => null);
+    }
+    if (!user && req.user?.phoneNumber) {
+      const variants = buildExactPhoneVariants(req.user.phoneNumber);
+      if (variants.length > 0) {
+        user = await User.findOne({ phoneNumber: { $in: variants } }).catch(() => null);
+      }
+    }
+    if (!user) {
+      return res.status(404).json({ success: false, message: "Customer account not found." });
+    }
+
+    const dupUtr = await Transaction.findOne({ utrNumber: cleanUtr }).lean().catch(() => null);
+    if (dupUtr) {
+      return res.status(409).json({
+        success: false,
+        message: "This UTR number has already been submitted.",
+      });
+    }
+
+    const settings = await AdminSettings.findOne().lean().catch(() => null);
+    const upiId = settings?.companyUpiId || DEFAULT_UPI_ID;
+    const merchantName = settings?.merchantName || DEFAULT_MERCHANT_NAME;
+    const transactionId = `txn_w_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+    const topupRef = `WALLET_TOPUP_${user._id.toString()}_${Date.now()}`;
+
+    const transaction = await Transaction.create({
+      transactionId,
+      bookingId: topupRef,
+      customerId: user._id.toString(),
+      customerName: user.name || "Customer",
+      customerPhone: user.phoneNumber || "",
+      providerId: "",
+      providerName: "",
+      amount: numAmount,
+      upiId,
+      merchantName,
+      utrNumber: cleanUtr,
+      status: "PENDING",
+      paymentMethod: "UPI",
+      commissionRate: 0,
+      commissionAmount: 0,
+      providerPayout: 0,
+      notes: `Customer wallet top-up request ₹${numAmount} via UTR ${cleanUtr}. Pending Admin verification.`,
+    });
+
+    await dispatchNotification({
+      io: req.app.get("io"),
+      kind: "SYSTEM",
+      recipientRole: "ADMIN",
+      recipientId: "admin",
+      type: "SYSTEM",
+      title: "Wallet Top-Up Verification Needed",
+      message: `${user.name || "Customer"} submitted ₹${numAmount} wallet top-up UTR ${cleanUtr}. Verify in UPI Ledger before credit.`,
+      referenceId: transactionId,
+      entityId: transaction._id.toString(),
+      link: `/payments?search=${encodeURIComponent(cleanUtr)}`,
+      customerName: user.name || "Customer",
+      customerPhone: user.phoneNumber || "",
+      amount: numAmount,
+      socketEvent: "admin:notification",
+      socketPayload: { transactionId, utrNumber: cleanUtr, amount: numAmount },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: `Top-up request of ₹${numAmount} submitted for Admin verification. Wallet will credit once UTR ${cleanUtr} is verified.`,
+      status: "PENDING_VERIFICATION",
+      transaction,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to submit wallet top-up request." });
+  }
+};
+
+/**
+ * 5c. Fetch Authenticated Customer's Live Wallet Balance & Real Transactions
+ * GET /api/payment/wallet/transactions
+ */
+export const getMyWalletTransactions = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rawUserId = String(req.user?.id || req.user?.userId || "");
+    if (!rawUserId) {
+      return res.status(401).json({ success: false, message: "Authentication required." });
+    }
+
+    let user: any = null;
+    if (mongoose.Types.ObjectId.isValid(rawUserId)) {
+      user = await User.findById(rawUserId).select("walletBalance phoneNumber name").lean().catch(() => null);
+    }
+    if (!user && req.user?.phoneNumber) {
+      const variants = buildExactPhoneVariants(req.user.phoneNumber);
+      if (variants.length > 0) {
+        user = await User.findOne({ phoneNumber: { $in: variants } }).select("walletBalance phoneNumber name").lean().catch(() => null);
+      }
+    }
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User account not found." });
+    }
+
+    const txConditions: any[] = [{ customerId: user._id.toString() }];
+    if (user.phoneNumber) {
+      txConditions.push({ customerPhone: user.phoneNumber });
+    }
+    const transactions = await Transaction.find({ $or: txConditions })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      walletBalance: Number(user.walletBalance || 0),
+      transactions: transactions.map((t: any) => ({
+        id: t.transactionId || t._id?.toString(),
+        title: String(t.bookingId || "").startsWith("WALLET_TOPUP_")
+          ? "Wallet Top-Up Request (UPI)"
+          : `Payment for ${t.bookingId}`,
+        subtitle: `UTR: ${t.utrNumber || "N/A"} • ${t.status === "VERIFIED" ? "Verified & Settled" : t.status}`,
+        amount: Number(t.amount || 0),
+        type: String(t.bookingId || "").startsWith("WALLET_TOPUP_") ? "CREDIT" : "DEBIT",
+        status: t.status || "PENDING",
+        date: t.createdAt,
+      })),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to load wallet ledger." });
+  }
+};
+
+/**
+ * 6. Admin Recharge user Wallet balances
  * POST /api/payment/wallet/recharge
  */
 export const walletRecharge = async (req: Request, res: Response) => {
   const { userId, amount } = req.body;
+  const numAmount = Number(amount);
 
-  if (!userId || amount <= 0) {
-    return res.status(400).json({ error: "Invalid user or amount specified." });
+  if (!userId || !Number.isFinite(numAmount) || numAmount <= 0) {
+    return res.status(400).json({ success: false, error: "Invalid user or positive amount specified." });
   }
 
   try {
-    const user = await User.findById(userId);
+    const user = await User.findByIdAndUpdate(
+      userId,
+      { $inc: { walletBalance: numAmount } },
+      { new: true }
+    );
     if (!user) {
-      return res.status(404).json({ error: "User profile not found." });
+      return res.status(404).json({ success: false, error: "User profile not found." });
     }
-
-    const currentBalance = user.walletBalance || 0;
-    user.walletBalance = currentBalance + amount;
-    await user.save();
 
     return res.status(200).json({
       success: true,
       balance: user.walletBalance,
-      message: `Successfully topped up ₹${amount} in your wallet.`,
+      message: `Successfully topped up ₹${numAmount} in wallet.`,
     });
   } catch (error) {
-    return res.status(500).json({ error: "Wallet recharge process failed." });
+    return res.status(500).json({ success: false, error: "Wallet recharge process failed." });
   }
 };
 
@@ -396,20 +596,20 @@ export const walletRecharge = async (req: Request, res: Response) => {
  * POST /api/payment/wallet/deduct
  */
 export const walletDeduct = async (req: AuthenticatedRequest, res: Response) => {
-  const { userId, bookingId, amount } = req.body;
+  const { userId, bookingId } = req.body;
   const callerId = String(req.user?.id || req.user?.userId || "");
   if (req.user?.role !== "ADMIN" && (!callerId || callerId !== String(userId || ""))) {
     return res.status(403).json({ success: false, error: "Forbidden: cannot deduct from another user's wallet." });
   }
 
-  if (!userId || !bookingId || Number(amount) <= 0) {
-    return res.status(400).json({ error: "Invalid payment parameters." });
+  if (!userId || !bookingId) {
+    return res.status(400).json({ success: false, error: "userId and bookingId are required." });
   }
 
   try {
     const user = await User.findById(userId);
     if (!user) {
-      return res.status(404).json({ error: "User account not found." });
+      return res.status(404).json({ success: false, error: "User account not found." });
     }
 
     const bQuery = String(bookingId).match(/^[0-9a-fA-F]{24}$/)
@@ -417,13 +617,16 @@ export const walletDeduct = async (req: AuthenticatedRequest, res: Response) => 
       : { bookingId };
     const booking = await Booking.findOne(bQuery);
     if (!booking) {
-      return res.status(404).json({ error: "Booking not found." });
+      return res.status(404).json({ success: false, error: "Booking not found." });
     }
     if (!isBookingOwnerOrAdmin(req, booking)) {
-      return res.status(403).json({ error: "Forbidden: cannot pay for another user's booking." });
+      return res.status(403).json({ success: false, error: "Forbidden: cannot pay for another user's booking." });
     }
 
-    const serverAmount = booking.pricing?.finalAmount || Number(amount);
+    const serverAmount = Number(booking.pricing?.finalAmount);
+    if (!Number.isFinite(serverAmount) || serverAmount <= 0) {
+      return res.status(400).json({ success: false, error: "Booking does not have a valid server-verified payable amount." });
+    }
     const currentBalance = user.walletBalance || 0;
     if (currentBalance < serverAmount) {
       return res.status(400).json({ error: "Insufficient wallet balance." });

@@ -187,16 +187,21 @@ export default function CartScreen() {
   useEffect(() => {
     if (items.length === 0) {
       setServerQuote(null);
+      setCheckoutError("");
       return;
     }
     let cancelled = false;
-    const shopId = useCartStore.getState().currentShopId || (items[0]?.product as any)?.shopId || "inisha_official";
+    const shopId = useCartStore.getState().currentShopId || (items[0]?.product as any)?.shopId;
+    if (!shopId) {
+      setServerQuote(null);
+      setCheckoutError("Store information missing for items in cart. Please clear cart and re-add from a store.");
+      return;
+    }
     apiClient
       .post("/orders/quote", {
         shopId,
         items: items.map((i) => ({
           productId: i.product.id,
-          price: i.product.price,
           quantity: i.quantity,
           variant: i.selectedVariant || (i.product as any)?.selectedVariant || undefined,
         })),
@@ -206,9 +211,15 @@ export default function CartScreen() {
       .then((res) => {
         if (!cancelled && res.data?.success && res.data.pricing) {
           setServerQuote(res.data.pricing);
+          setCheckoutError("");
         }
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        if (!cancelled) {
+          setServerQuote(null);
+          setCheckoutError(err?.response?.data?.message || "Unable to fetch live pricing from server. Please retry.");
+        }
+      });
     return () => {
       cancelled = true;
     };

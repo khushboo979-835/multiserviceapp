@@ -28,12 +28,12 @@ import {
   Sparkles,
 } from "lucide-react-native";
 import SafeImage from "../common/SafeImage";
-import { MOCK_BRANDS } from "../../constants/mockData";
 import { MOBILE_REPAIR_CATALOG } from "../../constants/servicesCatalogData";
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
 import { LocationService } from "../../services/location.service";
+import { MobileBrand } from "../../types";
 
 interface BrandRepairModalProps {
   visible: boolean;
@@ -51,7 +51,9 @@ export default function BrandRepairModal({
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
 
-  const [brands, setBrands] = useState(MOCK_BRANDS);
+  const [brands, setBrands] = useState<MobileBrand[]>([]);
+  const [brandsLoading, setBrandsLoading] = useState<boolean>(false);
+  const [brandsError, setBrandsError] = useState<string>("");
   const [selectedBrandName, setSelectedBrandName] = useState<string>("Apple");
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
@@ -62,32 +64,44 @@ export default function BrandRepairModal({
   const [scheduledTime, setScheduledTime] = useState<string>("Within 60 Minutes");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Fetch dynamic brand repairs from backend if available
+  const loadMobileBrands = async () => {
+    setBrandsLoading(true);
+    setBrandsError("");
+    try {
+      const res = await apiClient.get("/mobile-repairs", { timeout: 10000 });
+      const raw = res.data?.repairs;
+      if (!res.data?.success || !Array.isArray(raw)) {
+        throw new Error(res.data?.message || "Failed to load mobile repair catalog.");
+      }
+      const normalized = raw.map((r: any) => ({
+        id: r.brandId || r.id || r._id || `brand_${String(r.brandName || r.name || "").toLowerCase()}`,
+        name: r.brandName || r.name || "Brand",
+        logoUrl: r.logoUrl || "",
+        models: Array.isArray(r.models) ? r.models : [],
+        repairs: Array.isArray(r.repairs)
+          ? r.repairs.map((rp: any) => ({
+              name: rp.name || "Standard Inspection",
+              price: Number(rp.price || 0),
+              description: rp.description || "",
+            }))
+          : [],
+      }));
+      setBrands(normalized);
+      if (normalized.length === 0) {
+        setBrandsError("No mobile repair brands configured yet.");
+      }
+    } catch (err: any) {
+      setBrands([]);
+      setBrandsError(err?.response?.data?.message || err?.message || "Could not load repair brands. Please retry.");
+    } finally {
+      setBrandsLoading(false);
+    }
+  };
+
+  // Fetch dynamic brand repairs strictly from backend (no MOCK_BRANDS fallback)
   useEffect(() => {
     if (visible) {
-      apiClient
-        .get("/mobile-repairs", { timeout: 6000 })
-        .then((res) => {
-          if (res.data?.success && Array.isArray(res.data.repairs) && res.data.repairs.length > 0) {
-            const normalized = res.data.repairs.map((r: any) => ({
-              id: r.brandId || r.id || r._id || `brand_${String(r.brandName || r.name || "").toLowerCase()}`,
-              name: r.brandName || r.name || "Brand",
-              logoUrl: r.logoUrl || "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=300&q=80",
-              models: Array.isArray(r.models) ? r.models : [],
-              repairs: Array.isArray(r.repairs)
-                ? r.repairs.map((rp: any) => ({
-                    name: rp.name || "Standard Inspection",
-                    price: typeof rp.price === "number" ? rp.price : 499,
-                    description: rp.description || "",
-                  }))
-                : [],
-            }));
-            setBrands(normalized);
-          }
-        })
-        .catch(() => {
-          // Fallback to MOCK_BRANDS on network failure
-        });
+      void loadMobileBrands();
     }
   }, [visible]);
 
@@ -181,9 +195,9 @@ export default function BrandRepairModal({
   };
 
   // Calculate dynamic total price
-  const repairsTotal = (activeBrand?.repairs || [])
-    .filter((r) => selectedIssues.includes(r.name))
-    .reduce((sum, r) => sum + r.price, 0);
+    const repairsTotal = (activeBrand?.repairs || [])
+    .filter((r: any) => selectedIssues.includes(r.name))
+    .reduce((sum: number, r: any) => sum + Number(r.price || 0), 0);
 
   // If no common repair issue checked but custom problem typed, standard inspection fee ₹499
   const totalAmount = repairsTotal > 0 ? repairsTotal : customProblem.trim().length > 0 ? 499 : 499;
@@ -304,6 +318,18 @@ export default function BrandRepairModal({
           {/* Brand Horizontal Carousel */}
           <View style={styles.sectionContainer}>
             <Text style={styles.sectionHeading}>1. Select Mobile Brand</Text>
+            {brandsLoading ? (
+              <View style={{ paddingVertical: 18, alignItems: "center" }}>
+                <ActivityIndicator size="small" color="#dc2626" />
+              </View>
+            ) : brandsError ? (
+              <View style={{ backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 12, padding: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>{brandsError}</Text>
+                <TouchableOpacity onPress={() => void loadMobileBrands()} style={{ backgroundColor: "#dc2626", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}>
+                  <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.brandRow}>
               {brands.map((brand) => {
                 const isSelected = brand.name === selectedBrandName;
@@ -338,7 +364,7 @@ export default function BrandRepairModal({
               <Text style={styles.modelCountBadge}>{activeBrand?.models?.length || 0} Models</Text>
             </View>
             <View style={styles.modelsWrap}>
-              {(activeBrand?.models || []).map((modelName, idx) => {
+              {(activeBrand?.models || []).map((modelName: string, idx: number) => {
                 const isSelected = selectedModel === modelName;
                 return (
                   <TouchableOpacity
@@ -366,7 +392,7 @@ export default function BrandRepairModal({
             </View>
 
             <View style={styles.repairsGrid}>
-              {(activeBrand?.repairs || []).map((repair, idx) => {
+              {(activeBrand?.repairs || []).map((repair: any, idx: number) => {
                 const isChecked = selectedIssues.includes(repair.name);
                 return (
                   <TouchableOpacity

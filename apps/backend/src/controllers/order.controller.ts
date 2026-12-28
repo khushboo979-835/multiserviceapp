@@ -496,7 +496,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         coordinates: customerCoords,
         phone: deliveryAddress.phone,
       },
-      status: "PLACED",
+      status: "PENDING_ADMIN_APPROVAL",
       assignedPartner: null,
       deliveryInfo: {
         deliveryModel: shop.deliverySettings?.deliveryModel === "SHOP_DELIVERY" ? "SHOP_DELIVERY" : "INISHA_DELIVERY",
@@ -514,10 +514,10 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       estimatedDeliveryTime: "Waiting for shop confirmation",
       statusHistory: [
         {
-          status: "PLACED",
+          status: "PENDING_ADMIN_APPROVAL",
           timestamp: new Date(),
           by: { role: req.user?.role || "CUSTOMER", id: customerId, name: customerName },
-          note: `Order #${orderNumber} placed at ${shop.name}.`,
+          note: `Order #${orderNumber} placed at ${shop.name}. Awaiting Admin approval.`,
         },
       ],
     });
@@ -842,7 +842,7 @@ export const shopOrderResponse = async (req: AuthenticatedRequest, res: Response
         });
       }
 
-      order.status = "PLACED";
+      order.status = "PENDING_ADMIN_APPROVAL";
       order.estimatedDeliveryTime = "Shop declined — returned to Admin queue";
       order.statusHistory = order.statusHistory || [];
       order.statusHistory.push({
@@ -1915,7 +1915,7 @@ export const updateOrderTelemetry = async (req: AuthenticatedRequest, res: Respo
  */
 export const getOrderQuote = async (req: Request, res: Response) => {
   try {
-    const { shopId = "inisha_official", items, couponCode = "", isGift = false } = req.body || {};
+    const { shopId: rawShopId, items, couponCode = "", isGift = false } = req.body || {};
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(200).json({
         success: true,
@@ -1924,33 +1924,60 @@ export const getOrderQuote = async (req: Request, res: Response) => {
     }
 
     const isPlatformShopId = (id?: string | null) =>
-      !id || ["inisha_official", "inisha_retail", "default"].includes(String(id));
+      Boolean(id) && ["inisha_official", "inisha_retail", "default"].includes(String(id));
 
-    const shop = await Shop.findOne({ shopId: String(shopId) }).lean<any>().catch(() => null);
+    const firstProdId = String(items[0]?.productId || "");
+    const firstOr: any[] = firstProdId ? [{ id: firstProdId }] : [];
+    if (firstProdId && mongoose.Types.ObjectId.isValid(firstProdId)) {
+      firstOr.push({ _id: firstProdId });
+    }
+    const firstProd = firstOr.length > 0 ? await Product.findOne({ $or: firstOr }).lean<any>().catch(() => null) : null;
+    const shopId = String(rawShopId || firstProd?.shopId || "").trim();
+    if (!shopId) {
+      return res.status(400).json({ success: false, message: "shopId is required to quote order pricing." });
+    }
+
+    const shop = await Shop.findOne({ shopId }).lean<any>().catch(() => null);
+    if (!shop && !isPlatformShopId(shopId)) {
+      return res.status(404).json({ success: false, message: "Shop not found for order quote." });
+    }
+
     const freeDeliveryThreshold = shop?.deliverySettings?.freeDeliveryThreshold ?? 499;
     const baseDeliveryFee = shop?.deliverySettings?.baseDeliveryFee ?? 25;
     const shopCategory = shop?.category || "MOBILE_ELECTRONICS";
 
     let subtotal = 0;
     for (const item of items) {
-      if (!item?.productId) continue;
+      if (!item?.productId) {
+        return res.status(400).json({ success: false, message: "Each item requires a valid productId." });
+      }
       const prodOr: any[] = [{ id: String(item.productId) }];
       if (mongoose.Types.ObjectId.isValid(String(item.productId))) {
         prodOr.push({ _id: String(item.productId) });
       }
       const prod = await Product.findOne({ $or: prodOr }).lean<any>().catch(() => null);
-      if (
-        prod &&
-        (!prod.shopId ||
-          String(prod.shopId) === String(shopId) ||
-          (isPlatformShopId(prod.shopId) && isPlatformShopId(String(shopId))))
-      ) {
-        const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
-        subtotal += resolveProductUnitPrice(prod, item?.variant) * qty;
-      } else if (Number(item.price) > 0) {
-        const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
-        subtotal += Number(item.price) * qty;
+      if (!prod) {
+        return res.status(400).json({
+          success: false,
+          message: `Product '${item.productId}' not found in live catalog.`,
+        });
       }
+      if (
+        prod.shopId &&
+        String(prod.shopId) !== shopId &&
+        !(isPlatformShopId(prod.shopId) && isPlatformShopId(shopId))
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Cart quote contains items from different shops.",
+        });
+      }
+      const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+      const verifiedPrice = resolveProductUnitPrice(prod, item?.variant);
+      if (!Number.isFinite(verifiedPrice) || verifiedPrice <= 0) {
+        return res.status(400).json({ success: false, message: `Invalid catalog price for '${prod.name}'.` });
+      }
+      subtotal += verifiedPrice * qty;
     }
 
     const deliveryFee = subtotal > 0 && subtotal < freeDeliveryThreshold ? baseDeliveryFee : 0;

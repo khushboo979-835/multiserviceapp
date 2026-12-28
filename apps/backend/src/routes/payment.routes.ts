@@ -7,9 +7,11 @@ import {
   verifyTransactionAndSettle,
   walletRecharge,
   walletDeduct,
+  requestWalletTopUp,
+  getMyWalletTransactions,
   getPublicPaymentConfig,
 } from "../controllers/payment.controller";
-import { requireAuth } from "../middleware/auth.middleware";
+import { requireAuth, requireRole } from "../middleware/auth.middleware";
 import { requireAdmin } from "../middleware/adminAuth";
 
 const router = Router();
@@ -22,17 +24,21 @@ router.post("/create-intent", requireAuth, createPaymentIntent);
 router.post("/submit-utr", requireAuth, submitUtr);
 router.get("/booking/:bookingId/status", requireAuth, getBookingPaymentStatus);
 
-// Admin Ledger & Settlement Routes (Strict Admin Auth)
-router.get("/admin/transactions", requireAdmin, getAdminTransactions);
-router.patch("/admin/transactions/:id/verify", requireAdmin, verifyTransactionAndSettle);
-router.put("/admin/transactions/:id/verify", requireAdmin, verifyTransactionAndSettle);
+// Customer Wallet Read & UTR-Verified Top-Up Request (Credits ONLY after Admin UTR verification)
+router.post("/wallet/request-topup", requireAuth, requestWalletTopUp);
+router.get("/wallet/transactions", requireAuth, getMyWalletTransactions);
 
-// Legacy checkout fallback routes (Authenticated)
+// Admin Ledger & Settlement Routes (Strict Admin Auth + Role Check)
+router.get("/admin/transactions", requireAdmin, requireRole("ADMIN"), getAdminTransactions);
+router.patch("/admin/transactions/:id/verify", requireAdmin, requireRole("ADMIN"), verifyTransactionAndSettle);
+router.put("/admin/transactions/:id/verify", requireAdmin, requireRole("ADMIN"), verifyTransactionAndSettle);
+
+// Legacy checkout routes (Authenticated)
 router.post("/checkout/initiate", requireAuth, createPaymentIntent);
 router.post("/checkout/verify", requireAuth, submitUtr);
 
 // Wallet actions (Strict Auth / Admin only recharge)
-router.post("/wallet/recharge", requireAdmin, walletRecharge);
+router.post("/wallet/recharge", requireAdmin, requireRole("ADMIN"), walletRecharge);
 router.post("/wallet/deduct", requireAuth, walletDeduct);
 
 export default router;

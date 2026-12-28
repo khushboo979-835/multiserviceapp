@@ -25,7 +25,6 @@ import {
   Bell,
   RefreshCw,
 } from "lucide-react-native";
-import { MOCK_COUPONS, MOCK_CITIES } from "../../constants/mockData";
 import { FranchiseCity, Coupon, WithdrawalRequest } from "../../types";
 
 interface InAppAdminPortalModalProps {
@@ -33,10 +32,6 @@ interface InAppAdminPortalModalProps {
   onClose: () => void;
   onAddCategory?: (category: any) => void;
 }
-
-const MOCK_PENDING_KYCS: any[] = [];
-
-const MOCK_WITHDRAWALS: WithdrawalRequest[] = [];
 
 export default function InAppAdminPortalModal({
   visible,
@@ -47,10 +42,10 @@ export default function InAppAdminPortalModal({
     "OVERVIEW" | "KYC" | "WITHDRAWALS" | "CATEGORIES" | "COUPONS" | "FRANCHISE"
   >("OVERVIEW");
 
-  const [pendingKycs, setPendingKycs] = useState(MOCK_PENDING_KYCS);
-  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>(MOCK_WITHDRAWALS);
-  const [coupons, setCoupons] = useState<Coupon[]>(MOCK_COUPONS);
-  const [franchises, setFranchises] = useState<FranchiseCity[]>(MOCK_CITIES);
+  const [pendingKycs, setPendingKycs] = useState<any[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [franchises, setFranchises] = useState<FranchiseCity[]>([]);
 
   // New Category Form State
   const [newCatName, setNewCatName] = useState("");

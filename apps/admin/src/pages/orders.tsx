@@ -136,11 +136,8 @@ export default function MarketplaceOrdersPage() {
   const fetchOrders = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      // Fetch recent marketplace orders and delivery fleet
       const [res, fleetRes] = await Promise.all([
-        apiClient.get("/admin/orders").catch(() => {
-          return apiClient.get("/orders/shop/all?status=ALL").catch(() => ({ data: { success: true, orders: [] } }));
-        }),
+        apiClient.get("/admin/orders"),
         apiClient.get("/admin/delivery-partners").catch(() => ({ data: { success: true, partners: [] } })),
       ]);
 
@@ -152,6 +149,8 @@ export default function MarketplaceOrdersPage() {
           );
           if (refreshed) setSelectedOrder(refreshed);
         }
+      } else {
+        throw new Error(res.data?.message || "Failed to load orders from server.");
       }
       const partnersList = fleetRes.data?.partners || fleetRes.data?.deliveryPartners || [];
       if (Array.isArray(partnersList)) {
@@ -160,7 +159,9 @@ export default function MarketplaceOrdersPage() {
         );
       }
     } catch (err: any) {
-      console.error("Failed to fetch orders:", err);
+      if (!silent) {
+        showToastMsg(err?.response?.data?.message || err?.message || "Failed to load orders. Click Refresh to retry.", true);
+      }
     } finally {
       if (!silent) setLoading(false);
     }

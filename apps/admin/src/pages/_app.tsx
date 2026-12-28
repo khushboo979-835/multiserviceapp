@@ -429,14 +429,31 @@ export default function App({ Component, pageProps }: AppProps) {
     }
 
     if (router.pathname === "/login") {
-      if (localStorage.getItem("admin_token")) {
+      const existingToken = localStorage.getItem("admin_token");
+      if (existingToken) {
         router.replace("/dashboard");
       }
       setAuthChecked(true);
       return;
     }
 
-    if (!localStorage.getItem("admin_token")) {
+    const token = localStorage.getItem("admin_token");
+    if (!token) {
+      setAuthChecked(false);
+      router.replace("/login");
+      return;
+    }
+
+    // Reject locally corrupted or already-expired JWT before rendering authenticated views
+    try {
+      const payloadB64 = token.split(".")[1] || "";
+      const normB64 = payloadB64.replace(/-/g, "+").replace(/_/g, "/");
+      const claims = JSON.parse(atob(normB64));
+      if (Number.isFinite(claims?.exp) && claims.exp <= Math.floor(Date.now() / 1000)) {
+        throw new Error("Expired admin session");
+      }
+    } catch {
+      localStorage.removeItem("admin_token");
       setAuthChecked(false);
       router.replace("/login");
       return;

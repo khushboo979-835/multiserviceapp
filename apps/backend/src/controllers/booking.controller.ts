@@ -276,7 +276,7 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
         latitude: lat,
         longitude: lng,
       },
-      status: "PLACED",
+      status: "PENDING_ADMIN_APPROVAL",
       assignedPartner: null,
       otp: "",
       startServiceOtp: "",
@@ -294,14 +294,14 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       },
       timeline: [
         {
-          status: "PLACED",
+          status: "PENDING_ADMIN_APPROVAL",
           timestamp: new Date(),
           by: {
             role: req.user?.role || "CUSTOMER",
             id: userObjectId.toString(),
             name: resolvedCustomerName,
           },
-          note: `Service request placed for ${resolvedServiceName}.`,
+          note: `Service request placed for ${resolvedServiceName}. Awaiting Admin approval.`,
         },
       ],
       scheduledDate: String(scheduledDate).trim(),
@@ -348,7 +348,7 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       customerPhone: resolvedCustomerPhone,
       amount: newBooking.pricing?.finalAmount || 0,
       socketEvent: "booking:status-changed",
-      socketPayload: { bookingId: refId, status: "PLACED", timeline: newBooking.timeline },
+      socketPayload: { bookingId: refId, status: "PENDING_ADMIN_APPROVAL", timeline: newBooking.timeline },
     });
 
     return res.status(201).json({
@@ -513,7 +513,7 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
         latitude,
         longitude,
       },
-      status: "PLACED",
+      status: "PENDING_ADMIN_APPROVAL",
       assignedPartner: null,
       otp: "",
       startServiceOtp: "",
@@ -531,14 +531,14 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       },
       timeline: [
         {
-          status: "PLACED",
+          status: "PENDING_ADMIN_APPROVAL",
           timestamp: new Date(),
           by: {
             role: req.user?.role || "CUSTOMER",
             id: userObjectId.toString(),
             name: resolvedName,
           },
-          note: `Mobile repair request placed for ${repairTitle}.`,
+          note: `Mobile repair request placed for ${repairTitle}. Awaiting Admin approval.`,
         },
       ],
       scheduledDate: String(scheduledDate).trim(),
@@ -585,7 +585,7 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       customerPhone: newBooking.customerPhone,
       amount: newBooking.pricing?.finalAmount || 0,
       socketEvent: "booking:status-changed",
-      socketPayload: { bookingId: refId, status: "PLACED", timeline: newBooking.timeline },
+      socketPayload: { bookingId: refId, status: "PENDING_ADMIN_APPROVAL", timeline: newBooking.timeline },
     });
 
     return res.status(201).json({

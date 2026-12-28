@@ -1786,13 +1786,15 @@ export default function CustomerHomeScreen() {
         booking={activeBooking}
       />
 
-      <RatingReviewModal
-        visible={isRatingOpen}
-        onClose={() => setIsRatingOpen(false)}
-        bookingId={activeBooking?.id || "bk_demo"}
-        providerName={activeBooking?.providerName || "Verified Technician"}
-        onSubmit={() => {}}
-      />
+      {activeBooking?.id ? (
+        <RatingReviewModal
+          visible={isRatingOpen}
+          onClose={() => setIsRatingOpen(false)}
+          bookingId={activeBooking.id}
+          providerName={activeBooking.providerName || "Verified Technician"}
+          onSubmit={() => {}}
+        />
+      ) : null}
 
       <LanguageCitySelectorModal
         visible={isLangCityOpen}

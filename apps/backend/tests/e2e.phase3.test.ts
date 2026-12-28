@@ -1129,7 +1129,100 @@ async function runPhase3Tests() {
 
     console.log("  ✓ Test 13 passed (Admin Sub-Services CRUD -> Live Mobile Sync + Inline Media Proxy + Socket)");
 
-    console.log("\n[Phase3 E2E] ALL 13 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 14: Part 2 Security & Live Order/Admin Proof
+    //  - Wallet top-up requires UTR + Admin verify (no direct credit, idempotent)
+    //  - Order create -> PENDING_ADMIN_APPROVAL -> real DB Notification
+    //  - Socket event emitted ONLY to "admins" room (customer never receives it)
+    //  - Quote rejects non-catalog client-fabricated prices
+    // =========================================================================
+    const unauthRecharge = await api.post("/payment/wallet/recharge", { userId: customer._id, amount: 999 });
+    assert.ok([401, 403].includes(unauthRecharge.status), `Expected 401/403 on unauth recharge, got ${unauthRecharge.status}`);
+    const custRecharge = await api.post("/payment/wallet/recharge", { userId: customer._id, amount: 999 }, custHdr);
+    assert.ok([401, 403].includes(custRecharge.status), `Expected 401/403 on customer recharge, got ${custRecharge.status}`);
+
+    const fakeQuote = await api.post(
+      "/orders/quote",
+      { shopId: "inisha_official", items: [{ productId: "nonexistent_fake_item", price: 123, quantity: 2 }] },
+      custHdr
+    );
+    assert.equal(fakeQuote.status, 400, "Quote must reject unknown product instead of trusting client price");
+
+    const adminLiveSocket = await connectSocket(adminToken);
+    const custIsolationSocket = await connectSocket(custToken);
+    const adminNotifsReceived: any[] = [];
+    const custAdminEventsLeaked: any[] = [];
+    const adminOrderEvents: any[] = [];
+    adminLiveSocket.on("admin:notification", (p: any) => adminNotifsReceived.push(p));
+    adminLiveSocket.on("admin:order:new", (p: any) => adminOrderEvents.push(p));
+    custIsolationSocket.on("admin:notification", (p: any) => custAdminEventsLeaked.push(p));
+    custIsolationSocket.on("admin:order:new", (p: any) => custAdminEventsLeaked.push(p));
+
+    const beforeCust = await User.findById(customer._id).lean<any>();
+    const startBal = Number(beforeCust?.walletBalance || 0);
+
+    const topupReq = await api.post(
+      "/payment/wallet/request-topup",
+      { amount: 500, utrNumber: "445566778899" },
+      custHdr
+    );
+    assert.equal(topupReq.status, 201, JSON.stringify(topupReq.data));
+    assert.equal(topupReq.data.status, "PENDING_VERIFICATION");
+    const topupTxnId = topupReq.data.transaction.transactionId;
+
+    const midCust = await User.findById(customer._id).lean<any>();
+    assert.equal(Number(midCust?.walletBalance || 0), startBal, "Wallet MUST NOT credit before Admin verifies UTR");
+
+    // Customer cannot verify own top-up UTR
+    const custVerifyTopup = await api.put(`/payment/admin/transactions/${topupTxnId}/verify`, {}, custHdr);
+    assert.ok([401, 403].includes(custVerifyTopup.status));
+
+    const adminVerifyTopup = await api.put(`/payment/admin/transactions/${topupTxnId}/verify`, { notes: "Confirmed" }, adminHdr);
+    assert.equal(adminVerifyTopup.status, 200);
+    // Re-verify must be idempotent (no double credit)
+    const doubleVerifyTopup = await api.put(`/payment/admin/transactions/${topupTxnId}/verify`, {}, adminHdr);
+    assert.equal(doubleVerifyTopup.status, 200);
+
+    const afterCust = await User.findById(customer._id).lean<any>();
+    assert.equal(Number(afterCust?.walletBalance || 0), startBal + 500, "Verified top-up credits ₹500 exactly once");
+
+    // Place live order -> verify PENDING_ADMIN_APPROVAL + Notification + Admin-only socket room delivery
+    const liveOrdRes = await api.post(
+      "/orders/checkout",
+      {
+        shopId: "inisha_official",
+        items: [{ productId: "prod_air_fryer_test", quantity: 1 }],
+        deliveryAddress: {
+          street: "Station Road, Sultanganj",
+          city: "Sultanganj",
+          coordinates: [86.737, 25.241],
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(liveOrdRes.status, 201, JSON.stringify(liveOrdRes.data));
+    assert.equal(liveOrdRes.data.order.status, "PENDING_ADMIN_APPROVAL");
+    const liveOrdNum = liveOrdRes.data.order.orderNumber;
+
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(
+      adminOrderEvents.some((ev) => ev.orderNumber === liveOrdNum),
+      `Admin room must receive admin:order:new within <1s for ${liveOrdNum}`
+    );
+    assert.equal(
+      custAdminEventsLeaked.length,
+      0,
+      "Non-admin sockets MUST NEVER receive admin:order:new or admin:notification broadcasts"
+    );
+
+    const savedNotif = await Notification.findOne({ recipientRole: "ADMIN", referenceId: liveOrdNum }).lean();
+    assert.ok(savedNotif, "Notification document must be persisted in MongoDB for new order");
+
+    console.log("  ✓ Test 14 passed (Security, UTR Admin Wallet Verify, PENDING_ADMIN_APPROVAL & Admin-Only Room Isolation)");
+
+    console.log("\n[Phase3 E2E] ALL 14 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

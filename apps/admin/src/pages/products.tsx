@@ -39,6 +39,8 @@ interface ProductSpecification {
 interface ProductItem {
   id: string;
   _id?: string;
+  shopId?: string;
+  shopName?: string;
   name: string;
   category: string;
   categoryName: string;
@@ -51,6 +53,7 @@ interface ProductItem {
   imageUrl: string;
   images: string[];
   inStock: boolean;
+  isActive?: boolean;
   stock?: number;
   rating: number;
   ratingsCount?: number;
@@ -64,6 +67,15 @@ interface ProductItem {
   variants?: ProductVariant[];
   specifications?: ProductSpecification[];
   createdAt?: string;
+}
+
+interface AdminShopRef {
+  shopId: string;
+  name: string;
+  isActive?: boolean;
+  isApproved?: boolean;
+  isBlocked?: boolean;
+  kycStatus?: string;
 }
 
 const CATEGORY_OPTIONS = [
@@ -83,6 +95,7 @@ const CATEGORY_OPTIONS = [
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const [shopsList, setShopsList] = useState<AdminShopRef[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
@@ -97,15 +110,17 @@ export default function ProductsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: "",
+    shopId: "",
     category: "MOBILE_ACCESSORIES",
     categoryName: "Mobile Accessories",
     brand: "",
-    sellerName: "Inisha Retail Partner",
+    sellerName: "",
     unit: "1 Pc",
     price: 0,
     mrp: 0,
     stock: 100,
     inStock: true,
+    isActive: true,
     deliveryTimeMins: 30,
     description: "",
     offerTitle: "% Off up to ₹150",
@@ -117,16 +132,28 @@ export default function ProductsPage() {
     specifications: [] as ProductSpecification[],
   });
 
-  // Fetch products from backend
+  const shopsById = useMemo(() => {
+    const map = new Map<string, AdminShopRef>();
+    shopsList.forEach((s) => map.set(s.shopId, s));
+    return map;
+  }, [shopsList]);
+
+  // Fetch products and real shops from backend
   const fetchProducts = async () => {
     setLoading(true);
     setErrorMsg("");
     try {
-      const { data } = await apiClient.get("/ecommerce/products");
-      setProducts(Array.isArray(data) ? data : []);
+      const [prodRes, shopRes] = await Promise.all([
+        apiClient.get("/ecommerce/products"),
+        apiClient.get("/shops?activeOnly=false").catch(() => ({ data: { shops: [] } })),
+      ]);
+      setProducts(Array.isArray(prodRes.data) ? prodRes.data : []);
+      if (Array.isArray(shopRes.data?.shops)) {
+        setShopsList(shopRes.data.shops);
+      }
     } catch (err: any) {
       console.error("Failed to load products:", err);
-      setErrorMsg(err.message || "Failed to load products catalog.");
+      setErrorMsg(err?.response?.data?.message || err.message || "Failed to load products catalog.");
     } finally {
       setLoading(false);
     }
@@ -157,17 +184,20 @@ export default function ProductsPage() {
   const handleOpenCreateModal = () => {
     setEditingId(null);
     setCustomCategoryName("");
+    const firstApprovedShop = shopsList.find((s) => s.isActive && s.isApproved && s.kycStatus === "APPROVED") || shopsList[0];
     setFormData({
       name: "",
+      shopId: firstApprovedShop?.shopId || "",
       category: "MOBILE_ACCESSORIES",
       categoryName: "Mobile Accessories",
       brand: "",
-      sellerName: "Inisha Retail Partner",
+      sellerName: firstApprovedShop?.name || "",
       unit: "1 Unit",
       price: 0,
       mrp: 0,
       stock: 100,
       inStock: true,
+      isActive: true,
       deliveryTimeMins: 30,
       description: "",
       offerTitle: "% Off up to ₹150",
@@ -192,18 +222,21 @@ export default function ProductsPage() {
     const existingImages = Array.isArray(p.images) && p.images.length > 0
       ? p.images
       : p.imageUrl ? [p.imageUrl] : [];
+    const matchedShop = p.shopId && shopsById.has(p.shopId) ? p.shopId : "";
 
     setFormData({
       name: p.name || "",
+      shopId: matchedShop,
       category: knownCat ? p.category : "CUSTOM",
       categoryName: p.categoryName || p.category || "Mobile Accessories",
       brand: p.brand || "",
-      sellerName: p.sellerName || "Inisha Retail Partner",
+      sellerName: p.shopName || p.sellerName || "",
       unit: p.unit || "1 Unit",
       price: p.price || 0,
       mrp: p.mrp || p.originalPrice || p.price || 0,
       stock: p.stock !== undefined ? p.stock : 100,
       inStock: p.inStock !== false,
+      isActive: p.isActive !== false,
       deliveryTimeMins: p.deliveryTimeMins || 30,
       description: p.description || "",
       offerTitle: p.offerTitle || "% Off up to ₹150",
@@ -222,6 +255,10 @@ export default function ProductsPage() {
   // Handle Save (Create or Update)
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.shopId) {
+      alert("Please select a linked Shop / Store for this product.");
+      return;
+    }
     if (!formData.name.trim()) {
       alert("Product name is required.");
       return;
@@ -291,6 +328,21 @@ export default function ProductsPage() {
       alert(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Quick Active/Hidden Toggle
+  const handleToggleProductActive = async (product: ProductItem) => {
+    try {
+      const nextActive = product.isActive === false;
+      await apiClient.put(`/ecommerce/products/${encodeURIComponent(product.id)}`, {
+        isActive: nextActive,
+      });
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, isActive: nextActive } : p))
+      );
+    } catch (err: any) {
+      alert("Failed to toggle product visibility: " + (err?.response?.data?.message || err.message));
     }
   };
 
@@ -603,32 +655,78 @@ export default function ProductsPage() {
                           )}
                         </td>
 
-                        {/* Stock & Status Toggle */}
+                        {/* Stock, Active/Hidden & App Visibility Status */}
                         <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStock(product)}
-                              className={`px-2.5 py-1 rounded-full text-[10px] font-black transition flex items-center gap-1 ${
-                                product.inStock
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : "bg-red-50 text-red-700 border border-red-200"
-                              }`}
-                            >
-                              {product.inStock ? (
-                                <>
-                                  <CheckCircle2 size={12} /> In Stock
-                                </>
-                              ) : (
-                                <>
-                                  <XCircle size={12} /> Out of Stock
-                                </>
-                              )}
-                            </button>
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              ({product.stock ?? 100} units)
-                            </span>
-                          </div>
+                          {(() => {
+                            const linkedShop = product.shopId ? shopsById.get(product.shopId) : undefined;
+                            const isLegacyOrMissingShop =
+                              !product.shopId ||
+                              ["inisha_official", "inisha_retail", "default"].includes(product.shopId) ||
+                              !linkedShop;
+                            const hiddenReason = isLegacyOrMissingShop
+                              ? "No shop linked"
+                              : linkedShop.isBlocked
+                              ? "Shop blocked"
+                              : linkedShop.kycStatus !== "APPROVED"
+                              ? "Shop KYC not approved"
+                              : linkedShop.isApproved === false
+                              ? "Shop not approved"
+                              : !linkedShop.isActive
+                              ? "Shop hidden"
+                              : product.isActive === false
+                              ? "Hidden by Admin"
+                              : !product.inStock
+                              ? "Out of stock"
+                              : "";
+                            return (
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleProductActive(product)}
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black transition flex items-center gap-1 ${
+                                      product.isActive !== false
+                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        : "bg-slate-200 text-slate-700 border border-slate-300"
+                                    }`}
+                                  >
+                                    {product.isActive !== false ? "Active" : "Hidden"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleStock(product)}
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black transition flex items-center gap-1 ${
+                                      product.inStock
+                                        ? "bg-blue-50 text-blue-700 border border-blue-200"
+                                        : "bg-red-50 text-red-700 border border-red-200"
+                                    }`}
+                                  >
+                                    {product.inStock ? (
+                                      <>
+                                        <CheckCircle2 size={11} /> In Stock
+                                      </>
+                                    ) : (
+                                      <>
+                                        <XCircle size={11} /> Out of Stock
+                                      </>
+                                    )}
+                                  </button>
+                                  <span className="text-[10px] text-slate-400 font-mono">
+                                    ({product.stock ?? 100})
+                                  </span>
+                                </div>
+                                {hiddenReason ? (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit">
+                                    Hidden: {hiddenReason}
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 w-fit">
+                                    Live in App
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         {/* Variants Count */}
@@ -791,15 +889,33 @@ export default function ProductsPage() {
 
                   <div>
                     <label className="text-[10px] font-black text-slate-600 uppercase tracking-wider block mb-1">
-                      Seller Partner Name
+                      Linked Shop / Store *
                     </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Inisha Retail Partner"
-                      value={formData.sellerName}
-                      onChange={(e) => setFormData({ ...formData, sellerName: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-medium focus:outline-none focus:border-red-500"
-                    />
+                    <select
+                      required
+                      value={formData.shopId}
+                      onChange={(e) => {
+                        const chosen = shopsById.get(e.target.value);
+                        setFormData({
+                          ...formData,
+                          shopId: e.target.value,
+                          sellerName: chosen?.name || "",
+                        });
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-bold focus:outline-none focus:border-red-500"
+                    >
+                      <option value="">-- Select Verified Shop --</option>
+                      {shopsList.map((s) => (
+                        <option key={s.shopId} value={s.shopId}>
+                          {s.name} ({s.kycStatus === "APPROVED" && s.isActive ? "Live" : "Hidden/Unapproved"})
+                        </option>
+                      ))}
+                    </select>
+                    {!formData.shopId && editingId && (
+                      <p className="text-[10px] text-amber-700 font-semibold mt-1">
+                        No shop linked yet — select a shop to make this item live in Customer App.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

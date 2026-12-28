@@ -967,34 +967,58 @@ export default function ShopsManagementPage() {
                       </td>
 
                       <td className="py-3.5 px-3">
-                        <div className="flex flex-col gap-1">
-                          <button
-                            onClick={() => handleToggleActive(shop)}
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 w-fit whitespace-nowrap ${
-                              shop.isActive
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-slate-100 text-slate-600 border border-slate-200"
-                            }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                shop.isActive ? "bg-emerald-500" : "bg-slate-400"
-                              }`}
-                            />
-                            {shop.isActive ? "Approved" : "Disabled"}
-                          </button>
+                        {(() => {
+                          const hiddenReason = shop.isBlocked
+                            ? "Hidden: Shop blocked"
+                            : shop.kycStatus !== "APPROVED"
+                            ? "Hidden: KYC not approved"
+                            : shop.isApproved === false
+                            ? "Hidden: Not approved"
+                            : !shop.isActive
+                            ? "Hidden: Hidden by Admin"
+                            : "";
+                          return (
+                            <div className="flex flex-col gap-1">
+                              <button
+                                onClick={() => handleToggleActive(shop)}
+                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 w-fit whitespace-nowrap ${
+                                  shop.isActive
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-slate-200 text-slate-700 border border-slate-300"
+                                }`}
+                                title={shop.isActive ? "Click to hide from Customer App" : "Click to make active"}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    shop.isActive ? "bg-emerald-500" : "bg-slate-500"
+                                  }`}
+                                />
+                                {shop.isActive ? "Active" : "Hidden"}
+                              </button>
 
-                          <button
-                            onClick={() => handleToggleStoreOpen(shop)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-medium w-fit whitespace-nowrap ${
-                              shop.openingHours?.isOpen
-                                ? "text-emerald-600 bg-emerald-50"
-                                : "text-rose-600 bg-rose-50"
-                            }`}
-                          >
-                            {shop.openingHours?.isOpen ? "● Store Open" : "○ Store Closed"}
-                          </button>
-                        </div>
+                              {hiddenReason ? (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit whitespace-nowrap">
+                                  {hiddenReason}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 w-fit whitespace-nowrap">
+                                  Live in App
+                                </span>
+                              )}
+
+                              <button
+                                onClick={() => handleToggleStoreOpen(shop)}
+                                className={`px-2 py-0.5 rounded text-[10px] font-medium w-fit whitespace-nowrap ${
+                                  shop.openingHours?.isOpen
+                                    ? "text-emerald-600 bg-emerald-50"
+                                    : "text-rose-600 bg-rose-50"
+                                }`}
+                              >
+                                {shop.openingHours?.isOpen ? "● Store Open" : "○ Store Closed"}
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-3.5 px-3 text-center whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">

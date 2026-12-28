@@ -46,6 +46,7 @@ import paymentRouter from "../src/routes/payment.routes";
 import shopRouter from "../src/routes/shop.routes";
 import mediaRouter from "../src/routes/media.routes";
 import categoryRouter from "../src/routes/category.routes";
+import catalogRouter from "../src/routes/catalog.routes";
 import { clearDirectionsCacheAndLimits } from "../src/services/directions.service";
 import { initTrackingSocket } from "../src/sockets/tracking.socket";
 import { User } from "../src/models/User";
@@ -98,6 +99,7 @@ async function runPhase3Tests() {
   app.use("/api/media", mediaRouter);
   app.use("/api/categories", categoryRouter);
   app.use("/api/services", categoryRouter);
+  app.use("/api/catalog", catalogRouter);
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address() as any;
@@ -1019,11 +1021,12 @@ async function runPhase3Tests() {
     const shopDelRes = await api.delete(`/shops/shop_patna_fresh/items/${addedShopItemId}`, shopHdr);
     assert.equal(shopDelRes.status, 200);
 
-    // Custom category preservation (does not silently coerce into MOBILE_ACCESSORIES)
+    // Custom category preservation (requires valid shopId; no "inisha_official" fallback)
     const customCatRes = await api.post(
       "/ecommerce/products",
       {
         name: "Wooden Chess Board",
+        shopId: "shop_patna_fresh",
         category: "Toys & Games",
         categoryName: "Toys & Games",
         price: 599,
@@ -1032,7 +1035,7 @@ async function runPhase3Tests() {
       },
       adminHdr
     );
-    assert.equal(customCatRes.status, 201);
+    assert.equal(customCatRes.status, 201, JSON.stringify(customCatRes.data));
     assert.equal(customCatRes.data.category, "TOYS_GAMES");
     assert.equal(customCatRes.data.categoryName, "Toys & Games");
 
@@ -1222,7 +1225,144 @@ async function runPhase3Tests() {
 
     console.log("  ✓ Test 14 passed (Security, UTR Admin Wallet Verify, PENDING_ADMIN_APPROVAL & Admin-Only Room Isolation)");
 
-    console.log("\n[Phase3 E2E] ALL 14 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 15: Part 3 Catalog Visibility (/api/catalog/* strict active+approved filter)
+    // =========================================================================
+    // 1. Product create without real shopId or with "inisha_official" must be rejected 400
+    const missingShopProd = await api.post(
+      "/ecommerce/products",
+      { name: "Orphan Item", category: "GROCERY", price: 100, stock: 5 },
+      adminHdr
+    );
+    assert.equal(missingShopProd.status, 400, "Missing shopId must fail 400");
+
+    const fakeShopProd = await api.post(
+      "/ecommerce/products",
+      { name: "Fake Official Item", shopId: "inisha_official", category: "GROCERY", price: 100, stock: 5 },
+      adminHdr
+    );
+    assert.equal(fakeShopProd.status, 400, "Fake 'inisha_official' shopId must fail 400");
+
+    // 2. Approved active shop + active product + active service appear in /api/catalog/*
+    await Shop.create({
+      shopId: "shop_part3_approved",
+      name: "Sultanganj Organic Hub",
+      category: "GROCERY",
+      ownerName: "Vikash",
+      phone: "9876501234",
+      ownerPhone: "9876501234",
+      isActive: true,
+      isApproved: true,
+      isBlocked: false,
+      kycStatus: "APPROVED",
+      address: { street: "Station Chowk", city: "Sultanganj", pincode: "813213" },
+      location: { type: "Point", coordinates: [86.737, 25.241] },
+    });
+
+    const p3ProdRes = await api.post(
+      "/ecommerce/products",
+      {
+        name: "Sultanganj Pure Mustard Oil 1L",
+        shopId: "shop_part3_approved",
+        category: "GROCERY",
+        categoryName: "Grocery & Daily Essentials",
+        price: 195,
+        mrp: 220,
+        stock: 25,
+        isActive: true,
+      },
+      adminHdr
+    );
+    assert.equal(p3ProdRes.status, 201, JSON.stringify(p3ProdRes.data));
+    const p3ProdId = p3ProdRes.data.id || p3ProdRes.data.product?.id;
+
+    const p3CatRes = await api.post(
+      "/categories",
+      {
+        id: "cat_part3_plumber",
+        name: "Part3 Plumbing",
+        slug: "part3-plumbing",
+        description: "Tap and pipe repair",
+        basePrice: 199,
+        isActive: true,
+      },
+      adminHdr
+    );
+    assert.equal(p3CatRes.status, 201, JSON.stringify(p3CatRes.data));
+
+    const p3SvcRes = await api.post(
+      "/admin/services",
+      {
+        serviceName: "Tap Mixer Fix",
+        category: "Part3 Plumbing",
+        subCategory: "Home Repair",
+        price: 249,
+        duration: "30 min",
+        description: "Washer & cartridge fix",
+        isActive: true,
+      },
+      adminHdr
+    );
+    assert.equal(p3SvcRes.status, 201, JSON.stringify(p3SvcRes.data));
+    const p3SvcId = p3SvcRes.data.service.serviceId;
+
+    const catList1 = await api.get("/catalog/categories");
+    assert.equal(catList1.status, 200);
+    assert.ok(catList1.data.categories.some((c: any) => c.id === "cat_part3_plumber"));
+
+    const svcList1 = await api.get("/catalog/services");
+    assert.equal(svcList1.status, 200);
+    assert.ok(svcList1.data.services.some((s: any) => s.serviceId === p3SvcId));
+
+    const shopList1 = await api.get("/catalog/shops");
+    assert.equal(shopList1.status, 200);
+    assert.ok(shopList1.data.shops.some((s: any) => s.shopId === "shop_part3_approved"));
+
+    const shopProds1 = await api.get("/catalog/shops/shop_part3_approved/products");
+    assert.equal(shopProds1.status, 200);
+    assert.ok(shopProds1.data.products.some((p: any) => p.id === p3ProdId));
+
+    const allProds1 = await api.get("/catalog/products");
+    assert.equal(allProds1.status, 200);
+    assert.ok(allProds1.data.products.some((p: any) => p.id === p3ProdId));
+
+    // 3. Hiding service excludes it from /catalog/services
+    assert.equal((await api.put(`/admin/services/${p3SvcId}`, { isActive: false }, adminHdr)).status, 200);
+    const svcListHidden = await api.get("/catalog/services");
+    assert.equal(svcListHidden.data.services.some((s: any) => s.serviceId === p3SvcId), false);
+    assert.equal((await api.put(`/admin/services/${p3SvcId}`, { isActive: true }, adminHdr)).status, 200);
+
+    // 4. Hiding parent category hides BOTH category & its services publicly, while /categories/admin/all keeps it
+    assert.equal((await api.put("/categories/cat_part3_plumber", { isActive: false }, adminHdr)).status, 200);
+    const catListHidden = await api.get("/catalog/categories");
+    assert.equal(catListHidden.data.categories.some((c: any) => c.id === "cat_part3_plumber"), false);
+    const svcListParentHidden = await api.get("/catalog/services");
+    assert.equal(svcListParentHidden.data.services.some((s: any) => s.serviceId === p3SvcId), false);
+    const adminCatAll = await api.get("/categories/admin/all", adminHdr);
+    assert.equal(adminCatAll.status, 200);
+    assert.ok(adminCatAll.data.categories.some((c: any) => c.id === "cat_part3_plumber" && c.isActive === false));
+
+    // 5. Hiding or marking product out-of-stock excludes it from /catalog/products & /catalog/shops/:id/products
+    assert.equal((await api.put(`/ecommerce/products/${p3ProdId}`, { isActive: false }, adminHdr)).status, 200);
+    const allProdsHidden = await api.get("/catalog/products");
+    assert.equal(allProdsHidden.data.products.some((p: any) => p.id === p3ProdId), false);
+    assert.equal((await api.put(`/ecommerce/products/${p3ProdId}`, { isActive: true, inStock: false, stock: 0 }, adminHdr)).status, 200);
+    const allProdsOos = await api.get("/catalog/products");
+    assert.equal(allProdsOos.data.products.some((p: any) => p.id === p3ProdId), false);
+    assert.equal((await api.put(`/ecommerce/products/${p3ProdId}`, { isActive: true, inStock: true, stock: 10 }, adminHdr)).status, 200);
+
+    // 6. Unapproved/hidden shop excludes BOTH shop and all its products from /catalog/*
+    await Shop.findOneAndUpdate({ shopId: "shop_part3_approved" }, { kycStatus: "PENDING" });
+    const shopListPending = await api.get("/catalog/shops");
+    assert.equal(shopListPending.data.shops.some((s: any) => s.shopId === "shop_part3_approved"), false);
+    const shopProdsPending = await api.get("/catalog/shops/shop_part3_approved/products");
+    assert.equal(shopProdsPending.status, 404);
+    const allProdsPendingShop = await api.get("/catalog/products");
+    assert.equal(allProdsPendingShop.data.products.some((p: any) => p.id === p3ProdId), false);
+
+    console.log("  ✓ Test 15 passed (Part 3 Catalog Visibility: Strict Active/Approved/Stock Filtering & Shop Link Validation)");
+
+    console.log("\n[Phase3 E2E] ALL 15 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

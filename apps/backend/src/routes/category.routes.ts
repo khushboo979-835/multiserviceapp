@@ -599,6 +599,37 @@ router.get("/sub-services", async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/categories/admin/all
+ * Admin list of ALL categories (both active and hidden) so Admins can unhide disabled categories.
+ */
+router.get("/admin/all", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const baseUrl = getPublicBaseUrl(req);
+    const categories = await CategoryModel.aggregate([
+      { $sort: { orderIndex: 1, name: 1 } },
+      {
+        $addFields: {
+          imageUrl: compactImageExpr("$imageUrl", baseUrl, "categories"),
+          subcategories: compactSubcategoriesExpr(baseUrl),
+        },
+      },
+    ]);
+    const result = categories.map((c: any) => ({
+      id: c.categoryId || c._id?.toString(),
+      name: c.name?.toLowerCase() === "salon" ? "Beauty Parlour" : c.name,
+      slug: c.slug,
+      description: c.description,
+      imageUrl: c.imageUrl,
+      subcategories: c.subcategories || [],
+      isActive: c.isActive !== false,
+    }));
+    return res.status(200).json({ success: true, count: result.length, categories: result });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
  * GET /api/categories/:id (Get single category)
  */
 router.get("/:id", async (req: Request, res: Response) => {

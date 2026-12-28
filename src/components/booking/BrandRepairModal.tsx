@@ -28,7 +28,7 @@ import {
   Sparkles,
 } from "lucide-react-native";
 import SafeImage from "../common/SafeImage";
-import { MOBILE_REPAIR_CATALOG } from "../../constants/servicesCatalogData";
+import { fetchCatalogMobileRepairs } from "../../api/catalog";
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
@@ -68,28 +68,8 @@ export default function BrandRepairModal({
     setBrandsLoading(true);
     setBrandsError("");
     try {
-      const res = await apiClient.get("/mobile-repairs", { timeout: 10000 });
-      const raw = res.data?.repairs;
-      if (!res.data?.success || !Array.isArray(raw)) {
-        throw new Error(res.data?.message || "Failed to load mobile repair catalog.");
-      }
-      const normalized = raw.map((r: any) => ({
-        id: r.brandId || r.id || r._id || `brand_${String(r.brandName || r.name || "").toLowerCase()}`,
-        name: r.brandName || r.name || "Brand",
-        logoUrl: r.logoUrl || "",
-        models: Array.isArray(r.models) ? r.models : [],
-        repairs: Array.isArray(r.repairs)
-          ? r.repairs.map((rp: any) => ({
-              name: rp.name || "Standard Inspection",
-              price: Number(rp.price || 0),
-              description: rp.description || "",
-            }))
-          : [],
-      }));
+      const normalized = await fetchCatalogMobileRepairs();
       setBrands(normalized);
-      if (normalized.length === 0) {
-        setBrandsError("No mobile repair brands configured yet.");
-      }
     } catch (err: any) {
       setBrands([]);
       setBrandsError(err?.response?.data?.message || err?.message || "Could not load repair brands. Please retry.");
@@ -144,35 +124,10 @@ export default function BrandRepairModal({
     }
   };
 
-  const rawActiveBrand =
+  const activeBrand =
     brands.find((b) => (b.name || (b as any).brandName) === selectedBrandName) ||
-    brands[0] || {
-      id: "brand_generic",
-      name: "Smartphone",
-      logoUrl: "",
-      models: ["All Models"],
-      repairs: [],
-    };
-
-  const mergedRepairs = React.useMemo(() => {
-    const base = Array.isArray(rawActiveBrand?.repairs) ? [...rawActiveBrand.repairs] : [];
-    const existingNames = new Set(base.map((r) => r.name.toLowerCase()));
-    MOBILE_REPAIR_CATALOG.forEach((catItem) => {
-      if (!existingNames.has(catItem.serviceName.toLowerCase())) {
-        base.push({
-          name: catItem.serviceName,
-          price: catItem.price,
-          description: catItem.description,
-        } as any);
-      }
-    });
-    return base;
-  }, [rawActiveBrand]);
-
-  const activeBrand = {
-    ...rawActiveBrand,
-    repairs: mergedRepairs,
-  };
+    brands[0] ||
+    null;
 
   const handleBrandSelect = (brandName: string) => {
     setSelectedBrandName(brandName);
@@ -319,8 +274,13 @@ export default function BrandRepairModal({
           <View style={styles.sectionContainer}>
             <Text style={styles.sectionHeading}>1. Select Mobile Brand</Text>
             {brandsLoading ? (
-              <View style={{ paddingVertical: 18, alignItems: "center" }}>
-                <ActivityIndicator size="small" color="#dc2626" />
+              <View style={{ paddingVertical: 12, flexDirection: "row", gap: 10 }}>
+                {[0, 1, 2, 3].map((k) => (
+                  <View
+                    key={k}
+                    style={{ width: 88, height: 84, borderRadius: 16, backgroundColor: "#e2e8f0" }}
+                  />
+                ))}
               </View>
             ) : brandsError ? (
               <View style={{ backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 12, padding: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
@@ -328,6 +288,10 @@ export default function BrandRepairModal({
                 <TouchableOpacity onPress={() => void loadMobileBrands()} style={{ backgroundColor: "#dc2626", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}>
                   <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
                 </TouchableOpacity>
+              </View>
+            ) : brands.length === 0 ? (
+              <View style={{ paddingVertical: 16, backgroundColor: "#f8fafc", borderRadius: 12, alignItems: "center" }}>
+                <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>No mobile repair brands published yet.</Text>
               </View>
             ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.brandRow}>

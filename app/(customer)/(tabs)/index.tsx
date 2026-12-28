@@ -22,18 +22,19 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
-import {
-  MEN_GROOMING_CATALOG,
-  WOMEN_BEAUTY_CATALOG,
-  MOBILE_REPAIR_CATALOG,
-  OTHER_HOME_SERVICES_CATALOG,
-  filterLiveServicesByCategory,
-} from "../../../src/constants/servicesCatalogData";
 import { Category, Subcategory, Booking, BookingStatus, BookingFormConfig } from "../../../src/types";
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
 import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
-import { catalogKeys, fetchCatalogBanners, fetchCatalogCategories, fetchCatalogOffers, fetchCatalogProducts, fetchCatalogServices } from "../../../src/api/catalog";
+import {
+  catalogKeys,
+  fetchCatalogBanners,
+  fetchCatalogCategories,
+  fetchCatalogOffers,
+  fetchCatalogProducts,
+  fetchCatalogServices,
+  filterLiveServicesByCategory,
+} from "../../../src/api/catalog";
 import InishaHeader from "../../../src/components/common/InishaHeader";
 import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
@@ -172,7 +173,14 @@ export default function CustomerHomeScreen() {
   const topDeals = (productsQuery.data ?? []).filter(
     (p) => Number(p.price) > 0 && !p.name?.toLowerCase().includes("home")
   );
-  const shopsQuery = useQuery({ queryKey: ["nearbyShops"], queryFn: async () => { try { const res = await apiClient.get("/shops?activeOnly=true"); return res.data?.shops || []; } catch { return []; } }, staleTime: 10000 });
+  const shopsQuery = useQuery({
+    queryKey: ["nearbyShops"],
+    queryFn: async () => {
+      const res = await apiClient.get("/catalog/shops");
+      return Array.isArray(res.data?.shops) ? res.data.shops : [];
+    },
+    staleTime: 0,
+  });
   const localShops = Array.isArray(shopsQuery.data) ? shopsQuery.data : [];
 
   // Focus refetch for instant live sync
@@ -473,19 +481,13 @@ export default function CustomerHomeScreen() {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
-    const allServices = [
-      ...MEN_GROOMING_CATALOG,
-      ...WOMEN_BEAUTY_CATALOG,
-      ...MOBILE_REPAIR_CATALOG,
-      ...OTHER_HOME_SERVICES_CATALOG,
-    ];
-    return allServices
+    return (liveServices || [])
       .filter((item) => {
         const hay = `${item.serviceName} ${item.category} ${item.subCategory} ${item.description}`.toLowerCase();
         return tokens.every((t) => hay.includes(t));
       })
       .slice(0, 6);
-  }, [searchQuery]);
+  }, [searchQuery, liveServices]);
 
   const liveSearchProducts = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -1342,41 +1344,70 @@ export default function CustomerHomeScreen() {
             })}
           </ScrollView>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
-            {localShops
-              .filter((shop: any) => selectedShopFilter === "ALL" || shop.category === selectedShopFilter)
-              .map((shop: any) => (
-                <TouchableOpacity
-                  key={shop.shopId}
-                  style={styles.localShopCard}
-                  activeOpacity={0.88}
-                  onPress={() => router.push(`/(customer)/shop/${shop.shopId}` as any)}
-                >
-                  <View style={styles.shopCoverContainer}>
-                    <SafeImage uri={shop.coverImageUrl || shop.logoUrl} style={styles.shopLogoThumbnail} resizeMode="cover" />
-                    <View style={styles.zomatoRatingBadge}>
-                      <Text style={styles.zomatoRatingText}>{shop.rating || 4.8} ★</Text>
-                    </View>
-                  </View>
-                  <View style={styles.shopCardContent}>
-                    <Text style={styles.shopCardName} numberOfLines={1}>{shop.name}</Text>
-                    <Text style={styles.zomatoCuisineText} numberOfLines={1}>
-                      {shop.subCategories?.slice(0, 2).join(", ") || String(shop.category || "Store").replace("_", " ")} • {shop.address?.city || "Patna"}
-                    </Text>
-                    <View style={styles.shopCardMetaRow}>
-                      <View style={styles.zomatoTimePill}>
-                        <Clock size={11} color="#16a34a" />
-                        <Text style={styles.zomatoTimeText}>{shop.deliverySettings?.estimatedPrepMins || 20} mins</Text>
-                      </View>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                        <Text style={styles.shopCardActionBtnText}>Order Now</Text>
-                        <ArrowRight size={11} color="#dc2626" />
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
+          {shopsQuery.isLoading && localShops.length === 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
+              {[0, 1, 2].map((idx) => (
+                <View
+                  key={idx}
+                  style={[styles.localShopCard, { backgroundColor: "#f1f5f9", height: 170 }]}
+                />
               ))}
-          </ScrollView>
+            </ScrollView>
+          ) : shopsQuery.isError && localShops.length === 0 ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 14, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+              <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>
+                Could not load local shops.
+              </Text>
+              <TouchableOpacity
+                onPress={() => void shopsQuery.refetch()}
+                style={{ backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10 }}
+              >
+                <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : localShops.filter((shop: any) => selectedShopFilter === "ALL" || shop.category === selectedShopFilter).length === 0 ? (
+            <View style={{ backgroundColor: "#f8fafc", borderRadius: 14, padding: 16, alignItems: "center", marginTop: 8, borderWidth: 1, borderColor: "#e2e8f0" }}>
+              <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>
+                No approved shops live in this category yet.
+              </Text>
+            </View>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalScroll}>
+              {localShops
+                .filter((shop: any) => selectedShopFilter === "ALL" || shop.category === selectedShopFilter)
+                .map((shop: any) => (
+                  <TouchableOpacity
+                    key={shop.shopId || shop._id}
+                    style={styles.localShopCard}
+                    activeOpacity={0.88}
+                    onPress={() => router.push(`/(customer)/shop/${shop.shopId}` as any)}
+                  >
+                    <View style={styles.shopCoverContainer}>
+                      <SafeImage uri={shop.coverImageUrl || shop.logoUrl} style={styles.shopLogoThumbnail} resizeMode="cover" />
+                      <View style={styles.zomatoRatingBadge}>
+                        <Text style={styles.zomatoRatingText}>{shop.rating || 4.8} ★</Text>
+                      </View>
+                    </View>
+                    <View style={styles.shopCardContent}>
+                      <Text style={styles.shopCardName} numberOfLines={1}>{shop.name}</Text>
+                      <Text style={styles.zomatoCuisineText} numberOfLines={1}>
+                        {shop.subCategories?.slice(0, 2).join(", ") || String(shop.category || "Store").replace("_", " ")} • {shop.address?.city || "Local"}
+                      </Text>
+                      <View style={styles.shopCardMetaRow}>
+                        <View style={styles.zomatoTimePill}>
+                          <Clock size={11} color="#16a34a" />
+                          <Text style={styles.zomatoTimeText}>{shop.deliverySettings?.estimatedPrepMins || 20} mins</Text>
+                        </View>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                          <Text style={styles.shopCardActionBtnText}>Order Now</Text>
+                          <ArrowRight size={11} color="#dc2626" />
+                        </View>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+            </ScrollView>
+          )}
         </View>
 
         {/* Sponsored Ads (Middle Slot - Admin Controlled) */}
@@ -1409,67 +1440,81 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.popularServicesGrid}>
-            {categories.slice(0, 6).map((cat) => {
-              const matchedLive = filterLiveServicesByCategory(liveServices, cat.name);
-              const livePrices = matchedLive.map((s) => Number(s.price) || 0).filter((p) => p > 0);
-              const basePrice = livePrices.length > 0 ? Math.min(...livePrices) : (cat.subcategories?.[0]?.basePrice || 399);
-              const normSlug = (cat.slug || cat.id || cat.name || "").toLowerCase();
-              const isValidImg = (uri?: string) => !!uri && (uri.startsWith("http") || uri.startsWith("data:image"));
-              let imgUri = isValidImg(cat.imageUrl)
-                ? cat.imageUrl
-                : isValidImg(matchedLive[0]?.imageUrl)
-                ? matchedLive[0].imageUrl
-                : "";
-              if (!imgUri) {
-                if (normSlug.includes("ac") || normSlug.includes("air") || normSlug.includes("wind") || normSlug.includes("cool")) {
-                  imgUri = "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=600&q=80";
-                } else if (normSlug.includes("elec") || normSlug.includes("zap") || normSlug.includes("wiring")) {
-                  imgUri = "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=600&q=80";
-                } else if (normSlug.includes("plumb") || normSlug.includes("water") || normSlug.includes("pipe") || normSlug.includes("tap")) {
-                  imgUri = "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=600&q=80";
-                } else if (normSlug.includes("salon") || normSlug.includes("parlour") || normSlug.includes("beauty") || normSlug.includes("spa")) {
-                  imgUri = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=600&q=80";
-                } else if (normSlug.includes("clean") || normSlug.includes("sanit") || normSlug.includes("maid")) {
-                  imgUri = "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=600&q=80";
-                } else if (normSlug.includes("carpenter") || normSlug.includes("wood") || normSlug.includes("furniture")) {
-                  imgUri = "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=600&q=80";
-                } else if (normSlug.includes("mobile") || normSlug.includes("phone")) {
-                  imgUri = "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=600&q=80";
-                } else {
-                  imgUri = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80";
-                }
-              }
+          {(categoriesQuery.isLoading || servicesQuery.isLoading) && categories.length === 0 ? (
+            <View style={styles.popularServicesGrid}>
+              {[0, 1, 2, 3].map((k) => (
+                <View
+                  key={k}
+                  style={[styles.popularServiceCard, { backgroundColor: "#f1f5f9", height: 195 }]}
+                />
+              ))}
+            </View>
+          ) : (categoriesQuery.isError || servicesQuery.isError) && categories.length === 0 ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 14, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>
+                Could not load services.
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  void categoriesQuery.refetch();
+                  void servicesQuery.refetch();
+                }}
+                style={{ backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10 }}
+              >
+                <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : categories.length === 0 ? (
+            <View style={{ backgroundColor: "#f8fafc", borderRadius: 14, padding: 18, alignItems: "center", borderWidth: 1, borderColor: "#e2e8f0" }}>
+              <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>
+                No services published yet. Add categories in Admin to show them here.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.popularServicesGrid}>
+              {categories.slice(0, 6).map((cat) => {
+                const matchedLive = filterLiveServicesByCategory(liveServices, cat.name);
+                const livePrices = matchedLive.map((s) => Number(s.price) || 0).filter((p) => p > 0);
+                const basePrice = livePrices.length > 0 ? Math.min(...livePrices) : (cat.subcategories?.[0]?.basePrice || 0);
+                const isValidImg = (uri?: string) => !!uri && (uri.startsWith("http") || uri.startsWith("data:image"));
+                const imgUri = isValidImg(cat.imageUrl)
+                  ? cat.imageUrl
+                  : isValidImg(matchedLive[0]?.imageUrl)
+                  ? matchedLive[0].imageUrl
+                  : "";
 
-              const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Beauty Parlour" : cat.name;
+                const serviceDisplayName = cat.name.toLowerCase() === "salon" ? "Beauty Parlour" : cat.name;
 
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  onPress={() => handleCategoryPress(cat)}
-                  activeOpacity={0.9}
-                  style={styles.popularServiceCard}
-                >
-                  <SafeImage uri={imgUri} style={styles.popularServiceImg} resizeMode="cover" />
-                  <View style={styles.popularServiceContent}>
-                    <Text style={styles.popularServiceName} numberOfLines={1}>
-                      {serviceDisplayName}
-                    </Text>
-                    <View style={styles.ratingRow}>
-                      <Star size={12} color="#f59e0b" fill="#f59e0b" />
-                      <Text style={styles.ratingText}>4.9 Rating</Text>
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    onPress={() => handleCategoryPress(cat)}
+                    activeOpacity={0.9}
+                    style={styles.popularServiceCard}
+                  >
+                    <SafeImage uri={imgUri} style={styles.popularServiceImg} resizeMode="cover" />
+                    <View style={styles.popularServiceContent}>
+                      <Text style={styles.popularServiceName} numberOfLines={1}>
+                        {serviceDisplayName}
+                      </Text>
+                      <View style={styles.ratingRow}>
+                        <Star size={12} color="#f59e0b" fill="#f59e0b" />
+                        <Text style={styles.ratingText}>4.9 Rating</Text>
+                      </View>
+
+                      <Text style={styles.popularPriceText}>
+                        {basePrice > 0 ? `Starting ₹${basePrice}` : "View Options"}
+                      </Text>
+
+                      <View style={styles.bookNowBtn}>
+                        <Text style={styles.bookNowBtnText}>Book Now</Text>
+                      </View>
                     </View>
-
-                    <Text style={styles.popularPriceText}>Starting ₹{basePrice}</Text>
-
-                    <View style={styles.bookNowBtn}>
-                      <Text style={styles.bookNowBtnText}>Book Now</Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
         </View>
 
         {/* 6. Top Deals (2-Column Vertical Grid with Real Product Photos & Add button) */}
@@ -1481,46 +1526,75 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.topDealsGrid}>
-            {topDeals.map((deal) => (
+          {productsQuery.isLoading && topDeals.length === 0 ? (
+            <View style={styles.topDealsGrid}>
+              {[0, 1, 2, 3].map((k) => (
+                <View
+                  key={k}
+                  style={[styles.topDealGridCard, { backgroundColor: "#f1f5f9", height: 210 }]}
+                />
+              ))}
+            </View>
+          ) : productsQuery.isError && topDeals.length === 0 ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 14, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={{ color: "#991b1b", fontSize: 12, fontWeight: "700", flex: 1 }}>
+                Could not load store products.
+              </Text>
               <TouchableOpacity
-                key={deal.id}
-                style={styles.topDealGridCard}
-                activeOpacity={0.9}
-                onPress={() => router.push(`/product/${deal.id}` as any)}
+                onPress={() => void productsQuery.refetch()}
+                style={{ backgroundColor: "#dc2626", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10 }}
               >
-                <SafeImage uri={deal.imageUrl} style={styles.topDealGridImg} resizeMode="cover" />
-                {deal.discountPercentage > 0 && (
-                  <View style={styles.dealDiscountBadge}>
-                    <Text style={styles.dealDiscountText}>{deal.discountPercentage}% OFF</Text>
-                  </View>
-                )}
-
-                <View style={styles.topDealContent}>
-                  <Text style={styles.topDealName} numberOfLines={1}>
-                    {deal.name}
-                  </Text>
-                  {deal.originalPrice > deal.price ? (
-                    <Text style={styles.dealOriginalPrice}>₹{deal.originalPrice}</Text>
-                  ) : null}
-
-                  <View style={styles.topDealBottomRow}>
-                    <Text style={styles.dealFinalPrice}>₹{deal.price}</Text>
-                    <TouchableOpacity
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        router.push(`/product/${deal.id}` as any);
-                      }}
-                      style={styles.dealAddBtn}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={styles.dealAddBtnText}>View</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
+                <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "800" }}>Retry</Text>
               </TouchableOpacity>
-            ))}
-          </View>
+            </View>
+          ) : topDeals.length === 0 ? (
+            <View style={{ backgroundColor: "#f8fafc", borderRadius: 14, padding: 18, alignItems: "center", borderWidth: 1, borderColor: "#e2e8f0" }}>
+              <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>
+                No store products live yet.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.topDealsGrid}>
+              {topDeals.map((deal) => (
+                <TouchableOpacity
+                  key={deal.id}
+                  style={styles.topDealGridCard}
+                  activeOpacity={0.9}
+                  onPress={() => router.push(`/product/${deal.id}` as any)}
+                >
+                  <SafeImage uri={deal.imageUrl} style={styles.topDealGridImg} resizeMode="cover" />
+                  {deal.discountPercentage > 0 && (
+                    <View style={styles.dealDiscountBadge}>
+                      <Text style={styles.dealDiscountText}>{deal.discountPercentage}% OFF</Text>
+                    </View>
+                  )}
+
+                  <View style={styles.topDealContent}>
+                    <Text style={styles.topDealName} numberOfLines={1}>
+                      {deal.name}
+                    </Text>
+                    {deal.originalPrice > deal.price ? (
+                      <Text style={styles.dealOriginalPrice}>₹{deal.originalPrice}</Text>
+                    ) : null}
+
+                    <View style={styles.topDealBottomRow}>
+                      <Text style={styles.dealFinalPrice}>₹{deal.price}</Text>
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          router.push(`/product/${deal.id}` as any);
+                        }}
+                        style={styles.dealAddBtn}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.dealAddBtnText}>View</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
 
 
@@ -1826,6 +1900,16 @@ export default function CustomerHomeScreen() {
         onClose={() => setIsAllServicesOpen(false)}
         categories={categories}
         liveServices={liveServices}
+        loading={categoriesQuery.isLoading || servicesQuery.isLoading}
+        error={
+          categoriesQuery.isError || servicesQuery.isError
+            ? "Could not load city services. Please retry."
+            : null
+        }
+        onRetry={() => {
+          void categoriesQuery.refetch();
+          void servicesQuery.refetch();
+        }}
         initialQuery={searchQuery}
         onSelectService={(cat, sub) => {
           setSelectedCategory(cat);
@@ -1871,6 +1955,9 @@ export default function CustomerHomeScreen() {
           initialCategory={drillDownService.category}
           initialSubCategory={drillDownService.subCategory}
           liveServices={liveServices}
+          loading={servicesQuery.isLoading}
+          error={servicesQuery.isError ? "Could not load services. Please retry." : null}
+          onRetry={() => void servicesQuery.refetch()}
           onBookService={(svc) => {
             setDrillDownService(null);
             const matchedCat = categories.find(

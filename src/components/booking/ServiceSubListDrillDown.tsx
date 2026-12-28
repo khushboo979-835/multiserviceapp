@@ -25,32 +25,14 @@ import {
 } from "lucide-react-native";
 import SafeImage from "../common/SafeImage";
 import {
-  MEN_GROOMING_CATALOG,
-  WOMEN_BEAUTY_CATALOG,
-  MOBILE_REPAIR_CATALOG,
-  OTHER_HOME_SERVICES_CATALOG,
   CatalogServiceItem,
   filterLiveServicesByCategory,
-  detectHomeRepairBucket,
   isBeautyServiceText,
   isWomenBeautyText,
   isMobileRepairText,
-} from "../../constants/servicesCatalogData";
+} from "../../api/catalog";
 
 const { width } = Dimensions.get("window");
-
-const MOBILE_BRANDS = [
-  "All Brands",
-  "Apple",
-  "Samsung",
-  "Xiaomi / Redmi",
-  "OnePlus",
-  "Realme",
-  "Vivo",
-  "Oppo",
-  "Motorola",
-  "Other",
-];
 
 export interface ServiceSubListDrillDownProps {
   visible: boolean;
@@ -65,6 +47,9 @@ export interface ServiceSubListDrillDownProps {
     imageUrl?: string;
   }>;
   liveServices?: CatalogServiceItem[];
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onBookService: (service: {
     serviceName: string;
     category: string;
@@ -83,7 +68,10 @@ export default function ServiceSubListDrillDown({
   initialCategory = "Beauty Parlour",
   initialSubCategory = "Men's Grooming",
   customServices,
-  liveServices,
+  liveServices = [],
+  loading = false,
+  error = null,
+  onRetry,
   onBookService,
 }: ServiceSubListDrillDownProps) {
   const insets = useSafeAreaInsets();
@@ -107,7 +95,23 @@ export default function ServiceSubListDrillDown({
     }
   }, [visible, isWomenPreferred, initialCategory]);
 
-  // Determine current active catalog list (live MongoDB services first, static catalog fallback)
+  const menCount = useMemo(
+    () =>
+      isBeauty
+        ? filterLiveServicesByCategory(liveServices, initialCategory, "Men's Grooming").length
+        : 0,
+    [isBeauty, liveServices, initialCategory]
+  );
+
+  const womenCount = useMemo(
+    () =>
+      isBeauty
+        ? filterLiveServicesByCategory(liveServices, initialCategory, "Women's Beauty Services").length
+        : 0,
+    [isBeauty, liveServices, initialCategory]
+  );
+
+  // Determine active catalog strictly from live backend services (zero static fallbacks)
   const activeCatalog: CatalogServiceItem[] = useMemo(() => {
     let list: CatalogServiceItem[] = [];
 
@@ -120,46 +124,19 @@ export default function ServiceSubListDrillDown({
         ? "Doorstep Mobile Repair"
         : "";
       list = filterLiveServicesByCategory(liveServices, initialCategory, subQuery);
-    }
-
-    if (list.length === 0) {
-      if (isBeauty) {
-        list = activeTab === "MEN" ? MEN_GROOMING_CATALOG : WOMEN_BEAUTY_CATALOG;
-      } else if (isMobile) {
-        list = MOBILE_REPAIR_CATALOG;
-      } else {
-        const homeBucket = detectHomeRepairBucket(combined);
-        if (homeBucket === "AC") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "AC Repair");
-        } else if (homeBucket === "ELECTRICIAN") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Electrician");
-        } else if (homeBucket === "PLUMBER") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Plumber");
-        } else if (homeBucket === "CARPENTER") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Carpenter");
-        } else if (homeBucket === "CLEANING") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Cleaning");
-        } else if (homeBucket === "APPLIANCE") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Appliance Repair");
-        } else if (homeBucket === "PEST") {
-          list = OTHER_HOME_SERVICES_CATALOG.filter((s: CatalogServiceItem) => s.category === "Pest Control");
-        } else if (Array.isArray(customServices) && customServices.length > 0) {
-          list = customServices.map((cs) => ({
-            id: cs.id,
-            serviceName: cs.name,
-            category: initialCategory || "General",
-            subCategory: "Home Repair",
-            price: cs.basePrice || 299,
-            duration: "45 Min",
-            imageUrl: cs.imageUrl || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=600&q=80",
-            description: cs.description || "Verified doorstep expert at transparent pricing.",
-            rating: 4.9,
-            isAvailable: true,
-          }));
-        } else {
-          list = OTHER_HOME_SERVICES_CATALOG;
-        }
-      }
+    } else if (Array.isArray(customServices) && customServices.length > 0) {
+      list = customServices.map((cs) => ({
+        id: cs.id,
+        serviceName: cs.name,
+        category: initialCategory || "General",
+        subCategory: initialSubCategory || "Standard",
+        price: Number(cs.basePrice || 0),
+        duration: "45 Min",
+        imageUrl: cs.imageUrl || "",
+        description: cs.description || "Verified doorstep expert at transparent pricing.",
+        rating: 4.9,
+        isAvailable: true,
+      }));
     }
 
     if (!searchQuery.trim()) return list;
@@ -170,7 +147,7 @@ export default function ServiceSubListDrillDown({
         s.serviceName.toLowerCase().includes(query) ||
         s.description.toLowerCase().includes(query)
     );
-  }, [isBeauty, isMobile, activeTab, combined, initialCategory, searchQuery, liveServices, customServices]);
+  }, [isBeauty, isMobile, activeTab, initialCategory, initialSubCategory, searchQuery, liveServices, customServices]);
 
   const categoryHeaderTitle = useMemo(() => {
     if (isBeauty) {
@@ -240,7 +217,7 @@ export default function ServiceSubListDrillDown({
                     activeTab === "MEN" && styles.segmentBtnTextActive,
                   ]}
                 >
-                  Men's Grooming (15)
+                  Men's Grooming ({menCount})
                 </Text>
               </TouchableOpacity>
 
@@ -256,41 +233,9 @@ export default function ServiceSubListDrillDown({
                     activeTab === "WOMEN" && styles.segmentBtnTextActive,
                   ]}
                 >
-                  Women's Beauty (24)
+                  Women's Beauty ({womenCount})
                 </Text>
               </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Brand Selector Chips for Mobile Repair */}
-          {isMobile && (
-            <View style={styles.brandSelectorSection}>
-              <Text style={styles.brandSelectorLabel}>Select Smartphone Brand:</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.brandChipsScroll}
-              >
-                {MOBILE_BRANDS.map((brand) => (
-                  <TouchableOpacity
-                    key={brand}
-                    onPress={() => setSelectedBrand(brand)}
-                    style={[
-                      styles.brandChip,
-                      selectedBrand === brand && styles.brandChipActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.brandChipText,
-                        selectedBrand === brand && styles.brandChipTextActive,
-                      ]}
-                    >
-                      {brand}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
             </View>
           )}
 
@@ -301,10 +246,10 @@ export default function ServiceSubListDrillDown({
               style={styles.searchInput}
               placeholder={
                 isBeauty
-                  ? `Search ${activeCatalog.length} beauty services (e.g. Hair Cut, Facial, Detan)...`
+                  ? `Search beauty services (e.g. Hair Cut, Facial, Detan)...`
                   : isMobile
-                  ? `Search ${activeCatalog.length} mobile repair services (e.g. Screen, Battery, Jack)...`
-                  : `Search ${activeCatalog.length} services...`
+                  ? `Search mobile repair services (e.g. Screen, Battery)...`
+                  : `Search services...`
               }
               placeholderTextColor="#94a3b8"
               value={searchQuery}
@@ -338,9 +283,49 @@ export default function ServiceSubListDrillDown({
               </View>
 
               {/* Items in the Card */}
-              {activeCatalog.length === 0 ? (
+              {loading && activeCatalog.length === 0 ? (
+                <View style={{ gap: 12 }}>
+                  {[0, 1, 2, 3].map((idx) => (
+                    <View
+                      key={idx}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                        backgroundColor: "#ffffff",
+                        padding: 12,
+                        borderRadius: 14,
+                      }}
+                    >
+                      <View style={{ width: 64, height: 64, borderRadius: 12, backgroundColor: "#e2e8f0" }} />
+                      <View style={{ flex: 1, gap: 8 }}>
+                        <View style={{ height: 14, width: "65%", borderRadius: 6, backgroundColor: "#e2e8f0" }} />
+                        <View style={{ height: 12, width: "35%", borderRadius: 6, backgroundColor: "#e2e8f0" }} />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : error && activeCatalog.length === 0 ? (
                 <View style={styles.emptyStateWrap}>
-                  <Text style={styles.emptyStateText}>No services found matching "{searchQuery}"</Text>
+                  <Text style={[styles.emptyStateText, { color: "#b91c1c", fontWeight: "700", marginBottom: 10 }]}>
+                    {error}
+                  </Text>
+                  {onRetry && (
+                    <TouchableOpacity
+                      onPress={onRetry}
+                      style={{ backgroundColor: "#dc2626", paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12 }}
+                    >
+                      <Text style={{ color: "#ffffff", fontWeight: "800", fontSize: 13 }}>Retry</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ) : activeCatalog.length === 0 ? (
+                <View style={styles.emptyStateWrap}>
+                  <Text style={styles.emptyStateText}>
+                    {searchQuery.trim()
+                      ? `No services found matching "${searchQuery}"`
+                      : `No active services added in ${initialCategory} yet.`}
+                  </Text>
                 </View>
               ) : (
                 activeCatalog.map((item, idx) => (

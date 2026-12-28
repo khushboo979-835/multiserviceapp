@@ -32,13 +32,11 @@ import SafeImage from "../common/SafeImage";
 import ServiceSubListDrillDown from "./ServiceSubListDrillDown";
 import BrandRepairModal from "./BrandRepairModal";
 import {
-  MEN_GROOMING_CATALOG,
-  WOMEN_BEAUTY_CATALOG,
-  MOBILE_REPAIR_CATALOG,
-  OTHER_HOME_SERVICES_CATALOG,
   CatalogServiceItem,
   filterLiveServicesByCategory,
-} from "../../constants/servicesCatalogData";
+  isBeautyServiceText,
+  isMobileRepairText,
+} from "../../api/catalog";
 
 const { width } = Dimensions.get("window");
 const CARD_WIDTH = (width - 52) / 2;
@@ -48,6 +46,9 @@ interface AllServicesModalProps {
   onClose: () => void;
   categories: Category[];
   liveServices?: CatalogServiceItem[];
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   initialQuery?: string;
   onSelectService: (category: Category, subcategory: Subcategory) => void;
 }
@@ -71,145 +72,31 @@ interface CityCategoryBox {
   dbCategory?: Category;
 }
 
-const CORE_CITY_BOXES: CityCategoryBox[] = [
-  {
-    id: "box_mobile",
-    title: "Mobile Repair",
-    subtitle: "Apple, Samsung, Redmi, OnePlus & 18 Fixes",
-    startsAt: 150,
-    serviceCountLabel: `${MOBILE_REPAIR_CATALOG.length} Services`,
-    imageUrl: "https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=500&q=80",
-    cardBg: "#eff6ff",
-    cardBorder: "#bfdbfe",
-    orbBg: "#dbeafe",
-    accentBg: "#dbeafe",
-    accentColor: "#1d4ed8",
-    badgeText: "6 Brands • 60m",
-    drillCategory: "Mobile Repair",
-    drillSubCategory: "Doorstep Mobile Repair",
-    isMobileRepair: true,
-  },
-  {
-    id: "box_men_grooming",
-    title: "Men's Grooming",
-    subtitle: "Haircut, Beard Styling, Facial & Massage",
-    startsAt: 80,
-    serviceCountLabel: `${MEN_GROOMING_CATALOG.length} Services`,
-    imageUrl: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=500&q=80",
-    cardBg: "#f8fafc",
-    cardBorder: "#cbd5e1",
-    orbBg: "#e2e8f0",
-    accentBg: "#e2e8f0",
-    accentColor: "#0f172a",
-    drillCategory: "Beauty Parlour",
-    drillSubCategory: "Men's Grooming",
-  },
-  {
-    id: "box_women_beauty",
-    title: "Women's Beauty",
-    subtitle: "Bridal, Waxing, Facial, Threading & Spa",
-    startsAt: 30,
-    serviceCountLabel: `${WOMEN_BEAUTY_CATALOG.length} Services`,
-    imageUrl: "https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=500&q=80",
-    cardBg: "#fdf2f8",
-    cardBorder: "#fbcfe8",
-    orbBg: "#fce7f3",
-    accentBg: "#fce7f3",
-    accentColor: "#be185d",
-    drillCategory: "Beauty Parlour",
-    drillSubCategory: "Women's Beauty Services",
-  },
-  {
-    id: "box_ac",
-    title: "AC Repair & Service",
-    subtitle: "Jet Cleaning, Gas Refill & Installation",
-    startsAt: 399,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=500&q=80",
-    cardBg: "#ecfeff",
-    cardBorder: "#a5f3fc",
-    orbBg: "#cffafe",
-    accentBg: "#cffafe",
-    accentColor: "#0e7490",
-    drillCategory: "AC Repair",
-    drillSubCategory: "Home Repair",
-  },
-  {
-    id: "box_electrician",
-    title: "Electrician",
-    subtitle: "Wiring, Fan, MCB & Switchboard",
-    startsAt: 149,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=500&q=80",
-    cardBg: "#fefce8",
-    cardBorder: "#fef08a",
-    orbBg: "#fef9c3",
-    accentBg: "#fef9c3",
-    accentColor: "#a16207",
-    drillCategory: "Electrician",
-    drillSubCategory: "Home Repair",
-  },
-  {
-    id: "box_plumber",
-    title: "Plumber",
-    subtitle: "Leakage, Tap, Drain & RO Fix",
-    startsAt: 149,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?w=500&q=80",
-    cardBg: "#f0fdf4",
-    cardBorder: "#bbf7d0",
-    orbBg: "#dcfce7",
-    accentBg: "#dcfce7",
-    accentColor: "#15803d",
-    drillCategory: "Plumber",
-    drillSubCategory: "Home Repair",
-  },
-  {
-    id: "box_carpenter",
-    title: "Carpenter",
-    subtitle: "Door Lock, Furniture & Wall Drill",
-    startsAt: 149,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=500&q=80",
-    cardBg: "#fffbeb",
-    cardBorder: "#fde68a",
-    orbBg: "#fef3c7",
-    accentBg: "#fef3c7",
-    accentColor: "#b45309",
-    drillCategory: "Carpenter",
-    drillSubCategory: "Home Repair",
-  },
-  {
-    id: "box_cleaning",
-    title: "Home Cleaning",
-    subtitle: "Full Home, Kitchen & Bathroom",
-    startsAt: 499,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80",
-    cardBg: "#f5f3ff",
-    cardBorder: "#ddd6fe",
-    orbBg: "#ede9fe",
-    accentBg: "#ede9fe",
-    accentColor: "#6d28d9",
-    drillCategory: "Cleaning",
-    drillSubCategory: "Home Repair",
-  },
-  {
-    id: "box_appliance",
-    title: "Appliance Repair",
-    subtitle: "Laptop, Washing Machine & Fridge",
-    startsAt: 349,
-    serviceCountLabel: "3 Services",
-    imageUrl: "https://images.unsplash.com/photo-1626806787461-102c1bfaaea1?w=500&q=80",
-    cardBg: "#fff7ed",
-    cardBorder: "#fed7aa",
-    orbBg: "#ffedd5",
-    accentBg: "#ffedd5",
-    accentColor: "#c2410c",
-    drillCategory: "Appliance Repair",
-    drillSubCategory: "Home Repair",
-  },
-];
+const getBoxTheme = (name: string) => {
+  const norm = name.toLowerCase();
+  if (norm.includes("mobile") || norm.includes("phone")) {
+    return { cardBg: "#eff6ff", cardBorder: "#bfdbfe", orbBg: "#dbeafe", accentBg: "#dbeafe", accentColor: "#1d4ed8" };
+  }
+  if (norm.includes("women") || norm.includes("beauty") || norm.includes("parlour") || norm.includes("salon")) {
+    return { cardBg: "#fdf2f8", cardBorder: "#fbcfe8", orbBg: "#fce7f3", accentBg: "#fce7f3", accentColor: "#be185d" };
+  }
+  if (norm.includes("ac") || norm.includes("air") || norm.includes("cool")) {
+    return { cardBg: "#ecfeff", cardBorder: "#a5f3fc", orbBg: "#cffafe", accentBg: "#cffafe", accentColor: "#0e7490" };
+  }
+  if (norm.includes("elec")) {
+    return { cardBg: "#fefce8", cardBorder: "#fef08a", orbBg: "#fef9c3", accentBg: "#fef9c3", accentColor: "#a16207" };
+  }
+  if (norm.includes("plumb")) {
+    return { cardBg: "#f0fdf4", cardBorder: "#bbf7d0", orbBg: "#dcfce7", accentBg: "#dcfce7", accentColor: "#15803d" };
+  }
+  if (norm.includes("carpent")) {
+    return { cardBg: "#fffbeb", cardBorder: "#fde68a", orbBg: "#fef3c7", accentBg: "#fef3c7", accentColor: "#b45309" };
+  }
+  if (norm.includes("clean")) {
+    return { cardBg: "#f5f3ff", cardBorder: "#ddd6fe", orbBg: "#ede9fe", accentBg: "#ede9fe", accentColor: "#6d28d9" };
+  }
+  return { cardBg: "#fff7ed", cardBorder: "#fed7aa", orbBg: "#ffedd5", accentBg: "#ffedd5", accentColor: "#c2410c" };
+};
 
 const getBoxIcon = (id: string, color: string) => {
   switch (id) {
@@ -241,6 +128,9 @@ export default function AllServicesModal({
   onClose,
   categories,
   liveServices = [],
+  loading = false,
+  error = null,
+  onRetry,
   initialQuery = "",
   onSelectService,
 }: AllServicesModalProps) {
@@ -268,103 +158,80 @@ export default function AllServicesModal({
     }
   }, [visible, initialQuery]);
 
-  // Merge core Urban-Company style boxes + any extra DB categories not already represented
+  // Build category boxes dynamically ONLY from live MongoDB categories & services (zero static catalog fallback)
   const categoryBoxes = useMemo(() => {
-    const coreKeywords = [
-      "beauty",
-      "parlour",
-      "salon",
-      "mobile",
-      "phone",
-      "ac",
-      "air",
-      "elec",
-      "plumb",
-      "carpent",
-      "wood",
-      "clean",
-      "appliance",
-      "laptop",
-      "washing",
-      "fridge",
-      "refrigerator",
-    ];
+    const boxes: CityCategoryBox[] = [];
+    const seenKeys = new Set<string>();
 
-    const extraBoxes: CityCategoryBox[] = [];
     (categories || []).forEach((cat) => {
-      const norm = `${cat.name} ${cat.slug || ""}`.toLowerCase();
-      if (coreKeywords.some((k) => norm.includes(k))) return;
-      const firstSub = cat.subcategories?.[0];
-      extraBoxes.push({
+      const catNorm = cat.name.trim().toLowerCase();
+      seenKeys.add(catNorm);
+      const isBeauty = isBeautyServiceText(cat.name);
+      const isMobile = isMobileRepairText(cat.name);
+      const matchedServices = filterLiveServicesByCategory(liveServices, cat.name);
+      const prices = matchedServices.map((m) => Number(m.price) || 0).filter((p) => p > 0);
+      const subPrices = (cat.subcategories || []).map((s) => Number(s.basePrice) || 0).filter((p) => p > 0);
+      const minPrice = prices.length > 0 ? Math.min(...prices) : subPrices.length > 0 ? Math.min(...subPrices) : 0;
+      const count = matchedServices.length > 0 ? matchedServices.length : cat.subcategories?.length || 0;
+      const theme = getBoxTheme(cat.name);
+      const firstImg =
+        cat.imageUrl && (cat.imageUrl.startsWith("http") || cat.imageUrl.startsWith("data:image"))
+          ? cat.imageUrl
+          : matchedServices.find((m) => Boolean(m.imageUrl))?.imageUrl || "";
+
+      boxes.push({
         id: `db_${cat.id}`,
         title: cat.name,
-        subtitle: firstSub?.name || "Verified doorstep specialists",
-        startsAt: firstSub?.basePrice || 249,
-        serviceCountLabel: `${cat.subcategories?.length || 1} Services`,
-        imageUrl:
-          cat.imageUrl && (cat.imageUrl.startsWith("http") || cat.imageUrl.startsWith("data:image"))
-            ? cat.imageUrl
-            : "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=500&q=80",
-        cardBg: "#fef2f2",
-        cardBorder: "#fecaca",
-        orbBg: "#fee2e2",
-        accentBg: "#fee2e2",
-        accentColor: "#dc2626",
+        subtitle: cat.description || cat.subcategories?.[0]?.name || "Verified doorstep specialists",
+        startsAt: minPrice,
+        serviceCountLabel: `${count} Service${count === 1 ? "" : "s"}`,
+        imageUrl: firstImg,
+        ...theme,
         drillCategory: cat.name,
-        drillSubCategory: firstSub?.name || cat.name,
+        drillSubCategory: isBeauty ? "Men's Grooming" : cat.subcategories?.[0]?.name || cat.name,
+        isMobileRepair: isMobile,
         dbCategory: cat,
       });
     });
 
-    // Update counts and starting prices from live sub-services when available
-    const baseBoxes = [...CORE_CITY_BOXES, ...extraBoxes];
-    const hasLive = Array.isArray(liveServices) && liveServices.length > 0;
-    const enrichedBoxes = hasLive
-      ? baseBoxes.map((box) => {
-          const isBeautyBox = box.id === "box_men_grooming" || box.id === "box_women_beauty";
-          const matched = filterLiveServicesByCategory(
-            liveServices,
-            box.drillCategory,
-            isBeautyBox ? box.drillSubCategory : ""
-          );
-          if (matched.length === 0) return box;
-          const prices = matched.map((m) => Number(m.price) || 0).filter((p) => p > 0);
-          const minPrice = prices.length > 0 ? Math.min(...prices) : box.startsAt;
-          return {
-            ...box,
-            startsAt: minPrice,
-            serviceCountLabel: `${matched.length} Service${matched.length === 1 ? "" : "s"}`,
-          };
-        })
-      : baseBoxes;
+    // Include any live Service category not present as a top-level CategoryModel document
+    const extraGroups = new Map<string, CatalogServiceItem[]>();
+    (liveServices || []).forEach((svc) => {
+      const catName = String(svc.category || "General").trim();
+      const norm = catName.toLowerCase();
+      if (seenKeys.has(norm)) return;
+      if (!extraGroups.has(catName)) extraGroups.set(catName, []);
+      extraGroups.get(catName)!.push(svc);
+    });
 
-    return enrichedBoxes;
+    extraGroups.forEach((items, catName) => {
+      const prices = items.map((m) => Number(m.price) || 0).filter((p) => p > 0);
+      const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
+      const theme = getBoxTheme(catName);
+      boxes.push({
+        id: `svc_cat_${catName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        title: catName,
+        subtitle: items[0]?.description || "Verified doorstep service",
+        startsAt: minPrice,
+        serviceCountLabel: `${items.length} Service${items.length === 1 ? "" : "s"}`,
+        imageUrl: items.find((m) => Boolean(m.imageUrl))?.imageUrl || "",
+        ...theme,
+        drillCategory: catName,
+        drillSubCategory: items[0]?.subCategory || catName,
+        isMobileRepair: isMobileRepairText(catName),
+      });
+    });
+
+    return boxes;
   }, [categories, liveServices]);
 
-  // Search filter across live sub-services (plus unseeded static fallbacks) when typing in Search
+  // Search filter strictly across live sub-services
   const searchResults = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
 
-    const staticFallback = [
-      ...MEN_GROOMING_CATALOG,
-      ...WOMEN_BEAUTY_CATALOG,
-      ...MOBILE_REPAIR_CATALOG,
-      ...OTHER_HOME_SERVICES_CATALOG,
-    ];
-    const hasLive = Array.isArray(liveServices) && liveServices.length > 0;
-    const liveCategories = new Set(
-      (liveServices || []).map((s) => `${s.category}|${s.subCategory}`.toLowerCase())
-    );
-    const mergedCatalog = hasLive
-      ? [
-          ...liveServices,
-          ...staticFallback.filter((s) => !liveCategories.has(`${s.category}|${s.subCategory}`.toLowerCase())),
-        ]
-      : staticFallback;
-
-    return mergedCatalog.filter((item) => {
+    return (liveServices || []).filter((item) => {
       const hay = `${item.serviceName} ${item.category} ${item.subCategory} ${item.description}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
@@ -494,6 +361,44 @@ export default function AllServicesModal({
                   </TouchableOpacity>
                 ))
               )
+            ) : loading && categoryBoxes.length === 0 ? (
+              <View style={styles.gridContainer}>
+                {[0, 1, 2, 3, 4, 5].map((k) => (
+                  <View
+                    key={k}
+                    style={[
+                      styles.categoryBoxCard,
+                      { backgroundColor: "#f1f5f9", borderColor: "#e2e8f0" },
+                    ]}
+                  />
+                ))}
+              </View>
+            ) : error && categoryBoxes.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Sparkles size={36} color="#ef4444" />
+                <Text style={[styles.emptyTitle, { color: "#991b1b" }]}>Could not load services</Text>
+                <Text style={styles.emptySub}>{error}</Text>
+                {onRetry && (
+                  <TouchableOpacity
+                    onPress={onRetry}
+                    style={{
+                      marginTop: 12,
+                      backgroundColor: "#dc2626",
+                      paddingHorizontal: 18,
+                      paddingVertical: 10,
+                      borderRadius: 12,
+                    }}
+                  >
+                    <Text style={{ color: "#ffffff", fontWeight: "800", fontSize: 13 }}>Retry</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ) : categoryBoxes.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Sparkles size={36} color="#94a3b8" />
+                <Text style={styles.emptyTitle}>No services published yet</Text>
+                <Text style={styles.emptySub}>Services added from Admin will appear here automatically.</Text>
+              </View>
             ) : (
               /* Home-Style 2-Column Pastel Box Cards with Clear Thumbnails */
               <View style={styles.gridContainer}>
@@ -559,6 +464,9 @@ export default function AllServicesModal({
           initialSubCategory={drillDownState.subCategory}
           customServices={drillDownState.customServices}
           liveServices={liveServices}
+          loading={loading}
+          error={error}
+          onRetry={onRetry}
           onBookService={(selectedSvc) => {
             const fallbackCat: Category = drillDownState.parentCategory ||
               categories[0] || {

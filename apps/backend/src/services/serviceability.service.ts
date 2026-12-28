@@ -62,7 +62,7 @@ const formatAreaSummary = (area: IServiceArea, distanceKm?: number) => ({
  */
 export async function checkServiceability(
   input: ServiceabilityQuery,
-  options: { requireCoordinates?: boolean } = {}
+  options: { requireCoordinates?: boolean; bypassZeroAreaInTest?: boolean } = {}
 ): Promise<ServiceabilityResult> {
   const rawLat = input.lat ?? input.latitude;
   const rawLng = input.lng ?? input.longitude;
@@ -110,14 +110,23 @@ export async function checkServiceability(
     };
   }
 
-  // In automated tests running against an empty MongoMemoryServer before any ServiceArea is seeded,
-  // avoid breaking unrelated legacy phase tests; as soon as any ServiceArea doc exists (or in non-test env), enforce strictly.
   const totalAreas = await ServiceArea.countDocuments({});
-  if (totalAreas === 0 && process.env.NODE_ENV === "test") {
+  if (totalAreas === 0) {
+    if (
+      options.bypassZeroAreaInTest &&
+      process.env.NODE_ENV === "test" &&
+      process.env.STRICT_ZERO_AREA_IN_TEST !== "true"
+    ) {
+      return {
+        serviceable: true,
+        area: null,
+        message: "Serviceable (no test service areas configured).",
+      };
+    }
     return {
-      serviceable: true,
+      serviceable: false,
       area: null,
-      message: "Serviceable (no test service areas configured).",
+      message: "No service area configured — all orders and bookings are currently blocked.",
     };
   }
 
@@ -126,7 +135,7 @@ export async function checkServiceability(
     return {
       serviceable: false,
       area: null,
-      message: "Currently unserviceable in your area. We are expanding soon!",
+      message: "No active service area configured — all orders and bookings are currently blocked.",
     };
   }
 

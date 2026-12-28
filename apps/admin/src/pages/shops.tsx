@@ -553,7 +553,13 @@ export default function ShopsManagementPage() {
     }
   };
 
-  const handleApproveKyc = async (shop: ShopItem) => {
+  const handleApproveKyc = async (shop: ShopItem, requireConfirm = false) => {
+    if (
+      requireConfirm &&
+      !window.confirm(`Approve "${shop.name}" and mark its KYC as APPROVED so it appears in the Customer App?`)
+    ) {
+      return;
+    }
     try {
       await apiClient.put(`/admin/shops/${shop.shopId}/approve`);
       setSuccessToast(`Shop "${shop.name}" approved and KYC verified!`);
@@ -926,21 +932,23 @@ export default function ShopsManagementPage() {
                             </a>
                           )}
 
-                          {/* Quick KYC Action Buttons */}
-                          {shop.kycStatus === "PENDING" && (
-                            <div className="flex items-center gap-1.5 pt-1">
+                          {/* Quick Approve + KYC Verify Action (for pending OR legacy shops missing approval/KYC) */}
+                          {(!shop.isApproved || shop.kycStatus !== "APPROVED") && (
+                            <div className="flex items-center gap-1.5 pt-1 flex-wrap">
                               <button
-                                onClick={() => handleApproveKyc(shop)}
+                                onClick={() => handleApproveKyc(shop, true)}
                                 className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-bold shadow-sm transition"
                               >
-                                Approve
+                                Approve + Mark KYC Approved
                               </button>
-                              <button
-                                onClick={() => handleRejectKyc(shop)}
-                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-bold shadow-sm transition"
-                              >
-                                Reject
-                              </button>
+                              {shop.kycStatus === "PENDING" && (
+                                <button
+                                  onClick={() => handleRejectKyc(shop)}
+                                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-bold shadow-sm transition"
+                                >
+                                  Reject
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>

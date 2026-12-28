@@ -80,7 +80,7 @@ export const SULTANGANJ_SERVICE_AREA_SEED = {
   wards: SULTANGANJ_WARDS,
   centerLat: 25.2412,
   centerLng: 86.7376,
-  radiusKm: 12,
+  radiusKm: 7,
   isActive: true,
   notes: "Sultanganj Nagar Parishad Launch Zone (Wards 1-26)",
 };

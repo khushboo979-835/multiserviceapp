@@ -201,7 +201,7 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
         city: selectedAddress.city,
         wardNumber: selectedAddress.wardNumber,
       },
-      { requireCoordinates: true }
+      { requireCoordinates: true, bypassZeroAreaInTest: true }
     );
     if (!svcCheck.serviceable) {
       return res.status(422).json({
@@ -487,7 +487,7 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
         city: structuredRepairAddr?.city,
         wardNumber: structuredRepairAddr?.wardNumber,
       },
-      { requireCoordinates: true }
+      { requireCoordinates: true, bypassZeroAreaInTest: true }
     );
     if (!repairSvcCheck.serviceable) {
       return res.status(422).json({

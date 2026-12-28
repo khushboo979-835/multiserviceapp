@@ -24,7 +24,6 @@ import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useBookingStore } from "../../../src/store/useBookingStore";
 import { Category, Subcategory, Booking, BookingStatus, BookingFormConfig } from "../../../src/types";
 import DynamicFormBuilder from "../../../src/components/booking/DynamicFormBuilder";
-import BrandLogo from "../../../src/components/common/BrandLogo";
 import SafeImage from "../../../src/components/common/SafeImage";
 import {
   catalogKeys,
@@ -35,7 +34,6 @@ import {
   fetchCatalogServices,
   filterLiveServicesByCategory,
 } from "../../../src/api/catalog";
-import InishaHeader from "../../../src/components/common/InishaHeader";
 import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
@@ -98,6 +96,8 @@ import {
   ShoppingCart,
   Lock,
   Truck,
+  Wallet,
+  CheckCircle2,
 } from "lucide-react-native";
 
 const SUGGESTIONS = [
@@ -304,6 +304,7 @@ export default function CustomerHomeScreen() {
   const [isShopRegisterOpen, setIsShopRegisterOpen] = useState(false);
   const [isMerchantHubOpen, setIsMerchantHubOpen] = useState(false);
   const [selectedShopFilter, setSelectedShopFilter] = useState("ALL");
+  const [activeHomeMode, setActiveHomeMode] = useState<"ALL" | "DELIVERY" | "SERVICES">("ALL");
   const [isCallOpen, setIsCallOpen] = useState(false);
   const [callType, setCallType] = useState<"AUDIO" | "VIDEO">("AUDIO");
 
@@ -728,7 +729,7 @@ export default function CustomerHomeScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: insets.top + 8,
+            paddingTop: 0,
             paddingBottom: Math.max(insets.bottom, 24) + 64,
           },
         ]}
@@ -737,65 +738,95 @@ export default function CustomerHomeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={["#2563eb"]}
-            tintColor="#2563eb"
+            colors={["#0b532f"]}
+            tintColor="#0b532f"
           />
         }
       >
-        {/* Official Inisha Brand Header (Matching Design Mockup) */}
-        <InishaHeader
-          onProfilePress={() => router.push("/(customer)/(tabs)/profile")}
-          onSearchPress={handleHeaderSearchPress}
-          onNotificationPress={() => {
-            Alert.alert("Inisha Notifications", "Your latest updates & order alerts appear here.");
-          }}
-        />
-
-        {/* 1. Location Bar: Deliver/Service at Sultanganj */}
-        <View style={styles.topHeader}>
-          <TouchableOpacity
-            onPress={() => setIsLocationModalOpen(true)}
-            style={styles.locationContainer}
-            activeOpacity={0.8}
-          >
-            <View style={styles.locationPinBox}>
-              <MapPin size={18} color="#0f172a" />
-            </View>
-            <View>
-              <Text style={styles.deliverLabel}>Deliver/Service at</Text>
-              <View style={styles.cityNameRow}>
-                <Text style={styles.cityNameText}>{userLocationCity}</Text>
-                <ChevronRight size={16} color="#0f172a" style={{ marginTop: 2 }} />
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          <View style={styles.headerRightButtons}>
+        {/* Reference-inspired Green Hero Header (own Inisha assets & real modes only) */}
+        <View style={[styles.heroHeader, { paddingTop: insets.top + 10 }]}>
+          <View style={styles.heroTopRow}>
             <TouchableOpacity
               onPress={() => setIsLocationModalOpen(true)}
-              style={styles.headerIconBtn}
-              activeOpacity={0.7}
+              style={styles.heroLocationBtn}
+              activeOpacity={0.8}
             >
-              <Compass size={18} color="#0f172a" />
+              <Image
+                source={require("../../../assets/icon.png")}
+                style={styles.heroBrandLogo}
+                resizeMode="cover"
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.heroDeliverLabel}>INISHA CITY • DELIVER / SERVICE AT</Text>
+                <View style={styles.heroCityRow}>
+                  <MapPin size={14} color="#a7f3d0" />
+                  <Text style={styles.heroCityText} numberOfLines={1}>
+                    {userLocationCity}
+                    {activeSavedAddress?.wardNumber ? ` • Ward ${activeSavedAddress.wardNumber}` : ""}
+                  </Text>
+                  <ChevronRight size={15} color="#ffffff" />
+                </View>
+              </View>
             </TouchableOpacity>
-          </View>
-        </View>
 
-        {/* 2. Search Bar with Mic & Suggestions (Matching Image 1) */}
-        <View style={styles.searchContainer}>
-          <View style={styles.searchBar}>
+            <View style={styles.heroActionsRow}>
+              <TouchableOpacity
+                onPress={() => router.push("/(customer)/(tabs)/wallet" as any)}
+                style={styles.heroWalletBtn}
+                activeOpacity={0.8}
+              >
+                <Wallet size={14} color="#fde047" />
+                <Text style={styles.heroWalletText}>₹{Number(user?.walletBalance || 0).toFixed(0)}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => router.push("/(customer)/(tabs)/profile")}
+                style={styles.heroIconBtn}
+                activeOpacity={0.8}
+              >
+                <User size={17} color="#ffffff" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Segmented Mode Tabs: only real features (All, Delivery, Services) */}
+          <View style={styles.heroModeBar}>
+            {(
+              [
+                { id: "ALL", label: "ALL" },
+                { id: "DELIVERY", label: "DELIVERY" },
+                { id: "SERVICES", label: "SERVICES" },
+              ] as const
+            ).map((tab) => {
+              const active = activeHomeMode === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  onPress={() => setActiveHomeMode(tab.id)}
+                  style={[styles.heroModeTab, active && styles.heroModeTabActive]}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.heroModeTabText, active && styles.heroModeTabTextActive]}>
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Hero Search Input */}
+          <View style={styles.heroSearchBar}>
             <TouchableOpacity onPress={handleSearchSubmit} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Search size={20} color="#2563eb" />
+              <Search size={18} color="#a7f3d0" />
             </TouchableOpacity>
             <TextInput
               ref={searchInputRef}
-              placeholder="Search products, services..."
-              placeholderTextColor="#94a3b8"
+              placeholder="Search products, local shops, electrician..."
+              placeholderTextColor="#cbd5e1"
               value={searchQuery}
               onChangeText={setSearchQuery}
               returnKeyType="search"
               onSubmitEditing={handleSearchSubmit}
-              style={styles.searchInput}
+              style={styles.heroSearchInput}
             />
             {searchQuery.length > 0 && (
               <TouchableOpacity
@@ -803,7 +834,7 @@ export default function CustomerHomeScreen() {
                 style={{ padding: 6 }}
                 activeOpacity={0.7}
               >
-                <X size={16} color="#64748b" />
+                <X size={16} color="#ffffff" />
               </TouchableOpacity>
             )}
             <TouchableOpacity
@@ -811,30 +842,44 @@ export default function CustomerHomeScreen() {
               style={styles.voiceMicBtn}
               activeOpacity={0.7}
             >
-              <Mic size={18} color="#475569" />
+              <Mic size={17} color="#e2e8f0" />
             </TouchableOpacity>
           </View>
 
-          {/* Suggestion Chips Row */}
-          <View style={styles.suggestionRow}>
-            <Text style={styles.suggestionLabel}>Suggestion: </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {/* Quick Suggestions */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               {SUGGESTIONS.map((sug, idx) => (
                 <TouchableOpacity
                   key={idx}
                   onPress={() => handleSuggestionClick(sug)}
-                  style={styles.suggestionChip}
+                  style={styles.heroSuggestionChip}
                 >
-                  <Text style={styles.suggestionText}>
-                    {sug}
-                    {idx < SUGGESTIONS.length - 1 ? "," : ""}
-                  </Text>
+                  <Text style={styles.heroSuggestionText}>{sug}</Text>
                 </TouchableOpacity>
               ))}
-            </ScrollView>
-          </View>
+            </View>
+          </ScrollView>
 
-          {/* Live Home Search Results Panel */}
+          {/* Compact Serviceability Status Strip when checked & serviceable */}
+          {serviceability.checked && serviceability.serviceable && (
+            <TouchableOpacity
+              onPress={() => setIsLocationModalOpen(true)}
+              style={styles.heroServiceablePill}
+              activeOpacity={0.85}
+            >
+              <CheckCircle2 size={14} color="#86efac" />
+              <Text style={styles.heroServiceableText} numberOfLines={1}>
+                Serviceable in {serviceability.area?.city || "your area"}
+                {serviceability.area?.pincodes?.[0] ? ` (${serviceability.area.pincodes[0]})` : ""}
+              </Text>
+              <Text style={styles.heroServiceableAction}>Change</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Live Home Search Results Panel */}
+        <View style={styles.searchContainer}>
           {searchQuery.trim().length > 0 && (
             <View
               style={{
@@ -961,8 +1006,9 @@ export default function CustomerHomeScreen() {
           />
         ) : (
         <>
-        {/* Main 2x2 Visual Hub Grid: City Service, Inisha Store, Inisha Food, Inisha Grocery */}
+        {/* Main Visual Hub Grid: Own icons only (no external Unsplash food/shop images) */}
         <View style={styles.mainHubGridWrapper}>
+          {activeHomeMode !== "DELIVERY" && (
           <View style={styles.mainHubRow}>
             {/* 1. City Service Card */}
             <TouchableOpacity
@@ -973,7 +1019,7 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#dbeafe" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#dbeafe" }]}>
-                  <Text style={[styles.hubPillText, { color: "#1d4ed8" }]}>15+ Services</Text>
+                  <Text style={[styles.hubPillText, { color: "#1d4ed8" }]}>Verified Experts</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
@@ -986,12 +1032,8 @@ export default function CustomerHomeScreen() {
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#0284c7" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#eff6ff" }]}>
+                  <Wrench size={26} color="#0284c7" />
                 </View>
               </View>
             </TouchableOpacity>
@@ -1005,30 +1047,28 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#ffedd5" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#ffedd5" }]}>
-                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>Fast Delivery</Text>
+                  <Text style={[styles.hubPillText, { color: "#c2410c" }]}>Local Delivery</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Store</Text>
                 <Text style={styles.hubCardSubSingle} numberOfLines={2}>
-                  Fashion, Electronics, Mobiles & Retail
+                  Electronics, Mobiles & Local Retail
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#ea580c" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#fff7ed" }]}>
+                  <ShoppingBag size={26} color="#ea580c" />
                 </View>
               </View>
             </TouchableOpacity>
           </View>
+          )}
 
+          {activeHomeMode !== "SERVICES" && (
           <View style={styles.mainHubRow}>
             {/* 3. Inisha Food Card */}
             <TouchableOpacity
@@ -1044,25 +1084,21 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#fee2e2" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#fee2e2" }]}>
-                  <Text style={[styles.hubPillText, { color: "#b91c1c" }]}>30-Min Delivery</Text>
+                  <Text style={[styles.hubPillText, { color: "#b91c1c" }]}>Fresh Delivery</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Food</Text>
                 <Text style={styles.hubCardSubSingle} numberOfLines={2}>
-                  Restaurants, Biryani, Fast Food & Meals
+                  Local Restaurants & Meals
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#dc2626" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#fef2f2" }]}>
+                  <Utensils size={26} color="#dc2626" />
                 </View>
               </View>
             </TouchableOpacity>
@@ -1081,45 +1117,26 @@ export default function CustomerHomeScreen() {
               <View style={[styles.hubCornerOrb, { backgroundColor: "#dcfce7" }]} />
               <View style={styles.hubCardTopRow}>
                 <View style={[styles.hubPillBadge, { backgroundColor: "#dcfce7" }]}>
-                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>10-Min Fast</Text>
+                  <Text style={[styles.hubPillText, { color: "#15803d" }]}>Daily Essentials</Text>
                 </View>
               </View>
               <View style={styles.hubTextSection}>
                 <Text style={styles.hubCardTitle} numberOfLines={1}>Inisha Grocery</Text>
                 <Text style={styles.hubCardSubSingle} numberOfLines={2}>
-                  Fresh Vegetables, Atta, Oil & Essentials
+                  Fresh Vegetables, Atta, Oil & Kirana
                 </Text>
               </View>
               <View style={styles.hubCardBottomRow}>
                 <View style={[styles.hubArrowBtn, { backgroundColor: "#16a34a" }]}>
                   <ArrowRight size={14} color="#ffffff" />
                 </View>
-                <View style={styles.hubThumbFrame}>
-                  <SafeImage
-                    uri="https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&q=80"
-                    style={styles.hubCornerThumb}
-                    resizeMode="contain"
-                  />
+                <View style={[styles.hubThumbFrame, { backgroundColor: "#f0fdf4" }]}>
+                  <ShoppingCart size={26} color="#16a34a" />
                 </View>
               </View>
             </TouchableOpacity>
           </View>
-        </View>
-
-        {/* Floating Notification Banner (Matching Image 2 Mockup) */}
-        <View style={styles.notifBannerCard}>
-          <View style={styles.notifBadgeCircle}>
-            <Bell size={18} color="#ffffff" />
-            <View style={styles.notifDot} />
-          </View>
-          <View style={styles.notifContent}>
-            <Text style={styles.notifTitle}>Notification</Text>
-            <Text style={styles.notifDesc} numberOfLines={2}>
-              Welcome to Inisha! Doorstep home repair, salon & instant grocery delivery is ready for you.
-            </Text>
-            <Text style={styles.notifTime}>1 min ago</Text>
-          </View>
-          <ChevronRight size={18} color="#94a3b8" />
+          )}
         </View>
 
         {/* 3. Special Offers Banner Carousel (Single Auto-Scrolling Carousel) */}
@@ -1208,7 +1225,17 @@ export default function CustomerHomeScreen() {
                     </View>
                   </View>
                   <View style={styles.offerImgBox}>
-                    <SafeImage uri={offer.imageUrl || "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=800&q=80"} style={styles.offerImg} resizeMode="cover" />
+                    {offer.imageUrl ? (
+                      <SafeImage uri={offer.imageUrl} style={styles.offerImg} resizeMode="cover" />
+                    ) : (
+                      <View style={{ flex: 1, backgroundColor: "#0b532f", alignItems: "center", justifyContent: "center" }}>
+                        <Image
+                          source={require("../../../assets/icon.png")}
+                          style={{ width: 52, height: 52, borderRadius: 12 }}
+                          resizeMode="cover"
+                        />
+                      </View>
+                    )}
                   </View>
                 </TouchableOpacity>
               );
@@ -1230,6 +1257,7 @@ export default function CustomerHomeScreen() {
         </View>
 
         {/* 4. Explore Categories: MongoDB-backed live catalog */}
+        {activeHomeMode !== "DELIVERY" && (
         <View style={styles.exploreSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Explore Categories</Text>
@@ -1363,8 +1391,10 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        )}
 
         {/* 4.8 Local Neighborhood Shops & Food Express Delivery */}
+        {activeHomeMode !== "SERVICES" && (
         <View style={styles.topDealsSection}>
           <View style={styles.sectionHeaderRow}>
             <View>
@@ -1466,6 +1496,7 @@ export default function CustomerHomeScreen() {
             </ScrollView>
           )}
         </View>
+        )}
 
         {/* Sponsored Ads (Middle Slot - Admin Controlled) */}
         <SponsoredAdsBanner
@@ -1489,6 +1520,7 @@ export default function CustomerHomeScreen() {
         />
 
         {/* 5. Popular Services (2-Column Vertical Up/Down Grid - Dynamic Live Data) */}
+        {activeHomeMode !== "DELIVERY" && (
         <View style={styles.popularServicesSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Popular Services</Text>
@@ -1573,8 +1605,10 @@ export default function CustomerHomeScreen() {
             </View>
           )}
         </View>
+        )}
 
         {/* 6. Top Deals (2-Column Vertical Grid with Real Product Photos & Add button) */}
+        {activeHomeMode !== "SERVICES" && (
         <View style={styles.topDealsSection}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Top Deals</Text>
@@ -1653,8 +1687,7 @@ export default function CustomerHomeScreen() {
             </View>
           )}
         </View>
-
-
+        )}
 
         {/* Sponsored Ads (Bottom Slot - Admin Controlled) */}
         <SponsoredAdsBanner
@@ -2110,6 +2143,165 @@ const styles = StyleSheet.create({
   screenContainer: {
     flex: 1,
     backgroundColor: "#f8fafc",
+  },
+  heroHeader: {
+    backgroundColor: "#0b532f",
+    marginHorizontal: -18,
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    marginBottom: 10,
+  },
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+    gap: 8,
+  },
+  heroLocationBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  heroBrandLogo: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+  },
+  heroDeliverLabel: {
+    fontSize: 9,
+    fontWeight: "800",
+    color: "#a7f3d0",
+    letterSpacing: 0.6,
+  },
+  heroCityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 1,
+  },
+  heroCityText: {
+    fontSize: 14,
+    fontWeight: "900",
+    color: "#ffffff",
+    flexShrink: 1,
+  },
+  heroActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  heroWalletBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
+  heroWalletText: {
+    fontSize: 12,
+    fontWeight: "900",
+    color: "#ffffff",
+  },
+  heroIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroModeBar: {
+    flexDirection: "row",
+    backgroundColor: "#083d22",
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 10,
+    gap: 4,
+  },
+  heroModeTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroModeTabActive: {
+    backgroundColor: "#ffffff",
+  },
+  heroModeTabText: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#cbd5e1",
+    letterSpacing: 0.4,
+  },
+  heroModeTabTextActive: {
+    color: "#0b532f",
+  },
+  heroSearchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#14663c",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  heroSearchInput: {
+    flex: 1,
+    marginLeft: 8,
+    fontSize: 13,
+    color: "#ffffff",
+    fontWeight: "600",
+    paddingVertical: 0,
+  },
+  heroSuggestionChip: {
+    backgroundColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.15)",
+  },
+  heroSuggestionText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#ecfdf5",
+  },
+  heroServiceablePill: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(6, 78, 59, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(134, 239, 172, 0.35)",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 6,
+  },
+  heroServiceableText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#dcfce7",
+  },
+  heroServiceableAction: {
+    fontSize: 11,
+    fontWeight: "900",
+    color: "#86efac",
   },
   scrollView: {
     flex: 1,

@@ -110,6 +110,19 @@ export default function App({ Component, pageProps }: AppProps) {
   const [activeToast, setActiveToast] = useState<LiveAdminAlert | null>(null);
   const [unreadBookings, setUnreadBookings] = useState(0);
   const [unreadOrders, setUnreadOrders] = useState(0);
+  const [noActiveServiceArea, setNoActiveServiceArea] = useState(false);
+
+  const checkActiveServiceAreas = async () => {
+    try {
+      const res = await apiClient.get("/serviceability/admin/areas");
+      if (res.data?.success && Array.isArray(res.data.areas)) {
+        const activeCount = res.data.areas.filter((a: any) => a.isActive !== false).length;
+        setNoActiveServiceArea(activeCount === 0);
+      }
+    } catch {
+      // ignore if request fails or unauthorized
+    }
+  };
   const [globalSearch, setGlobalSearch] = useState("");
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
   const [notificationsList, setNotificationsList] = useState<any[]>([]);
@@ -224,10 +237,11 @@ export default function App({ Component, pageProps }: AppProps) {
   useEffect(() => {
     if (authChecked) {
       fetchLiveNotifications();
+      void checkActiveServiceAreas();
       const interval = setInterval(fetchLiveNotifications, 10000);
       return () => clearInterval(interval);
     }
-  }, [authChecked]);
+  }, [authChecked, router.pathname]);
 
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -802,6 +816,22 @@ export default function App({ Component, pageProps }: AppProps) {
 
         {/* Dynamic Responsive Page Content */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-50 p-4 sm:p-6 lg:p-8">
+          {noActiveServiceArea && (
+            <div className="mb-5 bg-red-600 text-white rounded-2xl px-4 py-3 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-xs font-bold">
+                <ShieldAlert size={18} className="shrink-0" />
+                <span>
+                  No service area configured — all orders &amp; bookings are blocked until an active Service Area is enabled.
+                </span>
+              </div>
+              <Link
+                href="/service-areas"
+                className="bg-white text-red-700 hover:bg-red-50 font-black text-xs px-3.5 py-1.5 rounded-xl shrink-0 text-center"
+              >
+                Configure Service Areas →
+              </Link>
+            </div>
+          )}
           <Component {...pageProps} />
         </div>
 

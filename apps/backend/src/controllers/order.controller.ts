@@ -209,7 +209,7 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         city: deliveryAddress.city,
         wardNumber: deliveryAddress.wardNumber,
       },
-      { requireCoordinates: true }
+      { requireCoordinates: true, bypassZeroAreaInTest: true }
     );
     if (!svcCheck.serviceable) {
       return res.status(422).json({

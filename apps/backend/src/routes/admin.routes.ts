@@ -1126,6 +1126,13 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
 
     return res.status(200).json({
       success: true,
+      bookings: bookings.map((b: any) => ({
+        bookingId: b.bookingId || b._id?.toString(),
+        serviceTitle: formatHumanServiceLabel(b.serviceTitle || b.serviceName || b.categoryId),
+        status: (b.status || "PLACED").toUpperCase(),
+        selectedAddress: b.selectedAddress || null,
+        createdAt: b.createdAt,
+      })),
       profile: {
         id: userIdStr,
         name: userName,
@@ -1139,11 +1146,13 @@ router.get("/users/:id/customer-360", async (req: Request, res: Response) => {
           orders[0]?.deliveryAddress?.street ||
           "",
         city: user?.city || orders[0]?.deliveryAddress?.city || "",
+        savedAddresses: Array.isArray(user?.savedAddresses) ? user.savedAddresses : [],
         walletBalance: user?.walletBalance || 0,
         isBlocked: Boolean(user?.isBlocked),
         joinDate: user?.createdAt || bookings[0]?.createdAt || null,
         role: user?.role || "CUSTOMER",
       },
+      savedAddresses: Array.isArray(user?.savedAddresses) ? user.savedAddresses : [],
       summary: {
         totalOrders,
         totalBookings,

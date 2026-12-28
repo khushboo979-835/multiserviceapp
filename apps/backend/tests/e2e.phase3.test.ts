@@ -1421,6 +1421,7 @@ async function runPhase3Tests() {
     const seedAreaRes = await api.post("/serviceability/admin/seed-sultanganj", {}, adminHdr);
     assert.equal(seedAreaRes.status, 200, JSON.stringify(seedAreaRes.data));
     assert.equal(seedAreaRes.data.area.wards.length, 26);
+    assert.equal(seedAreaRes.data.area.radiusKm, 7);
     const ward13 = seedAreaRes.data.area.wards.find((w: any) => w.number === 13);
     assert.ok(ward13 && ward13.mohallas.some((m: string) => m.includes("आर्यन रोड")));
 
@@ -1441,6 +1442,9 @@ async function runPhase3Tests() {
       pincode: "813213",
     });
     assert.equal(chkStructuredOk.data.serviceable, true);
+
+    const chkOutsideBhagalpur = await api.post("/serviceability/check", { lat: 25.2425, lng: 86.9842 });
+    assert.equal(chkOutsideBhagalpur.data.serviceable, false);
 
     const chkOutsidePatna = await api.post("/serviceability/check", { lat: 25.60, lng: 85.14 });
     assert.equal(chkOutsidePatna.data.serviceable, false);
@@ -1576,7 +1580,38 @@ async function runPhase3Tests() {
     );
     assert.equal(disabledAreaOrder.status, 422);
 
-    console.log("  ✓ Test 17 passed (Part 4 Serviceability: Seed, /check, 422 Enforcement, Structured Address, Old App 1.1.0 & Toggle)");
+    // 6. Zero ServiceArea documents in DB -> /check and strict order reject clearly
+    const prevStrictFlag = process.env.STRICT_ZERO_AREA_IN_TEST;
+    process.env.STRICT_ZERO_AREA_IN_TEST = "true";
+    try {
+      await api.delete("/serviceability/admin/areas/area_sultanganj_bhagalpur_bihar", adminHdr).catch(() => null);
+      const { ServiceArea } = await import("../src/models/ServiceArea");
+      await ServiceArea.deleteMany({});
+      const zeroAreaCheck = await api.post("/serviceability/check", { lat: 25.2412, lng: 86.7376 });
+      assert.equal(zeroAreaCheck.data.serviceable, false);
+      assert.ok(String(zeroAreaCheck.data.message || "").toLowerCase().includes("no service area"));
+      const zeroAreaOrder = await api.post(
+        "/orders/checkout",
+        {
+          shopId: bulkTargetShop.shopId,
+          items: [{ productId: p3ProdId, quantity: 1 }],
+          deliveryAddress: {
+            street: "Station Road",
+            coordinates: [86.7376, 25.2412],
+            phone: customer.phoneNumber,
+          },
+          paymentMethod: "COD",
+        },
+        custHdr
+      );
+      assert.equal(zeroAreaOrder.status, 422);
+      assert.ok(String(zeroAreaOrder.data.message || "").toLowerCase().includes("no service area"));
+    } finally {
+      if (prevStrictFlag === undefined) delete process.env.STRICT_ZERO_AREA_IN_TEST;
+      else process.env.STRICT_ZERO_AREA_IN_TEST = prevStrictFlag;
+    }
+
+    console.log("  ✓ Test 17 passed (Part 4 Serviceability: Seed, /check, 422 Enforcement, Structured Address, Old App 1.1.0, Zero-Area Block & Toggle)");
 
     console.log("\n[Phase3 E2E] ALL 17 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {

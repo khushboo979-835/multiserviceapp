@@ -32,6 +32,7 @@ import { fetchCatalogMobileRepairs } from "../../api/catalog";
 import { apiClient } from "../../api/apiClient";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
+import { useAddressStore } from "../../store/useAddressStore";
 import { LocationService } from "../../services/location.service";
 import { MobileBrand } from "../../types";
 
@@ -50,6 +51,13 @@ export default function BrandRepairModal({
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const serviceability = useAddressStore((s) => s.serviceability);
+  const activeSavedAddress = useAddressStore((s) =>
+    s.savedAddresses.find((a) => a.id === s.activeAddressId) ||
+    s.savedAddresses.find((a) => a.isDefault) ||
+    s.savedAddresses[0] ||
+    null
+  );
 
   const [brands, setBrands] = useState<MobileBrand[]>([]);
   const [brandsLoading, setBrandsLoading] = useState<boolean>(false);
@@ -108,9 +116,16 @@ export default function BrandRepairModal({
       } else {
         setSelectedIssues([]);
       }
-      setCustomProblem("");
-      setCustomerAddress(user?.address || "");
-      setCustomerCoordinates(null);
+    const handlePrefillAddr = activeSavedAddress?.formattedAddress || user?.address || "";
+    setCustomProblem("");
+    setCustomerAddress(handlePrefillAddr);
+    setCustomerCoordinates(
+      activeSavedAddress &&
+      typeof activeSavedAddress.latitude === "number" &&
+      typeof activeSavedAddress.longitude === "number"
+        ? { latitude: activeSavedAddress.latitude, longitude: activeSavedAddress.longitude }
+        : null
+    );
     }
   }, [visible, initialBrand, brands, user]);
 
@@ -189,6 +204,13 @@ export default function BrandRepairModal({
       return;
     }
 
+    if (serviceability.checked && !serviceability.serviceable) {
+      Alert.alert(
+        "Unserviceable Area",
+        serviceability.message || "Doorstep repair is not available in your selected location yet."
+      );
+      return;
+    }
     if (!customerAddress.trim()) {
       Alert.alert("Address Required", "Please enter your doorstep address so our technician can reach you.");
       return;
@@ -216,7 +238,26 @@ export default function BrandRepairModal({
       userId: user.id || (user as any)._id,
       customerName: user.name || "",
       customerPhone: user.phoneNumber,
-      address: customerAddress.trim(),
+      address: {
+        ...(activeSavedAddress
+          ? {
+              state: activeSavedAddress.state,
+              district: activeSavedAddress.district,
+              block: activeSavedAddress.block,
+              city: activeSavedAddress.city,
+              wardNumber: activeSavedAddress.wardNumber,
+              mohalla: activeSavedAddress.mohalla,
+              road: activeSavedAddress.road,
+              houseNo: activeSavedAddress.houseNo,
+              pincode: activeSavedAddress.pincode,
+              contactName: activeSavedAddress.contactName,
+              receiverPhone: activeSavedAddress.receiverPhone,
+            }
+          : {}),
+        formattedAddress: customerAddress.trim(),
+        latitude: customerCoordinates.latitude,
+        longitude: customerCoordinates.longitude,
+      },
       latitude: customerCoordinates.latitude,
       longitude: customerCoordinates.longitude,
       scheduledDate: new Date().toISOString().split("T")[0],

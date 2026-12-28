@@ -106,6 +106,12 @@ export default function ProductsPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [customCategoryName, setCustomCategoryName] = useState("");
 
+  // Bulk Selection + Preview Tool State
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkShopId, setBulkShopId] = useState<string>("");
+  const [bulkPreviewAction, setBulkPreviewAction] = useState<"ASSIGN_SHOP" | "HIDE" | null>(null);
+  const [bulkExecuting, setBulkExecuting] = useState(false);
+
   // Form State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState({
@@ -162,6 +168,63 @@ export default function ProductsPage() {
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  const approvedShops = useMemo(
+    () =>
+      shopsList.filter(
+        (s) =>
+          s.shopId !== "inisha_official" &&
+          s.isActive !== false &&
+          Boolean(s.isApproved) &&
+          !s.isBlocked &&
+          String(s.kycStatus || "").toUpperCase() === "APPROVED"
+      ),
+    [shopsList]
+  );
+
+  const selectedProductsList = useMemo(
+    () => products.filter((p) => selectedIds.includes(p.id)),
+    [products, selectedIds]
+  );
+
+  const toggleSelectProduct = (productId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    const visibleIds = filteredProducts.map((p) => p.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleConfirmBulkAction = async () => {
+    if (!bulkPreviewAction || selectedIds.length === 0) return;
+    if (bulkPreviewAction === "ASSIGN_SHOP" && !bulkShopId) {
+      alert("Please select an approved shop first.");
+      return;
+    }
+    setBulkExecuting(true);
+    try {
+      await apiClient.post("/ecommerce/products/bulk", {
+        productIds: selectedIds,
+        action: bulkPreviewAction,
+        shopId: bulkPreviewAction === "ASSIGN_SHOP" ? bulkShopId : undefined,
+      });
+      setBulkPreviewAction(null);
+      setSelectedIds([]);
+      await fetchProducts();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err?.message || "Bulk update failed.");
+    } finally {
+      setBulkExecuting(false);
+    }
+  };
 
   // Filter products by search & category
   const filteredProducts = useMemo(() => {
@@ -546,6 +609,62 @@ export default function ProductsPage() {
           </div>
         </div>
 
+        {/* Bulk Selection Toolbar */}
+        {selectedIds.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="bg-amber-600 text-white text-xs font-black px-2.5 py-1 rounded-lg">
+                {selectedIds.length} Selected
+              </span>
+              <span className="text-xs font-bold text-slate-700">
+                Choose a bulk action (preview shown before confirming):
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800 underline"
+              >
+                Clear selection
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={bulkShopId}
+                onChange={(e) => setBulkShopId(e.target.value)}
+                className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 min-w-[210px]"
+              >
+                <option value="">-- Select Approved Shop --</option>
+                {approvedShops.map((s) => (
+                  <option key={s.shopId} value={s.shopId}>
+                    {s.name} ({s.shopId})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!bulkShopId) {
+                    alert("Please choose a real approved shop first.");
+                    return;
+                  }
+                  setBulkPreviewAction("ASSIGN_SHOP");
+                }}
+                className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-xl text-xs transition"
+              >
+                Assign to shop (Preview)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkPreviewAction("HIDE")}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs transition"
+              >
+                Hide selected
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Products Table */}
         <div className="bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
           {loading ? (
@@ -572,6 +691,18 @@ export default function ProductsPage() {
               <table className="w-full text-left text-xs text-slate-600">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-black uppercase text-[10px] tracking-wider">
                   <tr>
+                    <th className="py-3.5 px-3 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible products"
+                        checked={
+                          filteredProducts.length > 0 &&
+                          filteredProducts.every((p) => selectedIds.includes(p.id))
+                        }
+                        onChange={toggleSelectAllFiltered}
+                        className="w-4 h-4 accent-red-600 rounded cursor-pointer"
+                      />
+                    </th>
                     <th className="py-3.5 px-4">Product & Gallery</th>
                     <th className="py-3.5 px-4">Category</th>
                     <th className="py-3.5 px-4">Price & MRP</th>
@@ -589,7 +720,16 @@ export default function ProductsPage() {
                     const extraCount = gallery.length > 1 ? gallery.length - 1 : 0;
 
                     return (
-                      <tr key={product.id} className="hover:bg-slate-50/70 transition">
+                      <tr key={product.id} className={`hover:bg-slate-50/70 transition ${selectedIds.includes(product.id) ? "bg-amber-50/40" : ""}`}>
+                        <td className="py-3.5 px-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${product.name}`}
+                            checked={selectedIds.includes(product.id)}
+                            onChange={() => toggleSelectProduct(product.id)}
+                            className="w-4 h-4 accent-red-600 rounded cursor-pointer"
+                          />
+                        </td>
                         {/* Product Photo & Name */}
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-3">
@@ -1260,6 +1400,82 @@ export default function ProductsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Action Preview Modal */}
+      {bulkPreviewAction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="font-black text-base text-slate-900">
+                  {bulkPreviewAction === "ASSIGN_SHOP"
+                    ? "Preview: Assign Products to Shop"
+                    : "Preview: Hide Selected Products"}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {bulkPreviewAction === "ASSIGN_SHOP"
+                    ? `Linking ${selectedProductsList.length} product(s) to "${shopsById.get(bulkShopId)?.name || bulkShopId}"`
+                    : `${selectedProductsList.length} product(s) will be set Hidden (isActive: false). No products will be deleted.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkPreviewAction(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-800"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-4 divide-y divide-slate-100">
+              {selectedProductsList.map((prod) => (
+                <div key={prod.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-slate-900 truncate">{prod.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Current:{" "}
+                      {bulkPreviewAction === "ASSIGN_SHOP"
+                        ? prod.shopName || prod.shopId || "No shop linked"
+                        : prod.isActive !== false
+                        ? "Active"
+                        : "Already Hidden"}
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-bold text-emerald-700 shrink-0">
+                    →{" "}
+                    {bulkPreviewAction === "ASSIGN_SHOP"
+                      ? shopsById.get(bulkShopId)?.name || bulkShopId
+                      : "Hidden (isActive: false)"}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-100 flex justify-end gap-2.5 bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setBulkPreviewAction(null)}
+                disabled={bulkExecuting}
+                className="px-4 py-2 bg-white border border-slate-200 text-slate-700 font-bold rounded-xl text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmBulkAction}
+                disabled={bulkExecuting}
+                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white font-black rounded-xl text-xs shadow-md shadow-red-600/20"
+              >
+                {bulkExecuting
+                  ? "Applying..."
+                  : bulkPreviewAction === "ASSIGN_SHOP"
+                  ? `Confirm Assign (${selectedProductsList.length})`
+                  : `Confirm Hide (${selectedProductsList.length})`}
+              </button>
+            </div>
           </div>
         </div>
       )}

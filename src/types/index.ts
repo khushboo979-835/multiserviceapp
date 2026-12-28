@@ -21,11 +21,18 @@ export interface GeoLocation {
 export interface SavedAddress {
   id: string;
   tag: "Home" | "Work" | "Other";
+  state?: string;
+  district?: string;
+  block?: string;
+  city: string;
+  wardNumber?: number;
+  mohalla?: string;
+  road?: string;
   houseNo?: string;
   street: string;
   landmark?: string;
-  city: string;
   pincode?: string;
+  contactName?: string;
   receiverPhone?: string;
   formattedAddress: string;
   latitude?: number;

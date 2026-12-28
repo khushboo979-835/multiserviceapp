@@ -39,6 +39,8 @@ import InishaHeader from "../../../src/components/common/InishaHeader";
 import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanner";
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
+import UnserviceableBanner from "../../../src/components/location/UnserviceableBanner";
+import { useAddressStore } from "../../../src/store/useAddressStore";
 import { sendNewJobDispatchNotification } from "../../../src/utils/notifications";
 import AIChatSupportModal from "../../../src/components/common/AIChatSupportModal";
 import VoiceBookingModal from "../../../src/components/common/VoiceBookingModal";
@@ -252,6 +254,15 @@ export default function CustomerHomeScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [liveLocation, setLiveLocation] = useState<UserAddressDetails | null>(null);
   const [detectingGps, setDetectingGps] = useState(false);
+  const serviceability = useAddressStore((s) => s.serviceability);
+  const verifyServiceability = useAddressStore((s) => s.verifyServiceability);
+  const activeSavedAddress = useAddressStore((s) =>
+    s.savedAddresses.find((a) => a.id === s.activeAddressId) ||
+    s.savedAddresses.find((a) => a.isDefault) ||
+    s.savedAddresses[0] ||
+    null
+  );
+  const isUnserviceable = serviceability.checked && !serviceability.serviceable;
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [activeOfferIndex, setActiveOfferIndex] = useState(0);
   const offersScrollRef = useRef<ScrollView>(null);
@@ -332,11 +343,17 @@ export default function CustomerHomeScreen() {
             Number.isFinite(Number(parsed[1])) &&
             (Number(parsed[0]) !== 0 || Number(parsed[1]) !== 0)
           ) {
-            setLiveLocation({
+            const hydrated: UserAddressDetails = {
               formattedAddress: savedAddr,
               city: savedCity || "",
               latitude: Number(parsed[1]),
               longitude: Number(parsed[0]),
+            };
+            setLiveLocation(hydrated);
+            void verifyServiceability({
+              lat: hydrated.latitude,
+              lng: hydrated.longitude,
+              city: hydrated.city || undefined,
             });
             return;
           }
@@ -352,6 +369,11 @@ export default function CustomerHomeScreen() {
     try {
       const loc = await LocationService.getCurrentLocation();
       setLiveLocation(loc);
+      void verifyServiceability({
+        lat: loc.latitude,
+        lng: loc.longitude,
+        pincode: loc.postalCode,
+      });
     } catch (error) {
       setLiveLocation(null);
       console.error("Could not load customer GPS location:", error);
@@ -513,6 +535,13 @@ export default function CustomerHomeScreen() {
   };
 
   const handleFormSubmit = async (formValues: Record<string, any>) => {
+    if (isUnserviceable) {
+      Alert.alert(
+        "Unserviceable Area",
+        serviceability.message || "We are not available in your selected location yet."
+      );
+      return;
+    }
     const chosenServiceName =
       selectedSubcategory?.name ||
       draftBooking?.formValues?.service_name;
@@ -556,7 +585,26 @@ export default function CustomerHomeScreen() {
       Alert.alert("Location Required", "Please select or auto-detect your doorstep address with GPS.");
       return;
     }
-    const selectedAddress = { ...resolvedAddress, latitude, longitude };
+    const selectedAddress = {
+      ...(activeSavedAddress
+        ? {
+            state: activeSavedAddress.state,
+            district: activeSavedAddress.district,
+            block: activeSavedAddress.block,
+            city: activeSavedAddress.city,
+            wardNumber: activeSavedAddress.wardNumber,
+            mohalla: activeSavedAddress.mohalla,
+            road: activeSavedAddress.road,
+            houseNo: activeSavedAddress.houseNo,
+            pincode: activeSavedAddress.pincode,
+            contactName: activeSavedAddress.contactName,
+            receiverPhone: activeSavedAddress.receiverPhone,
+          }
+        : {}),
+      ...resolvedAddress,
+      latitude,
+      longitude,
+    };
 
     setBookingLoading(true);
     const idempotencyKey = `bk_idem_${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -904,6 +952,15 @@ export default function CustomerHomeScreen() {
           )}
         </View>
 
+        {/* Full Unserviceable Gate when outside active areas; hides ordering & booking */}
+        {isUnserviceable ? (
+          <UnserviceableBanner
+            message={serviceability.message}
+            cityLabel={liveLocation?.formattedAddress || userLocationCity}
+            onChangeLocation={() => setIsLocationModalOpen(true)}
+          />
+        ) : (
+        <>
         {/* Main 2x2 Visual Hub Grid: City Service, Inisha Store, Inisha Food, Inisha Grocery */}
         <View style={styles.mainHubGridWrapper}>
           <View style={styles.mainHubRow}>
@@ -1610,6 +1667,8 @@ export default function CustomerHomeScreen() {
             });
           }}
         />
+        </>
+        )}
 
         {/* Inisha AI Assistant Floating Box */}
         <TouchableOpacity
@@ -1808,6 +1867,16 @@ export default function CustomerHomeScreen() {
         onSelectLocation={(loc) => {
           setLiveLocation(loc);
           if (loc.city) setSelectedCity(loc.city);
+          void verifyServiceability({
+            lat: loc.latitude,
+            lng: loc.longitude,
+            pincode: loc.postalCode,
+            state: loc.state,
+            district: loc.district,
+            block: loc.block,
+            city: loc.city,
+            wardNumber: loc.wardNumber,
+          });
           if (loc.formattedAddress) {
             const AsyncStorage = require("@react-native-async-storage/async-storage").default;
             AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress).catch(() => {});

@@ -3,11 +3,19 @@ import { GeoLocation } from "../types";
 
 export interface UserAddressDetails {
   formattedAddress: string;
-  landmark?: string;
-  city?: string;
+  state?: string;
   district?: string;
+  block?: string;
+  city?: string;
+  wardNumber?: number;
+  mohalla?: string;
+  road?: string;
+  houseNo?: string;
+  landmark?: string;
   region?: string;
   postalCode?: string;
+  contactName?: string;
+  receiverPhone?: string;
   latitude: number;
   longitude: number;
 }

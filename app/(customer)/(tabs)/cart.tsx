@@ -44,6 +44,7 @@ import InishaHeader from "../../../src/components/common/InishaHeader";
 import SafeImage from "../../../src/components/common/SafeImage";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
 import DraggableLocationMap, { isValidMapCoordinate } from "../../../src/components/location/DraggableLocationMap";
+import UnserviceableBanner from "../../../src/components/location/UnserviceableBanner";
 import { apiClient } from "../../../src/api/apiClient";
 import { useAddressStore } from "../../../src/store/useAddressStore";
 
@@ -94,6 +95,15 @@ export default function CartScreen() {
     discount: number;
     total: number;
   } | null>(null);
+  const serviceability = useAddressStore((s) => s.serviceability);
+  const verifyServiceability = useAddressStore((s) => s.verifyServiceability);
+  const activeSavedAddress = useAddressStore((s) =>
+    s.savedAddresses.find((a) => a.id === s.activeAddressId) ||
+    s.savedAddresses.find((a) => a.isDefault) ||
+    s.savedAddresses[0] ||
+    null
+  );
+  const isUnserviceable = serviceability.checked && !serviceability.serviceable;
 
   // Reset idempotency key whenever cart contents change
   useEffect(() => {
@@ -141,6 +151,16 @@ export default function CartScreen() {
 
       if (resolvedCoords) {
         setDeliveryCoords(resolvedCoords);
+        void verifyServiceability({
+          lat: resolvedCoords[1],
+          lng: resolvedCoords[0],
+          pincode: savedAddress?.pincode,
+          state: savedAddress?.state,
+          district: savedAddress?.district,
+          block: savedAddress?.block,
+          city: savedAddress?.city,
+          wardNumber: savedAddress?.wardNumber,
+        });
       } else if (addrStr) {
         try {
           const geocoded = await LocationService.geocodeAddress(addrStr);
@@ -148,6 +168,11 @@ export default function CartScreen() {
             const nextCoords: [number, number] = [geocoded.longitude, geocoded.latitude];
             setDeliveryCoords(nextCoords);
             void AsyncStorage.setItem("@user_delivery_coords", JSON.stringify(nextCoords)).catch(() => {});
+            void verifyServiceability({
+              lat: geocoded.latitude,
+              lng: geocoded.longitude,
+              pincode: savedAddress?.pincode || geocoded.postalCode,
+            });
           }
         } catch {}
       }
@@ -310,6 +335,14 @@ export default function CartScreen() {
       setIsAddressModalOpen(true);
       return;
     }
+    if (isUnserviceable) {
+      Alert.alert(
+        "Unserviceable Area",
+        serviceability.message || "We are currently not delivering to your selected location."
+      );
+      setIsAddressModalOpen(true);
+      return;
+    }
 
     const targetShopId = useCartStore.getState().currentShopId || (items[0]?.product as any)?.shopId;
     if (!targetShopId) {
@@ -356,10 +389,24 @@ export default function CartScreen() {
                     : undefined,
               })),
               deliveryAddress: {
+                ...(activeSavedAddress
+                  ? {
+                      state: activeSavedAddress.state || "",
+                      district: activeSavedAddress.district || "",
+                      block: activeSavedAddress.block || "",
+                      city: activeSavedAddress.city || user.city || "",
+                      ...(activeSavedAddress.wardNumber ? { wardNumber: activeSavedAddress.wardNumber } : {}),
+                      mohalla: activeSavedAddress.mohalla || "",
+                      road: activeSavedAddress.road || "",
+                      houseNo: activeSavedAddress.houseNo || "",
+                      landmark: activeSavedAddress.landmark || "",
+                      pincode: activeSavedAddress.pincode || "",
+                      contactName: activeSavedAddress.contactName || user.name || "",
+                    }
+                  : { city: user.city || "" }),
                 street: deliveryAddress.trim(),
-                city: user.city || "",
                 ...(deliveryCoords ? { coordinates: deliveryCoords } : {}),
-                phone: user.phoneNumber,
+                phone: activeSavedAddress?.receiverPhone || user.phoneNumber,
               },
               paymentMethod: paymentMethod === "COD" ? "COD" : paymentMethod === "WALLET" ? "WALLET" : "UPI",
               couponCode: appliedCoupon?.code || "",
@@ -672,8 +719,25 @@ export default function CartScreen() {
             </TouchableOpacity>
           </View>
           <Text style={styles.addressText}>
-            {resolvingAddress ? "Looking up the address for this pin..." : deliveryAddress}
+            {resolvingAddress
+              ? "Looking up the address for this pin..."
+              : deliveryAddress || "No delivery address selected yet"}
           </Text>
+          {activeSavedAddress?.wardNumber ? (
+            <Text style={{ fontSize: 11, color: "#0f766e", fontWeight: "700", marginTop: 4 }}>
+              {activeSavedAddress.tag} • Ward {activeSavedAddress.wardNumber}
+              {activeSavedAddress.mohalla ? ` • ${activeSavedAddress.mohalla}` : ""}
+              {activeSavedAddress.pincode ? ` • PIN ${activeSavedAddress.pincode}` : ""}
+            </Text>
+          ) : null}
+          {isUnserviceable && (
+            <UnserviceableBanner
+              compact
+              message={serviceability.message}
+              cityLabel={deliveryAddress}
+              onChangeLocation={() => setIsAddressModalOpen(true)}
+            />
+          )}
           {deliveryCoords && isValidMapCoordinate(deliveryCoords[1], deliveryCoords[0]) && (
             <>
               <Text style={{ color: "#64748b", fontSize: 12, marginTop: 10, marginBottom: 6 }}>
@@ -684,6 +748,7 @@ export default function CartScreen() {
                 longitude={deliveryCoords[0]}
                 onCoordinateChange={(latitude, longitude) => {
                   setDeliveryCoords([longitude, latitude]);
+                  void verifyServiceability({ lat: latitude, lng: longitude });
                   setDeliveryAddress("");
                   setResolvingAddress(true);
                   const requestId = ++reverseGeocodeRequestId.current;
@@ -849,13 +914,13 @@ export default function CartScreen() {
         </View>
 
         <TouchableOpacity
-          style={[styles.placeOrderBtn, isPlacingOrder && { opacity: 0.7 }]}
+          style={[styles.placeOrderBtn, (isPlacingOrder || isUnserviceable) && { opacity: 0.55 }]}
           onPress={handlePlaceOrder}
-          disabled={isPlacingOrder}
+          disabled={isPlacingOrder || isUnserviceable}
           activeOpacity={0.85}
         >
           <Text style={styles.placeOrderBtnText}>
-            {isPlacingOrder ? "Processing..." : "Place Order & Pay"}
+            {isUnserviceable ? "Area Unserviceable" : isPlacingOrder ? "Processing..." : "Place Order & Pay"}
           </Text>
           <ChevronRight size={18} color="#ffffff" />
         </TouchableOpacity>

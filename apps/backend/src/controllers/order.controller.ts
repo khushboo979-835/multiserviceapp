@@ -30,6 +30,7 @@ import {
   normalizePhoneLast10,
   validateOrderTransition,
 } from "../utils/bookingLifecycle";
+import { checkServiceability } from "../services/serviceability.service";
 
 /**
  * Shared unit-price resolver used by both /orders/quote and /orders/checkout.
@@ -194,6 +195,28 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
       return res.status(400).json({
         success: false,
         message: "A valid delivery latitude and longitude are required to place an order.",
+      });
+    }
+
+    const svcCheck = await checkServiceability(
+      {
+        lat: customerCoords[1],
+        lng: customerCoords[0],
+        pincode: deliveryAddress.pincode,
+        state: deliveryAddress.state,
+        district: deliveryAddress.district,
+        block: deliveryAddress.block,
+        city: deliveryAddress.city,
+        wardNumber: deliveryAddress.wardNumber,
+      },
+      { requireCoordinates: true }
+    );
+    if (!svcCheck.serviceable) {
+      return res.status(422).json({
+        success: false,
+        code: "UNSERVICEABLE_AREA",
+        serviceable: false,
+        message: svcCheck.message || "Not serviceable in your area.",
       });
     }
 
@@ -489,11 +512,19 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response) => {
         total,
       },
       deliveryAddress: {
+        state: deliveryAddress.state || "",
+        district: deliveryAddress.district || "",
+        block: deliveryAddress.block || "",
+        city: deliveryAddress.city || "",
+        ...(deliveryAddress.wardNumber ? { wardNumber: Number(deliveryAddress.wardNumber) } : {}),
+        mohalla: deliveryAddress.mohalla || "",
+        road: deliveryAddress.road || "",
+        houseNo: deliveryAddress.houseNo || "",
         street: deliveryAddress.street,
         landmark: deliveryAddress.landmark || "",
-        city: deliveryAddress.city || "",
         pincode: deliveryAddress.pincode || "",
-        coordinates: customerCoords,
+        contactName: deliveryAddress.contactName || "",
+        coordinates: [Number(customerCoords[0]), Number(customerCoords[1])],
         phone: deliveryAddress.phone,
       },
       status: "PENDING_ADMIN_APPROVAL",

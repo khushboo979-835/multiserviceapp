@@ -38,6 +38,7 @@ import {
   Search,
   Navigation,
   TrendingUp,
+  MapPin,
 } from "lucide-react";
 import Logo from "../components/Logo";
 import { io, Socket } from "socket.io-client";
@@ -476,6 +477,7 @@ export default function App({ Component, pageProps }: AppProps) {
   const menuItems = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { name: "Local Shops & Vendors", href: "/shops", icon: Store },
+    { name: "Service Areas", href: "/service-areas", icon: MapPin },
     { name: "Marketplace Orders", href: "/orders", icon: ShoppingBag },
     { name: "Live Dispatch Board", href: "/dispatch-board", icon: TrendingUp },
     { name: "Live Orders Map", href: "/live-orders", icon: Navigation },

@@ -46,11 +46,19 @@ export interface IOrderPricing {
 }
 
 export interface IOrderDeliveryAddress {
+  state?: string;
+  district?: string;
+  block?: string;
+  city: string;
+  wardNumber?: number;
+  mohalla?: string;
+  road?: string;
+  houseNo?: string;
   street: string;
   landmark?: string;
-  city: string;
   pincode: string;
   coordinates?: [number, number]; // [lng, lat]
+  contactName?: string;
   phone: string;
 }
 
@@ -166,11 +174,19 @@ const OrderSchema: Schema = new Schema(
       total: { type: Number, required: true },
     },
     deliveryAddress: {
+      state: { type: String, default: "" },
+      district: { type: String, default: "" },
+      block: { type: String, default: "" },
+      city: { type: String, default: "" },
+      wardNumber: { type: Number },
+      mohalla: { type: String, default: "" },
+      road: { type: String, default: "" },
+      houseNo: { type: String, default: "" },
       street: { type: String, required: true },
       landmark: { type: String, default: "" },
-      city: { type: String, default: "" },
       pincode: { type: String, default: "" },
       coordinates: { type: [Number], default: [] },
+      contactName: { type: String, default: "" },
       phone: { type: String, required: true },
     },
     status: {

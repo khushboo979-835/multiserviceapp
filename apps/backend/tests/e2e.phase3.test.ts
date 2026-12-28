@@ -47,6 +47,7 @@ import shopRouter from "../src/routes/shop.routes";
 import mediaRouter from "../src/routes/media.routes";
 import categoryRouter from "../src/routes/category.routes";
 import catalogRouter from "../src/routes/catalog.routes";
+import serviceabilityRouter from "../src/routes/serviceability.routes";
 import { clearDirectionsCacheAndLimits } from "../src/services/directions.service";
 import { initTrackingSocket } from "../src/sockets/tracking.socket";
 import { User } from "../src/models/User";
@@ -100,6 +101,7 @@ async function runPhase3Tests() {
   app.use("/api/categories", categoryRouter);
   app.use("/api/services", categoryRouter);
   app.use("/api/catalog", catalogRouter);
+  app.use("/api/serviceability", serviceabilityRouter);
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address() as any;
@@ -1362,7 +1364,221 @@ async function runPhase3Tests() {
 
     console.log("  ✓ Test 15 passed (Part 3 Catalog Visibility: Strict Active/Approved/Stock Filtering & Shop Link Validation)");
 
-    console.log("\n[Phase3 E2E] ALL 15 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 16: Admin Bulk Products Assign-Shop & Hide Selected Tool
+    // =========================================================================
+    await Shop.findOneAndUpdate({ shopId: "shop_part3_approved" }, { kycStatus: "APPROVED", isApproved: true, isActive: true, isBlocked: false });
+    const bulkTargetShop = await Shop.create({
+      shopId: "shop_bulk_target",
+      name: "Sultanganj Bulk Target Store",
+      category: "GROCERY",
+      ownerName: "Amit",
+      phone: "9876509999",
+      ownerPhone: "9876509999",
+      isActive: true,
+      isApproved: true,
+      isBlocked: false,
+      kycStatus: "APPROVED",
+      address: { street: "Bazar Road", city: "Sultanganj", pincode: "813213" },
+      location: { type: "Point", coordinates: [86.7376, 25.2412] },
+    });
+
+    const bulkRejectFake = await api.post(
+      "/ecommerce/products/bulk",
+      { productIds: [p3ProdId], action: "ASSIGN_SHOP", shopId: "inisha_official" },
+      adminHdr
+    );
+    assert.equal(bulkRejectFake.status, 400, "Bulk assign must reject fake inisha_official shop");
+
+    const bulkAssignOk = await api.post(
+      "/ecommerce/products/bulk",
+      { productIds: [p3ProdId], action: "ASSIGN_SHOP", shopId: bulkTargetShop.shopId },
+      adminHdr
+    );
+    assert.equal(bulkAssignOk.status, 200, JSON.stringify(bulkAssignOk.data));
+    assert.equal(bulkAssignOk.data.shopId, bulkTargetShop.shopId);
+
+    const bulkHideOk = await api.post(
+      "/ecommerce/products/bulk",
+      { productIds: [p3ProdId], action: "HIDE" },
+      adminHdr
+    );
+    assert.equal(bulkHideOk.status, 200);
+    const prodsAfterBulkHide = await api.get("/catalog/products");
+    assert.equal(prodsAfterBulkHide.data.products.some((p: any) => p.id === p3ProdId), false);
+    // Restore active for order tests below
+    await api.post("/ecommerce/products/bulk", { productIds: [p3ProdId], action: "SHOW" }, adminHdr);
+    console.log("  ✓ Test 16 passed (Admin Bulk Products Assign-to-Shop & Hide Selected)");
+
+    // =========================================================================
+    // TEST 17: Part 4 Serviceable Areas + Structured Address + 422 Enforcement
+    //  - Sultanganj (Wards 1-26) idempotent seed
+    //  - Serviceable vs unserviceable check endpoint
+    //  - Missing coords -> 400; Outside area -> 422 on Checkout & Bookings
+    //  - Old Play Store 1.1.0 payload (no structured address) allowed ONLY if lat/lng inside area
+    //  - Admin toggle area disabled -> 422 immediately without code changes
+    // =========================================================================
+    const seedAreaRes = await api.post("/serviceability/admin/seed-sultanganj", {}, adminHdr);
+    assert.equal(seedAreaRes.status, 200, JSON.stringify(seedAreaRes.data));
+    assert.equal(seedAreaRes.data.area.wards.length, 26);
+    const ward13 = seedAreaRes.data.area.wards.find((w: any) => w.number === 13);
+    assert.ok(ward13 && ward13.mohallas.some((m: string) => m.includes("आर्यन रोड")));
+
+    // Re-seed idempotency check
+    const seedAreaAgain = await api.post("/serviceability/admin/seed-sultanganj", {}, adminHdr);
+    assert.equal(seedAreaAgain.status, 200);
+
+    const chkSultanganj = await api.post("/serviceability/check", { lat: 25.2412, lng: 86.7376 });
+    assert.equal(chkSultanganj.status, 200);
+    assert.equal(chkSultanganj.data.serviceable, true);
+
+    const chkStructuredOk = await api.post("/serviceability/check", {
+      state: "Bihar",
+      district: "Bhagalpur",
+      block: "Sultanganj",
+      city: "Sultanganj",
+      wardNumber: 13,
+      pincode: "813213",
+    });
+    assert.equal(chkStructuredOk.data.serviceable, true);
+
+    const chkOutsidePatna = await api.post("/serviceability/check", { lat: 25.60, lng: 85.14 });
+    assert.equal(chkOutsidePatna.data.serviceable, false);
+
+    const chkBadWard = await api.post("/serviceability/check", {
+      state: "Bihar",
+      district: "Bhagalpur",
+      block: "Sultanganj",
+      city: "Sultanganj",
+      wardNumber: 99,
+    });
+    assert.equal(chkBadWard.data.serviceable, false);
+
+    // 1. Missing coordinates rejected 400
+    const missingCoordsOrder = await api.post(
+      "/orders/checkout",
+      {
+        shopId: bulkTargetShop.shopId,
+        items: [{ productId: p3ProdId, quantity: 1 }],
+        deliveryAddress: { street: "Aryan Road", city: "Sultanganj", pincode: "813213", phone: customer.phoneNumber },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(missingCoordsOrder.status, 400);
+
+    // 2. Unserviceable coords (Patna) rejected 422 on Order & Booking
+    const unservOrder = await api.post(
+      "/orders/checkout",
+      {
+        shopId: bulkTargetShop.shopId,
+        items: [{ productId: p3ProdId, quantity: 1 }],
+        deliveryAddress: {
+          street: "Boring Road, Patna",
+          city: "Patna",
+          pincode: "800001",
+          coordinates: [85.14, 25.60],
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(unservOrder.status, 422, JSON.stringify(unservOrder.data));
+    assert.equal(unservOrder.data.code, "UNSERVICEABLE_AREA");
+
+    const unservBooking = await api.post(
+      "/bookings",
+      {
+        categoryId: "cat_ac_test",
+        subcategoryId: "sub_ac_test",
+        serviceName: "AC Repair Test",
+        selectedAddress: {
+          formattedAddress: "Boring Road, Patna",
+          latitude: 25.60,
+          longitude: 85.14,
+        },
+        paymentMethod: "CASH_AFTER_SERVICE",
+        scheduledDate: "2026-12-30",
+        scheduledTime: "10:00 AM",
+      },
+      custHdr
+    );
+    assert.equal(unservBooking.status, 422, JSON.stringify(unservBooking.data));
+    assert.equal(unservBooking.data.code, "UNSERVICEABLE_AREA");
+
+    // 3. Valid structured Sultanganj address succeeds 201 and saves structured fields
+    const servStructuredOrder = await api.post(
+      "/orders/checkout",
+      {
+        shopId: bulkTargetShop.shopId,
+        items: [{ productId: p3ProdId, quantity: 1 }],
+        deliveryAddress: {
+          state: "Bihar",
+          district: "Bhagalpur",
+          block: "Sultanganj",
+          city: "Sultanganj",
+          wardNumber: 13,
+          mohalla: "आर्यन रोड (Aryan Road)",
+          road: "Main Station Road",
+          houseNo: "H-12",
+          landmark: "Near Sagir Chai Dukan",
+          pincode: "813213",
+          street: "H-12, Main Station Road, आर्यन रोड, Sultanganj",
+          coordinates: [86.7376, 25.2412],
+          contactName: "Vikram",
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(servStructuredOrder.status, 201, JSON.stringify(servStructuredOrder.data));
+    assert.equal(servStructuredOrder.data.order.deliveryAddress.wardNumber, 13);
+    assert.equal(servStructuredOrder.data.order.deliveryAddress.state, "Bihar");
+
+    // 4. Old Play Store 1.1.0 payload (no structured fields, just lat/lng inside Sultanganj) -> 201
+    const oldAppOrder = await api.post(
+      "/orders/checkout",
+      {
+        shopId: bulkTargetShop.shopId,
+        items: [{ productId: p3ProdId, quantity: 1 }],
+        deliveryAddress: {
+          street: "Station Road",
+          city: "Bhagalpur",
+          coordinates: [86.737, 25.241],
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(oldAppOrder.status, 201, JSON.stringify(oldAppOrder.data));
+
+    // 5. Admin disables Sultanganj area -> immediately returns 422 without code change
+    assert.equal(
+      (await api.put("/serviceability/admin/areas/area_sultanganj_bhagalpur_bihar", { isActive: false }, adminHdr)).status,
+      200
+    );
+    const disabledAreaOrder = await api.post(
+      "/orders/checkout",
+      {
+        shopId: bulkTargetShop.shopId,
+        items: [{ productId: p3ProdId, quantity: 1 }],
+        deliveryAddress: {
+          street: "Station Road",
+          coordinates: [86.7376, 25.2412],
+          phone: customer.phoneNumber,
+        },
+        paymentMethod: "COD",
+      },
+      custHdr
+    );
+    assert.equal(disabledAreaOrder.status, 422);
+
+    console.log("  ✓ Test 17 passed (Part 4 Serviceability: Seed, /check, 422 Enforcement, Structured Address, Old App 1.1.0 & Toggle)");
+
+    console.log("\n[Phase3 E2E] ALL 17 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

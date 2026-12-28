@@ -31,6 +31,7 @@ import {
   resolveServiceAndPricing,
   validateBookingTransition,
 } from "../utils/bookingLifecycle";
+import { checkServiceability } from "../services/serviceability.service";
 
 const VALID_PAYMENT_METHODS = ["UPI", "WALLET", "CASH_AFTER_SERVICE"] as const;
 const PARTNER_ROLES = new Set(["PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY", "DELIVERY"]);
@@ -189,6 +190,28 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       });
     }
 
+    const svcCheck = await checkServiceability(
+      {
+        lat,
+        lng,
+        pincode: selectedAddress.pincode,
+        state: selectedAddress.state,
+        district: selectedAddress.district,
+        block: selectedAddress.block,
+        city: selectedAddress.city,
+        wardNumber: selectedAddress.wardNumber,
+      },
+      { requireCoordinates: true }
+    );
+    if (!svcCheck.serviceable) {
+      return res.status(422).json({
+        success: false,
+        code: "UNSERVICEABLE_AREA",
+        serviceable: false,
+        message: svcCheck.message || "Not serviceable in your area.",
+      });
+    }
+
     const catalogPricing = await resolveServiceAndPricing({
       categoryId,
       subcategoryId,
@@ -271,6 +294,17 @@ export const createBooking = async (req: AuthenticatedRequest, res: Response) =>
       serviceName: resolvedServiceName,
       formValues: formValues || {},
       selectedAddress: {
+        state: selectedAddress.state || "",
+        district: selectedAddress.district || "",
+        block: selectedAddress.block || "",
+        city: selectedAddress.city || "",
+        ...(selectedAddress.wardNumber ? { wardNumber: Number(selectedAddress.wardNumber) } : {}),
+        mohalla: selectedAddress.mohalla || "",
+        road: selectedAddress.road || "",
+        houseNo: selectedAddress.houseNo || "",
+        pincode: selectedAddress.pincode || "",
+        contactName: selectedAddress.contactName || "",
+        receiverPhone: selectedAddress.receiverPhone || "",
         formattedAddress: String(selectedAddress.formattedAddress).trim(),
         landmark: selectedAddress.landmark || "",
         latitude: lat,
@@ -421,8 +455,14 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       typeof address === "string"
         ? address.trim()
         : String(address?.formattedAddress || address?.address || address?.street || "").trim();
-    const latitude = Number(address?.latitude);
-    const longitude = Number(address?.longitude);
+    const structuredRepairAddr =
+      typeof address === "object" && address !== null ? address : (req.body || {});
+    const latitude = Number(
+      typeof address === "object" && address !== null ? address.latitude : req.body?.latitude
+    );
+    const longitude = Number(
+      typeof address === "object" && address !== null ? address.longitude : req.body?.longitude
+    );
 
     if (
       !formattedAddress ||
@@ -433,6 +473,28 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       return res.status(400).json({
         success: false,
         message: "Valid service address with latitude and longitude is required.",
+      });
+    }
+
+    const repairSvcCheck = await checkServiceability(
+      {
+        lat: latitude,
+        lng: longitude,
+        pincode: structuredRepairAddr?.pincode,
+        state: structuredRepairAddr?.state,
+        district: structuredRepairAddr?.district,
+        block: structuredRepairAddr?.block,
+        city: structuredRepairAddr?.city,
+        wardNumber: structuredRepairAddr?.wardNumber,
+      },
+      { requireCoordinates: true }
+    );
+    if (!repairSvcCheck.serviceable) {
+      return res.status(422).json({
+        success: false,
+        code: "UNSERVICEABLE_AREA",
+        serviceable: false,
+        message: repairSvcCheck.message || "Not serviceable in your area.",
       });
     }
 
@@ -509,7 +571,19 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
         warrantyDays: 15,
       },
       selectedAddress: {
+        state: structuredRepairAddr?.state || "",
+        district: structuredRepairAddr?.district || "",
+        block: structuredRepairAddr?.block || "",
+        city: structuredRepairAddr?.city || "",
+        ...(structuredRepairAddr?.wardNumber ? { wardNumber: Number(structuredRepairAddr.wardNumber) } : {}),
+        mohalla: structuredRepairAddr?.mohalla || "",
+        road: structuredRepairAddr?.road || "",
+        houseNo: structuredRepairAddr?.houseNo || "",
+        pincode: structuredRepairAddr?.pincode || "",
+        contactName: structuredRepairAddr?.contactName || "",
+        receiverPhone: structuredRepairAddr?.receiverPhone || "",
         formattedAddress,
+        landmark: structuredRepairAddr?.landmark || "",
         latitude,
         longitude,
       },

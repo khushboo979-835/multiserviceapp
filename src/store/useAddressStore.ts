@@ -3,8 +3,27 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SavedAddress, User } from "../types";
 import { apiClient } from "../api/apiClient";
 import { useAuthStore } from "./useAuthStore";
+import { checkAreaServiceability } from "../api/serviceability";
 
 const STORAGE_KEY_PREFIX = "@inisha_saved_addresses_";
+
+export interface ServiceabilityState {
+  checked: boolean;
+  checking: boolean;
+  serviceable: boolean;
+  error: string | null;
+  area: {
+    areaId: string;
+    state: string;
+    district: string;
+    block: string;
+    city: string;
+    pincodes: string[];
+    radiusKm: number;
+    distanceKm?: number;
+  } | null;
+  message: string;
+}
 
 function getStorageKey(user: User | null): string {
   const identifier = user?.id || user?.phoneNumber?.replace(/\D/g, "") || "guest";
@@ -19,7 +38,7 @@ async function syncToBackend(savedAddresses: SavedAddress[], activeAddr?: SavedA
     const payload: any = { savedAddresses };
     if (activeAddr) {
       payload.address = activeAddr.formattedAddress;
-      payload.city = activeAddr.city || user?.city || "Bhagalpur";
+      payload.city = activeAddr.city || user?.city || "Sultanganj";
     }
 
     authState.updateUser(payload);
@@ -27,17 +46,22 @@ async function syncToBackend(savedAddresses: SavedAddress[], activeAddr?: SavedA
     if (activeAddr) {
       await Promise.all([
         AsyncStorage.setItem("@user_delivery_address", activeAddr.formattedAddress),
-        AsyncStorage.setItem("@user_selected_city", activeAddr.city || "Bhagalpur"),
+        AsyncStorage.setItem("@user_selected_city", activeAddr.city || "Sultanganj"),
+        ...(typeof activeAddr.latitude === "number" && typeof activeAddr.longitude === "number"
+          ? [AsyncStorage.setItem("@user_delivery_coords", JSON.stringify([activeAddr.longitude, activeAddr.latitude]))]
+          : []),
       ]);
     }
 
     if (user) {
-      await apiClient.put("/auth/profile", {
-        userId: user.id,
-        phone: user.phoneNumber,
-        phoneNumber: user.phoneNumber,
-        ...payload,
-      }).catch(() => {});
+      await apiClient
+        .put("/auth/profile", {
+          userId: user.id,
+          phone: user.phoneNumber,
+          phoneNumber: user.phoneNumber,
+          ...payload,
+        })
+        .catch(() => {});
     }
   } catch {}
 }
@@ -46,6 +70,7 @@ interface AddressStoreState {
   savedAddresses: SavedAddress[];
   activeAddressId: string | null;
   loadedForUserId: string | null;
+  serviceability: ServiceabilityState;
 
   initAddresses: (user: User | null) => Promise<void>;
   getActiveAddress: () => SavedAddress | null;
@@ -54,13 +79,33 @@ interface AddressStoreState {
   deleteAddress: (id: string) => Promise<void>;
   setDefaultAddress: (id: string) => Promise<void>;
   selectActiveAddress: (addr: SavedAddress) => Promise<void>;
+  verifyServiceability: (input: {
+    lat?: number;
+    lng?: number;
+    pincode?: string;
+    state?: string;
+    district?: string;
+    block?: string;
+    city?: string;
+    wardNumber?: number;
+  }) => Promise<boolean>;
   clearAddressStore: () => void;
 }
+
+const DEFAULT_SERVICEABILITY: ServiceabilityState = {
+  checked: false,
+  checking: false,
+  serviceable: true,
+  error: null,
+  area: null,
+  message: "",
+};
 
 export const useAddressStore = create<AddressStoreState>((set, get) => ({
   savedAddresses: [],
   activeAddressId: null,
   loadedForUserId: null,
+  serviceability: DEFAULT_SERVICEABILITY,
 
   initAddresses: async (user) => {
     const key = getStorageKey(user);
@@ -77,7 +122,8 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
       }
 
       const storedActiveId = await AsyncStorage.getItem(`${key}_active`);
-      const defaultAddr = list.find((a) => a.id === storedActiveId) || list.find((a) => a.isDefault) || list[0] || null;
+      const defaultAddr =
+        list.find((a) => a.id === storedActiveId) || list.find((a) => a.isDefault) || list[0] || null;
 
       set({
         savedAddresses: list,
@@ -97,6 +143,35 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
       savedAddresses[0] ||
       null
     );
+  },
+
+  verifyServiceability: async (input) => {
+    set((prev) => ({
+      serviceability: { ...prev.serviceability, checking: true, error: null },
+    }));
+    try {
+      const res = await checkAreaServiceability(input);
+      set({
+        serviceability: {
+          checked: true,
+          checking: false,
+          serviceable: res.serviceable,
+          error: null,
+          area: res.area,
+          message: res.message,
+        },
+      });
+      return res.serviceable;
+    } catch (err: any) {
+      set((prev) => ({
+        serviceability: {
+          ...prev.serviceability,
+          checking: false,
+          error: err?.response?.data?.message || err?.message || "Could not verify delivery area.",
+        },
+      }));
+      return get().serviceability.serviceable;
+    }
   },
 
   addAddress: async (addrInput) => {
@@ -119,6 +194,16 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
     await AsyncStorage.setItem(key, JSON.stringify(nextList)).catch(() => {});
     await AsyncStorage.setItem(`${key}_active`, newAddr.id).catch(() => {});
     await syncToBackend(nextList, newAddr);
+    void get().verifyServiceability({
+      lat: newAddr.latitude,
+      lng: newAddr.longitude,
+      pincode: newAddr.pincode,
+      state: newAddr.state,
+      district: newAddr.district,
+      block: newAddr.block,
+      city: newAddr.city,
+      wardNumber: newAddr.wardNumber,
+    });
     return newAddr;
   },
 
@@ -143,7 +228,7 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
     const key = getStorageKey(user);
     const nextList = get().savedAddresses.filter((a) => a.id !== id);
     const currentActive = get().activeAddressId;
-    const nextActive = currentActive === id ? (nextList[0]?.id || null) : currentActive;
+    const nextActive = currentActive === id ? nextList[0]?.id || null : currentActive;
 
     if (nextList.length > 0 && !nextList.some((a) => a.isDefault)) {
       nextList[0].isDefault = true;
@@ -161,10 +246,7 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
   setDefaultAddress: async (id) => {
     const user = useAuthStore.getState().user;
     const key = getStorageKey(user);
-    const nextList = get().savedAddresses.map((a) => ({
-      ...a,
-      isDefault: a.id === id,
-    }));
+    const nextList = get().savedAddresses.map((a) => ({ ...a, isDefault: a.id === id }));
     const target = nextList.find((a) => a.id === id) || null;
     set({ savedAddresses: nextList, activeAddressId: id });
     await AsyncStorage.setItem(key, JSON.stringify(nextList)).catch(() => {});
@@ -178,9 +260,24 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
     set({ activeAddressId: addr.id });
     await AsyncStorage.setItem(`${key}_active`, addr.id).catch(() => {});
     await syncToBackend(get().savedAddresses, addr);
+    void get().verifyServiceability({
+      lat: addr.latitude,
+      lng: addr.longitude,
+      pincode: addr.pincode,
+      state: addr.state,
+      district: addr.district,
+      block: addr.block,
+      city: addr.city,
+      wardNumber: addr.wardNumber,
+    });
   },
 
   clearAddressStore: () => {
-    set({ savedAddresses: [], activeAddressId: null, loadedForUserId: null });
+    set({
+      savedAddresses: [],
+      activeAddressId: null,
+      loadedForUserId: null,
+      serviceability: DEFAULT_SERVICEABILITY,
+    });
   },
 }));

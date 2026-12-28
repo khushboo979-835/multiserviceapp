@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   View,
   Text,
@@ -29,11 +29,13 @@ import {
   Trash2,
   Star,
   ChevronLeft,
+  ChevronDown,
 } from "lucide-react-native";
 import { LocationService, UserAddressDetails } from "../../services/location.service";
 import { useAddressStore } from "../../store/useAddressStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { SavedAddress } from "../../types";
+import { fetchServiceAreas, PublicServiceArea } from "../../api/serviceability";
 import DraggableLocationMap, { isValidMapCoordinate } from "./DraggableLocationMap";
 
 interface LocationPickerModalProps {
@@ -61,6 +63,7 @@ export default function LocationPickerModal({
     deleteAddress,
     setDefaultAddress,
     selectActiveAddress,
+    verifyServiceability,
   } = useAddressStore();
 
   const [mode, setMode] = useState<"LIST" | "ADD">(initialMode);
@@ -72,43 +75,106 @@ export default function LocationPickerModal({
   const [searching, setSearching] = useState(false);
   const [savingAddr, setSavingAddr] = useState(false);
 
-  // Add/Edit Address Form State
-  const [tag, setTag] = useState<"Home" | "Work" | "Other">("Home");
+  // Live service areas hierarchy loaded from backend
+  const [serviceAreas, setServiceAreas] = useState<PublicServiceArea[]>([]);
+  const [wardPickerOpen, setWardPickerOpen] = useState(false);
+
+  // Structured Add/Edit Address Form State
+  const [stateName, setStateName] = useState("Bihar");
+  const [district, setDistrict] = useState("Bhagalpur");
+  const [block, setBlock] = useState("Sultanganj");
+  const [city, setCity] = useState("Sultanganj");
+  const [wardNumber, setWardNumber] = useState<number | undefined>(undefined);
+  const [mohalla, setMohalla] = useState("");
+  const [road, setRoad] = useState("");
   const [houseNo, setHouseNo] = useState("");
-  const [street, setStreet] = useState("");
   const [landmark, setLandmark] = useState("");
-  const [city, setCity] = useState(user?.city || "");
-  const [pincode, setPincode] = useState("");
+  const [pincode, setPincode] = useState("813213");
+  const [contactName, setContactName] = useState(user?.name || "");
   const [receiverPhone, setReceiverPhone] = useState(user?.phoneNumber || "");
+  const [tag, setTag] = useState<"Home" | "Work" | "Other">("Home");
   const [formLat, setFormLat] = useState<number | undefined>(undefined);
   const [formLng, setFormLng] = useState<number | undefined>(undefined);
   const [makeDefault, setMakeDefault] = useState(true);
+  const [reverseSuggestion, setReverseSuggestion] = useState<{
+    formattedAddress?: string;
+    city?: string;
+    pincode?: string;
+    landmark?: string;
+  } | null>(null);
   const reverseGeocodeRequestId = useRef(0);
-
-  const popularCities = LocationService.getPopularCities();
 
   useEffect(() => {
     if (visible) {
       setMode(initialMode);
       setOpenMenuId(null);
+      setWardPickerOpen(false);
       initAddresses(user);
+      void fetchServiceAreas()
+        .then((areas) => setServiceAreas(areas))
+        .catch(() => setServiceAreas([]));
       if (initialMode === "ADD") {
         resetForm();
       }
     }
   }, [visible, initialMode, user?.id]);
 
-  const resetForm = () => {
+  const matchedArea = useMemo(() => {
+    return (
+      serviceAreas.find(
+        (a) =>
+          a.city.toLowerCase() === city.trim().toLowerCase() &&
+          a.district.toLowerCase() === district.trim().toLowerCase()
+      ) ||
+      serviceAreas[0] ||
+      null
+    );
+  }, [serviceAreas, city, district]);
+
+  const availableWards = useMemo(() => {
+    if (matchedArea?.wards && matchedArea.wards.length > 0) {
+      return [...matchedArea.wards].sort((a, b) => a.number - b.number);
+    }
+    return Array.from({ length: 26 }, (_, idx) => ({
+      number: idx + 1,
+      name: `Ward ${idx + 1}`,
+      mohallas: [] as string[],
+    }));
+  }, [matchedArea]);
+
+  const mohallaSuggestions = useMemo(() => {
+    if (!wardNumber) return [];
+    const found = availableWards.find((w) => Number(w.number) === Number(wardNumber));
+    return Array.isArray(found?.mohallas) ? found!.mohallas : [];
+  }, [availableWards, wardNumber]);
+
+  const resetForm = (areaOverride?: PublicServiceArea | null) => {
+    const refArea = areaOverride || serviceAreas[0] || null;
     setEditingId(null);
     setTag("Home");
+    setStateName(refArea?.state || "Bihar");
+    setDistrict(refArea?.district || "Bhagalpur");
+    setBlock(refArea?.block || "Sultanganj");
+    setCity(refArea?.city || "Sultanganj");
+    setWardNumber(undefined);
+    setMohalla("");
+    setRoad("");
     setHouseNo("");
-    setStreet("");
     setLandmark("");
-    setCity(currentLocation?.city || user?.city || "");
-    setPincode(currentLocation?.postalCode || "");
+    setPincode(refArea?.pincodes?.[0] || "813213");
+    setContactName(user?.name || "");
     setReceiverPhone(user?.phoneNumber || "");
-    setFormLat(currentLocation?.latitude);
-    setFormLng(currentLocation?.longitude);
+    setFormLat(
+      isValidMapCoordinate(currentLocation?.latitude, currentLocation?.longitude)
+        ? currentLocation!.latitude
+        : undefined
+    );
+    setFormLng(
+      isValidMapCoordinate(currentLocation?.latitude, currentLocation?.longitude)
+        ? currentLocation!.longitude
+        : undefined
+    );
+    setReverseSuggestion(null);
     setMakeDefault(savedAddresses.length === 0);
   };
 
@@ -121,18 +187,26 @@ export default function LocationPickerModal({
     setOpenMenuId(null);
     setEditingId(addr.id);
     setTag(addr.tag || "Home");
+    setStateName(addr.state || "Bihar");
+    setDistrict(addr.district || "Bhagalpur");
+    setBlock(addr.block || addr.city || "Sultanganj");
+    setCity(addr.city || "Sultanganj");
+    setWardNumber(addr.wardNumber);
+    setMohalla(addr.mohalla || addr.street || "");
+    setRoad(addr.road || "");
     setHouseNo(addr.houseNo || "");
-    setStreet(addr.street || addr.formattedAddress || "");
     setLandmark(addr.landmark || "");
-    setCity(addr.city || "");
     setPincode(addr.pincode || "");
+    setContactName(addr.contactName || user?.name || "");
     setReceiverPhone(addr.receiverPhone || user?.phoneNumber || "");
     setFormLat(addr.latitude);
     setFormLng(addr.longitude);
+    setReverseSuggestion(null);
     setMakeDefault(Boolean(addr.isDefault));
     setMode("ADD");
   };
 
+  // Detect live GPS in LIST mode to check serviceability immediately without adding a half-baked address
   const handleDetectGpsForSelection = async () => {
     setDetectingGps(true);
     try {
@@ -140,21 +214,30 @@ export default function LocationPickerModal({
       if (!isValidMapCoordinate(loc.latitude, loc.longitude)) {
         throw new Error("Device returned invalid GPS coordinates.");
       }
-      setHouseNo("");
-      setStreet(loc.formattedAddress || "");
-      setLandmark(loc.landmark || "");
-      setCity(loc.city || "");
-      setPincode(loc.postalCode || "");
-      setFormLat(loc.latitude);
-      setFormLng(loc.longitude);
-      setMode("ADD");
+      await verifyServiceability({
+        lat: loc.latitude,
+        lng: loc.longitude,
+        pincode: loc.postalCode,
+      });
+      onSelectLocation({
+        formattedAddress: loc.formattedAddress,
+        city: loc.city || loc.district || "Current GPS",
+        district: loc.district,
+        state: loc.region,
+        postalCode: loc.postalCode,
+        landmark: loc.landmark,
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+      });
+      onClose();
     } catch {
-      Alert.alert("Location Required", "Allow device location or select a saved address with coordinates.");
+      Alert.alert("Location Required", "Allow device location or select/add a saved address.");
     } finally {
       setDetectingGps(false);
     }
   };
 
+  // Reverse-geocode ONLY sets helper suggestion; user controls pin & typed fields
   const handleAutoFillFormWithGps = async () => {
     setDetectingGps(true);
     try {
@@ -162,16 +245,28 @@ export default function LocationPickerModal({
       if (!isValidMapCoordinate(loc.latitude, loc.longitude)) {
         throw new Error("Device returned invalid GPS coordinates.");
       }
-      setStreet(loc.formattedAddress || "");
-      if (loc.landmark) setLandmark(loc.landmark);
-      if (loc.city) setCity(loc.city);
-      if (loc.postalCode) setPincode(loc.postalCode);
       setFormLat(loc.latitude);
       setFormLng(loc.longitude);
+      setReverseSuggestion({
+        formattedAddress: loc.formattedAddress,
+        city: loc.city,
+        pincode: loc.postalCode,
+        landmark: loc.landmark,
+      });
     } catch {
-      Alert.alert("Location Notice", "Could not detect GPS cleanly. Please enter address manually.");
+      Alert.alert("GPS Unavailable", "Allow location permission or drop the pin manually on the map.");
     } finally {
       setDetectingGps(false);
+    }
+  };
+
+  const handleOpenMapAtAreaCenter = () => {
+    if (isValidMapCoordinate(formLat, formLng)) return;
+    if (matchedArea && isValidMapCoordinate(matchedArea.centerLat, matchedArea.centerLng)) {
+      setFormLat(matchedArea.centerLat);
+      setFormLng(matchedArea.centerLng);
+    } else {
+      void handleAutoFillFormWithGps();
     }
   };
 
@@ -182,148 +277,126 @@ export default function LocationPickerModal({
     try {
       const location = await LocationService.reverseGeocodeCoordinates(latitude, longitude);
       if (requestId !== reverseGeocodeRequestId.current) return;
-      setStreet(location.formattedAddress);
-      setLandmark(location.landmark || "");
-      setCity(location.city || "");
-      setPincode(location.postalCode || "");
-    } catch (error) {
-      if (requestId !== reverseGeocodeRequestId.current) return;
-      Alert.alert(
-        "Address Lookup Failed",
-        error instanceof Error ? error.message : "Enter the address for this map pin manually."
-      );
+      setReverseSuggestion({
+        formattedAddress: location.formattedAddress,
+        city: location.city,
+        pincode: location.postalCode,
+        landmark: location.landmark,
+      });
+    } catch {
+      // Pin coordinates still stay saved even if offline / reverse geocode fails
     }
   };
 
+  const applySuggestion = () => {
+    if (!reverseSuggestion) return;
+    if (reverseSuggestion.pincode && /^\d{6}$/.test(reverseSuggestion.pincode)) {
+      setPincode(reverseSuggestion.pincode);
+    }
+    if (reverseSuggestion.landmark && !landmark.trim()) {
+      setLandmark(reverseSuggestion.landmark);
+    }
+    setReverseSuggestion(null);
+  };
+
   const handleSaveAddressForm = async () => {
-    if (!houseNo.trim() && !street.trim()) {
-      Alert.alert("Address Required", "Please enter your House/Flat No. and Road/Area details.");
+    if (!stateName.trim() || !district.trim() || !block.trim() || !city.trim()) {
+      Alert.alert("Required Fields", "Please enter State, District, Block, and City.");
       return;
     }
-    if (!street.trim()) {
-      Alert.alert("Road / Area Required", "Please enter your Apartment, Road, or Area name.");
+    if (!wardNumber || !Number.isInteger(wardNumber) || wardNumber < 1) {
+      Alert.alert("Ward Required", "Please select your Ward Number from the dropdown.");
       return;
     }
-    if (!city.trim()) {
-      Alert.alert("City Required", "Please enter your city.");
+    if (!mohalla.trim()) {
+      Alert.alert("Mohalla / Tola Required", "Please select or enter your Mohalla / Tola.");
+      return;
+    }
+    if (!houseNo.trim()) {
+      Alert.alert("House No. Required", "Please enter your House / Building / Flat No.");
+      return;
+    }
+    if (!/^\d{6}$/.test(pincode.trim())) {
+      Alert.alert("PIN Code Required", "Please enter a valid 6-digit PIN code.");
+      return;
+    }
+    if (!contactName.trim() || receiverPhone.replace(/\D/g, "").length < 10) {
+      Alert.alert("Contact Required", "Please enter valid Contact Name and 10-digit Phone number.");
+      return;
+    }
+    if (!isValidMapCoordinate(formLat, formLng)) {
+      Alert.alert(
+        "Map Pin Required",
+        "Tap 'Use current location' or 'Place Map Pin' and drag the pin to your exact doorstep."
+      );
       return;
     }
 
-    const cleanParts = [
+    const latitude = Number(formLat);
+    const longitude = Number(formLng);
+    const streetCombined = [road.trim(), mohalla.trim()].filter(Boolean).join(", ");
+    const formattedAddress = [
       houseNo.trim(),
-      street.trim(),
-      landmark.trim() ? `Near ${landmark.trim()}` : "",
+      road.trim(),
+      mohalla.trim(),
+      `Ward ${wardNumber}`,
+      block.trim(),
       city.trim(),
-      pincode.trim(),
-    ].filter(Boolean);
-    const formattedAddress = cleanParts.join(", ");
+      district.trim(),
+      `${stateName.trim()} - ${pincode.trim()}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
 
-    let latitude = formLat;
-    let longitude = formLng;
-    const hasCoords =
-      typeof latitude === "number" &&
-      typeof longitude === "number" &&
-      Number.isFinite(latitude) &&
-      Number.isFinite(longitude) &&
-      Math.abs(latitude) <= 90 &&
-      Math.abs(longitude) <= 180 &&
-      !(latitude === 0 && longitude === 0);
+    const addressPayload: Omit<SavedAddress, "id"> = {
+      tag,
+      state: stateName.trim(),
+      district: district.trim(),
+      block: block.trim(),
+      city: city.trim(),
+      wardNumber,
+      mohalla: mohalla.trim(),
+      road: road.trim(),
+      houseNo: houseNo.trim(),
+      street: streetCombined,
+      landmark: landmark.trim(),
+      pincode: pincode.trim(),
+      contactName: contactName.trim(),
+      receiverPhone: receiverPhone.trim(),
+      formattedAddress,
+      latitude,
+      longitude,
+      isDefault: makeDefault,
+    };
 
     setSavingAddr(true);
     try {
-      if (!hasCoords) {
-        try {
-          const geocoded = await LocationService.geocodeAddress(
-            [street.trim(), city.trim(), pincode.trim(), "India"].filter(Boolean).join(", ")
-          );
-          latitude = geocoded.latitude;
-          longitude = geocoded.longitude;
-        } catch {
-          try {
-            const cityGeocoded = await LocationService.geocodeAddress(`${city.trim()}, India`);
-            latitude = cityGeocoded.latitude;
-            longitude = cityGeocoded.longitude;
-          } catch {
-            try {
-              const gpsLoc = await LocationService.getCurrentLocation();
-              latitude = gpsLoc.latitude;
-              longitude = gpsLoc.longitude;
-            } catch {
-              setSavingAddr(false);
-              Alert.alert("Pin Required", "Could not locate this address automatically. Please tap 'GPS' to place a map pin.");
-              return;
-            }
-          }
-        }
-        setFormLat(latitude);
-        setFormLng(longitude);
+      let activeSaved: SavedAddress;
+      if (editingId) {
+        await updateAddress(editingId, addressPayload);
+        activeSaved = { id: editingId, ...addressPayload };
+        await selectActiveAddress(activeSaved);
+      } else {
+        activeSaved = await addAddress(addressPayload);
       }
 
-      if (typeof latitude !== "number" || typeof longitude !== "number") {
-        setSavingAddr(false);
-        Alert.alert("Pin Required", "Use device GPS or enter a valid city/area before saving.");
-        return;
-      }
-      if (editingId) {
-        await updateAddress(editingId, {
-          tag,
-          houseNo: houseNo.trim(),
-          street: street.trim(),
-          landmark: landmark.trim(),
-          city: city.trim(),
-          pincode: pincode.trim(),
-          receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
-          formattedAddress,
-          latitude,
-          longitude,
-          isDefault: makeDefault,
-        });
-        const updatedAddr: SavedAddress = {
-          id: editingId,
-          tag,
-          houseNo: houseNo.trim(),
-          street: street.trim(),
-          landmark: landmark.trim(),
-          city: city.trim(),
-          pincode: pincode.trim(),
-          receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
-          formattedAddress,
-          latitude,
-          longitude,
-          isDefault: makeDefault,
-        };
-        await selectActiveAddress(updatedAddr);
-        onSelectLocation({
-          formattedAddress,
-          city: city.trim(),
-          postalCode: pincode.trim(),
-          landmark: landmark.trim(),
-          latitude,
-          longitude,
-        });
-      } else {
-        const created = await addAddress({
-          tag,
-          houseNo: houseNo.trim(),
-          street: street.trim(),
-          landmark: landmark.trim(),
-          city: city.trim(),
-          pincode: pincode.trim(),
-          receiverPhone: receiverPhone.trim() || user?.phoneNumber || "",
-          formattedAddress,
-          latitude,
-          longitude,
-          isDefault: makeDefault,
-        });
-        onSelectLocation({
-          formattedAddress: created.formattedAddress,
-          city: created.city,
-          postalCode: created.pincode,
-          landmark: created.landmark,
-          latitude,
-          longitude,
-        });
-      }
+      onSelectLocation({
+        formattedAddress: activeSaved.formattedAddress,
+        state: activeSaved.state,
+        district: activeSaved.district,
+        block: activeSaved.block,
+        city: activeSaved.city,
+        wardNumber: activeSaved.wardNumber,
+        mohalla: activeSaved.mohalla,
+        road: activeSaved.road,
+        houseNo: activeSaved.houseNo,
+        postalCode: activeSaved.pincode,
+        landmark: activeSaved.landmark,
+        contactName: activeSaved.contactName,
+        receiverPhone: activeSaved.receiverPhone,
+        latitude,
+        longitude,
+      });
       setMode("LIST");
       onClose();
     } catch (err: any) {
@@ -335,16 +408,25 @@ export default function LocationPickerModal({
 
   const handleSelectSavedCard = async (addr: SavedAddress) => {
     if (!isValidMapCoordinate(addr.latitude, addr.longitude)) {
-      Alert.alert("Address Needs Location", "Edit this saved address and set a valid map pin before selecting it.");
+      Alert.alert("Address Needs Map Pin", "Edit this saved address and set a valid map pin before selecting it.");
       return;
     }
     setOpenMenuId(null);
     await selectActiveAddress(addr);
     onSelectLocation({
       formattedAddress: addr.formattedAddress,
+      state: addr.state,
+      district: addr.district,
+      block: addr.block,
       city: addr.city,
+      wardNumber: addr.wardNumber,
+      mohalla: addr.mohalla,
+      road: addr.road,
+      houseNo: addr.houseNo,
       postalCode: addr.pincode,
       landmark: addr.landmark || addr.tag,
+      contactName: addr.contactName,
+      receiverPhone: addr.receiverPhone,
       latitude: Number(addr.latitude),
       longitude: Number(addr.longitude),
     });
@@ -369,27 +451,27 @@ export default function LocationPickerModal({
     try {
       const geocoded = await LocationService.geocodeAddress(searchQuery.trim());
       setSearchQuery("");
-      setHouseNo("");
-      setStreet(geocoded.formattedAddress);
-      setLandmark(geocoded.landmark || "");
-      setCity(geocoded.city || "");
-      setPincode(geocoded.postalCode || "");
-      setFormLat(geocoded.latitude);
-      setFormLng(geocoded.longitude);
-      setMode("ADD");
+      await verifyServiceability({
+        lat: geocoded.latitude,
+        lng: geocoded.longitude,
+        pincode: geocoded.postalCode,
+      });
+      onSelectLocation({
+        formattedAddress: geocoded.formattedAddress,
+        city: geocoded.city || geocoded.district || searchQuery.trim(),
+        district: geocoded.district,
+        state: geocoded.region,
+        postalCode: geocoded.postalCode,
+        landmark: geocoded.landmark,
+        latitude: geocoded.latitude,
+        longitude: geocoded.longitude,
+      });
+      onClose();
     } catch {
-      Alert.alert("Address Not Located", "Could not find coordinates. Please use GPS or select a valid address.");
+      Alert.alert("Address Not Located", "Could not find coordinates. Use 'Use current location' or add your address manually.");
     } finally {
       setSearching(false);
     }
-  };
-
-  const handleSelectPopularCity = async (c: { name: string; state: string }) => {
-    setCity(c.name);
-    setStreet("");
-    setFormLat(undefined);
-    setFormLng(undefined);
-    setMode("ADD");
   };
 
   const renderTagIcon = (addrTag: string, selected: boolean) => {
@@ -400,24 +482,8 @@ export default function LocationPickerModal({
   };
 
   const computeDistanceLabel = (addr: SavedAddress) => {
-    const addressLatitude = addr.latitude;
-    const addressLongitude = addr.longitude;
-    if (
-      currentLocation &&
-      isValidMapCoordinate(currentLocation.latitude, currentLocation.longitude) &&
-      typeof addressLatitude === "number" &&
-      typeof addressLongitude === "number" &&
-      isValidMapCoordinate(addressLatitude, addressLongitude)
-    ) {
-      const km = LocationService.calculateDistanceKm(
-        currentLocation.latitude,
-        currentLocation.longitude,
-        addressLatitude,
-        addressLongitude
-      );
-      if (km < 500) {
-        return LocationService.formatDistance(km) + " away";
-      }
+    if (addr.wardNumber) {
+      return `Ward ${addr.wardNumber}${addr.mohalla ? ` • ${addr.mohalla}` : ""}`;
     }
     return addr.city || "Saved";
   };
@@ -433,10 +499,7 @@ export default function LocationPickerModal({
           <View style={styles.headerRow}>
             <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
               {mode === "ADD" && (
-                <TouchableOpacity
-                  onPress={() => setMode("LIST")}
-                  style={styles.backBtn}
-                >
+                <TouchableOpacity onPress={() => setMode("LIST")} style={styles.backBtn}>
                   <ChevronLeft size={20} color="#0f172a" />
                 </TouchableOpacity>
               )}
@@ -444,14 +507,14 @@ export default function LocationPickerModal({
                 <Text style={styles.sheetTitle}>
                   {mode === "ADD"
                     ? editingId
-                      ? "Edit Saved Address"
-                      : "Add New Address"
+                      ? "Edit Doorstep Address"
+                      : "Add Doorstep Address"
                     : "Select delivery location"}
                 </Text>
                 <Text style={styles.sheetSubtitle}>
                   {mode === "ADD"
-                    ? "Enter complete doorstep details for fast delivery"
-                    : "Choose GPS, saved address, or add a new doorstep"}
+                    ? "State → District → Block → Ward (1–26) → Mohalla + Map Pin"
+                    : "Choose GPS, saved address, or add a structured address"}
                 </Text>
               </View>
             </View>
@@ -461,43 +524,277 @@ export default function LocationPickerModal({
           </View>
 
           {mode === "ADD" ? (
-            /* ================= ADD / EDIT ADDRESS FORM ================= */
+            /* ================= STRUCTURED ADD / EDIT ADDRESS FORM ================= */
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               automaticallyAdjustKeyboardInsets={true}
               contentContainerStyle={{ paddingBottom: 40 }}
             >
-              {/* Auto-Fill with Current GPS Button */}
+              {/* 1. State -> District */}
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>STATE *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="Bihar"
+                    placeholderTextColor="#94a3b8"
+                    value={stateName}
+                    onChangeText={setStateName}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>DISTRICT *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="Bhagalpur"
+                    placeholderTextColor="#94a3b8"
+                    value={district}
+                    onChangeText={setDistrict}
+                  />
+                </View>
+              </View>
+
+              {/* 2. Block -> City */}
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>BLOCK *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="Sultanganj"
+                    placeholderTextColor="#94a3b8"
+                    value={block}
+                    onChangeText={setBlock}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>CITY / TOWN *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="Sultanganj"
+                    placeholderTextColor="#94a3b8"
+                    value={city}
+                    onChangeText={setCity}
+                  />
+                </View>
+              </View>
+
+              {/* 3. Ward Number Dropdown (1-26) */}
+              <Text style={styles.formLabel}>WARD NUMBER (1–26) *</Text>
               <TouchableOpacity
-                onPress={handleAutoFillFormWithGps}
-                disabled={detectingGps}
-                style={styles.autoFillGpsBtn}
-                activeOpacity={0.85}
+                onPress={() => setWardPickerOpen(!wardPickerOpen)}
+                style={styles.dropdownTrigger}
+                activeOpacity={0.8}
               >
-                {detectingGps ? (
-                  <ActivityIndicator size="small" color="#ef4444" />
-                ) : (
-                  <Crosshair size={16} color="#ef4444" />
-                )}
-                <Text style={styles.autoFillGpsText}>
-                  {detectingGps ? "Detecting GPS Coordinates..." : "Use current location to auto-fill"}
+                <Text style={[styles.dropdownText, !wardNumber && { color: "#94a3b8" }]}>
+                  {wardNumber
+                    ? `Ward ${wardNumber}${mohallaSuggestions.length > 0 ? ` (${mohallaSuggestions.length} areas listed)` : ""}`
+                    : "Select Ward Number (1 to 26)"}
                 </Text>
+                <ChevronDown size={18} color="#475569" />
               </TouchableOpacity>
+
+              {wardPickerOpen && (
+                <View style={styles.wardGridBox}>
+                  <ScrollView style={{ maxHeight: 190 }} nestedScrollEnabled>
+                    <View style={styles.wardGrid}>
+                      {availableWards.map((w) => {
+                        const selected = Number(wardNumber) === Number(w.number);
+                        return (
+                          <TouchableOpacity
+                            key={w.number}
+                            onPress={() => {
+                              setWardNumber(w.number);
+                              setWardPickerOpen(false);
+                            }}
+                            style={[styles.wardChip, selected && styles.wardChipSelected]}
+                          >
+                            <Text style={[styles.wardChipText, selected && styles.wardChipTextSelected]}>
+                              Ward {w.number}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+                </View>
+              )}
+
+              {/* 4. Mohalla / Tola Suggestions + Free Text */}
+              <Text style={styles.formLabel}>MOHALLA / TOLA *</Text>
+              {mohallaSuggestions.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ marginBottom: 8 }}
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {mohallaSuggestions.map((m) => {
+                    const active = mohalla.trim().toLowerCase() === m.toLowerCase();
+                    return (
+                      <TouchableOpacity
+                        key={m}
+                        onPress={() => setMohalla(m)}
+                        style={[styles.mohallaSuggestionChip, active && styles.mohallaSuggestionChipActive]}
+                      >
+                        <Text
+                          style={[
+                            styles.mohallaSuggestionText,
+                            active && styles.mohallaSuggestionTextActive,
+                          ]}
+                        >
+                          {m}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+              <TextInput
+                style={styles.formInput}
+                placeholder={
+                  wardNumber
+                    ? "Tap a suggestion above or type Mohalla / Tola"
+                    : "Select Ward above or enter Mohalla / Tola"
+                }
+                placeholderTextColor="#94a3b8"
+                value={mohalla}
+                onChangeText={setMohalla}
+              />
+
+              {/* 5. Road / Gali (Optional) & House No (Required) */}
+              <Text style={styles.formLabel}>ROAD / GALI (OPTIONAL)</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="e.g. Station Road / Gali No. 2"
+                placeholderTextColor="#94a3b8"
+                value={road}
+                onChangeText={setRoad}
+              />
+
+              <Text style={styles.formLabel}>HOUSE NO. / BUILDING *</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="e.g. House No. 14 / Shop 3"
+                placeholderTextColor="#94a3b8"
+                value={houseNo}
+                onChangeText={setHouseNo}
+              />
+
+              {/* 6. Landmark (Optional) & PIN Code (Required) */}
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1.5 }}>
+                  <Text style={styles.formLabel}>LANDMARK (OPTIONAL)</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="e.g. Near Kali Mandir"
+                    placeholderTextColor="#94a3b8"
+                    value={landmark}
+                    onChangeText={setLandmark}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>PIN CODE *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="813213"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    value={pincode}
+                    onChangeText={setPincode}
+                  />
+                </View>
+              </View>
+
+              {/* 7. Contact Name & Phone */}
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>CONTACT NAME *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="Receiver name"
+                    placeholderTextColor="#94a3b8"
+                    value={contactName}
+                    onChangeText={setContactName}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.formLabel}>PHONE NUMBER *</Text>
+                  <TextInput
+                    style={styles.formInput}
+                    placeholder="10-digit mobile"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="phone-pad"
+                    value={receiverPhone}
+                    onChangeText={setReceiverPhone}
+                  />
+                </View>
+              </View>
+
+              {/* 8. Draggable Map Pin & Use current location */}
+              <Text style={styles.formLabel}>EXACT DOORSTEP PIN (REQUIRED) *</Text>
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+                <TouchableOpacity
+                  onPress={handleAutoFillFormWithGps}
+                  disabled={detectingGps}
+                  style={[styles.autoFillGpsBtn, { flex: 1, marginBottom: 0 }]}
+                  activeOpacity={0.85}
+                >
+                  {detectingGps ? (
+                    <ActivityIndicator size="small" color="#ef4444" />
+                  ) : (
+                    <Crosshair size={15} color="#ef4444" />
+                  )}
+                  <Text style={styles.autoFillGpsText}>
+                    {detectingGps ? "Locating..." : "Use current location"}
+                  </Text>
+                </TouchableOpacity>
+
+                {!isValidMapCoordinate(formLat, formLng) && (
+                  <TouchableOpacity
+                    onPress={handleOpenMapAtAreaCenter}
+                    style={[
+                      styles.autoFillGpsBtn,
+                      { flex: 1, marginBottom: 0, backgroundColor: "#eff6ff", borderColor: "#bfdbfe" },
+                    ]}
+                    activeOpacity={0.85}
+                  >
+                    <MapPin size={15} color="#1d4ed8" />
+                    <Text style={[styles.autoFillGpsText, { color: "#1d4ed8" }]}>Drop Map Pin</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
 
               {isValidMapCoordinate(formLat, formLng) && (
                 <>
-                  <Text style={styles.formLabel}>DRAG THE PIN TO YOUR DOORSTEP</Text>
+                  <Text style={{ fontSize: 11, color: "#0f766e", fontWeight: "700", marginBottom: 6 }}>
+                    Pin saved at: {Number(formLat).toFixed(5)}, {Number(formLng).toFixed(5)} (drag pin to fine-tune)
+                  </Text>
                   <DraggableLocationMap
                     latitude={Number(formLat)}
                     longitude={Number(formLng)}
                     onCoordinateChange={(latitude, longitude) => {
                       void handleMapCoordinateChange(latitude, longitude);
                     }}
-                    style={{ height: 190, borderRadius: 14, marginBottom: 14 }}
+                    style={{ height: 190, borderRadius: 14, marginBottom: 10 }}
                   />
                 </>
               )}
+
+              {reverseSuggestion?.formattedAddress ? (
+                <View style={styles.suggestionBox}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.suggestionTitle}>Map suggestion (reverse-geocode):</Text>
+                    <Text style={styles.suggestionBody} numberOfLines={2}>
+                      {reverseSuggestion.formattedAddress}
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={applySuggestion} style={styles.suggestionApplyBtn}>
+                    <Text style={styles.suggestionApplyText}>Use PIN/Landmark</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
 
               {/* Tag Selector */}
               <Text style={styles.formLabel}>SAVE ADDRESS AS *</Text>
@@ -511,75 +808,11 @@ export default function LocationPickerModal({
                       style={[styles.tagPill, active && styles.tagPillActive]}
                     >
                       {renderTagIcon(t, active)}
-                      <Text style={[styles.tagPillText, active && styles.tagPillTextActive]}>
-                        {t}
-                      </Text>
+                      <Text style={[styles.tagPillText, active && styles.tagPillTextActive]}>{t}</Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
-
-              <Text style={styles.formLabel}>HOUSE / FLAT / FLOOR NO. *</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="e.g. Flat 402, Shivam Residency"
-                placeholderTextColor="#94a3b8"
-                value={houseNo}
-                onChangeText={setHouseNo}
-              />
-
-              <Text style={styles.formLabel}>APARTMENT / ROAD / AREA *</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="e.g. Rahmatnagar, Dilgouri Road"
-                placeholderTextColor="#94a3b8"
-                value={street}
-                onChangeText={setStreet}
-              />
-
-              <Text style={styles.formLabel}>LANDMARK (OPTIONAL)</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="e.g. Near Railway Station / Kali Mandir"
-                placeholderTextColor="#94a3b8"
-                value={landmark}
-                onChangeText={setLandmark}
-              />
-
-              <View style={{ flexDirection: "row", gap: 10 }}>
-                <View style={{ flex: 1.3 }}>
-                  <Text style={styles.formLabel}>CITY *</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Bhagalpur / Patna"
-                    placeholderTextColor="#94a3b8"
-                    value={city}
-                    onChangeText={setCity}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.formLabel}>PINCODE</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="813213"
-                    placeholderTextColor="#94a3b8"
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    value={pincode}
-                    onChangeText={setPincode}
-                  />
-                </View>
-              </View>
-
-              <Text style={styles.formLabel}>RECEIVER PHONE NUMBER *</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="+91 98765 43210"
-                placeholderTextColor="#94a3b8"
-                keyboardType="phone-pad"
-                value={receiverPhone}
-                onChangeText={setReceiverPhone}
-              />
 
               <TouchableOpacity
                 onPress={() => setMakeDefault(!makeDefault)}
@@ -618,7 +851,7 @@ export default function LocationPickerModal({
               <View style={styles.searchInputContainer}>
                 <Search size={18} color="#64748b" style={{ marginRight: 8 }} />
                 <TextInput
-                  placeholder="Search for area, street name (e.g. Boring Road)"
+                  placeholder="Check PIN or locality (e.g. Sultanganj 813213)"
                   placeholderTextColor="#94a3b8"
                   value={searchQuery}
                   onChangeText={setSearchQuery}
@@ -636,13 +869,13 @@ export default function LocationPickerModal({
                     {searching ? (
                       <ActivityIndicator size="small" color="#ffffff" />
                     ) : (
-                      <Text style={styles.applyBtnText}>Set</Text>
+                      <Text style={styles.applyBtnText}>Check</Text>
                     )}
                   </TouchableOpacity>
                 )}
               </View>
 
-              {/* Blinkit Action Block: Use current location + Add new address */}
+              {/* Quick Actions */}
               <View style={styles.quickActionsGroup}>
                 <TouchableOpacity
                   onPress={handleDetectGpsForSelection}
@@ -662,7 +895,7 @@ export default function LocationPickerModal({
                     <Text style={styles.gpsSubtitle} numberOfLines={1}>
                       {detectingGps
                         ? "Detecting GPS coordinates..."
-                        : currentLocation?.formattedAddress || "Auto-detect doorstep via GPS"}
+                        : currentLocation?.formattedAddress || "Auto-detect GPS & check serviceability"}
                     </Text>
                   </View>
                   <Navigation size={16} color="#16a34a" />
@@ -681,7 +914,7 @@ export default function LocationPickerModal({
                   <View style={{ flex: 1, marginLeft: 12 }}>
                     <Text style={[styles.gpsTitle, { color: "#ef4444" }]}>+ Add new address</Text>
                     <Text style={styles.gpsSubtitle}>
-                      Save Home, Work or Other doorstep addresses
+                      Ward (1–26), Mohalla, House No & Doorstep Pin
                     </Text>
                   </View>
                   <ArrowRight size={16} color="#94a3b8" />
@@ -695,7 +928,7 @@ export default function LocationPickerModal({
                   <MapPin size={24} color="#94a3b8" />
                   <Text style={styles.emptySavedTitle}>No saved addresses yet</Text>
                   <Text style={styles.emptySavedSub}>
-                    Tap "+ Add new address" above to save your Home or Work address for 1-tap checkout.
+                    Tap "+ Add new address" above to enter Ward, Mohalla & doorstep pin.
                   </Text>
                 </View>
               ) : (
@@ -703,10 +936,7 @@ export default function LocationPickerModal({
                   const isActive = addr.id === activeAddressId;
                   const menuOpen = openMenuId === addr.id;
                   return (
-                    <View
-                      key={addr.id}
-                      style={[styles.savedCard, isActive && styles.savedCardActive]}
-                    >
+                    <View key={addr.id} style={[styles.savedCard, isActive && styles.savedCardActive]}>
                       <TouchableOpacity
                         onPress={() => handleSelectSavedCard(addr)}
                         style={styles.savedCardTapArea}
@@ -736,7 +966,8 @@ export default function LocationPickerModal({
                           </Text>
                           {addr.receiverPhone ? (
                             <Text style={styles.savedPhoneText}>
-                              Phone: {addr.receiverPhone}
+                              {addr.contactName ? `${addr.contactName} • ` : ""}
+                              {addr.receiverPhone}
                             </Text>
                           ) : null}
                         </View>
@@ -751,7 +982,6 @@ export default function LocationPickerModal({
                         <MoreVertical size={18} color="#64748b" />
                       </TouchableOpacity>
 
-                      {/* Inline 3-dot Menu Options */}
                       {menuOpen && (
                         <View style={styles.inlineMenuBar}>
                           <TouchableOpacity
@@ -787,38 +1017,38 @@ export default function LocationPickerModal({
                 })
               )}
 
-              {/* Popular Cities & Hubs */}
-              <Text style={[styles.sectionLabel, { marginTop: 18 }]}>POPULAR SERVICE CITIES</Text>
-              {popularCities.map((c, idx) => {
-                const isSelected =
-                  currentLocation?.city?.toLowerCase() === c.name.toLowerCase();
-
-                return (
-                  <TouchableOpacity
-                    key={idx}
-                    onPress={() => handleSelectPopularCity(c)}
-                    style={[styles.cityRow, isSelected ? styles.cityRowSelected : null]}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.cityLeft}>
-                      <View style={[styles.cityIconBox, isSelected ? styles.cityIconBoxSelected : null]}>
-                        <Building2 size={16} color={isSelected ? "#ef4444" : "#64748b"} />
+              {/* Live Active Service Areas */}
+              {serviceAreas.length > 0 && (
+                <>
+                  <Text style={[styles.sectionLabel, { marginTop: 18 }]}>CURRENTLY SERVICEABLE AREAS</Text>
+                  {serviceAreas.map((area) => (
+                    <TouchableOpacity
+                      key={area.areaId}
+                      onPress={() => {
+                        resetForm(area);
+                        setMode("ADD");
+                      }}
+                      style={styles.cityRow}
+                      activeOpacity={0.75}
+                    >
+                      <View style={styles.cityLeft}>
+                        <View style={styles.cityIconBox}>
+                          <Building2 size={16} color="#16a34a" />
+                        </View>
+                        <View style={{ marginLeft: 12 }}>
+                          <Text style={styles.cityName}>
+                            {area.city}, {area.district}
+                          </Text>
+                          <Text style={styles.cityState}>
+                            {area.state} • {area.wards?.length || 0} Wards • PINs: {area.pincodes.join(", ")}
+                          </Text>
+                        </View>
                       </View>
-                      <View style={{ marginLeft: 12 }}>
-                        <Text style={[styles.cityName, isSelected ? styles.cityNameSelected : null]}>
-                          {c.name}
-                        </Text>
-                        <Text style={styles.cityState}>{c.state} • Express Service Available</Text>
-                      </View>
-                    </View>
-                    {isSelected ? (
-                      <Check size={18} color="#ef4444" />
-                    ) : (
-                      <ArrowRight size={16} color="#cbd5e1" />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
+                      <ArrowRight size={16} color="#16a34a" />
+                    </TouchableOpacity>
+                  ))}
+                </>
+              )}
             </ScrollView>
           )}
         </View>
@@ -840,8 +1070,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 24,
-    maxHeight: "90%",
-    minHeight: 520,
+    maxHeight: "92%",
+    minHeight: 540,
     shadowColor: "#0f172a",
     shadowOffset: { width: 0, height: -6 },
     shadowOpacity: 0.15,
@@ -1097,12 +1327,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
+    gap: 6,
     backgroundColor: "#fff1f2",
     borderWidth: 1,
     borderColor: "#fecdd3",
     borderRadius: 12,
     paddingVertical: 11,
+    paddingHorizontal: 10,
     marginBottom: 14,
   },
   autoFillGpsText: {
@@ -1128,6 +1359,109 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#0f172a",
     marginBottom: 12,
+  },
+  dropdownTrigger: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1.5,
+    borderColor: "#e2e8f0",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  dropdownText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#0f172a",
+  },
+  wardGridBox: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+    borderRadius: 14,
+    padding: 10,
+    marginBottom: 12,
+  },
+  wardGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  wardChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: "#f1f5f9",
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+  },
+  wardChipSelected: {
+    backgroundColor: "#0f172a",
+    borderColor: "#0f172a",
+  },
+  wardChipText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#334155",
+  },
+  wardChipTextSelected: {
+    color: "#ffffff",
+  },
+  mohallaSuggestionChip: {
+    backgroundColor: "#ecfdf5",
+    borderWidth: 1,
+    borderColor: "#a7f3d0",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  mohallaSuggestionChipActive: {
+    backgroundColor: "#065f46",
+    borderColor: "#065f46",
+  },
+  mohallaSuggestionText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#065f46",
+  },
+  mohallaSuggestionTextActive: {
+    color: "#ffffff",
+  },
+  suggestionBox: {
+    backgroundColor: "#eff6ff",
+    borderWidth: 1,
+    borderColor: "#bfdbfe",
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  suggestionTitle: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: "#1e40af",
+    textTransform: "uppercase",
+  },
+  suggestionBody: {
+    fontSize: 11,
+    color: "#1e3a8a",
+    marginTop: 2,
+  },
+  suggestionApplyBtn: {
+    backgroundColor: "#1d4ed8",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  suggestionApplyText: {
+    color: "#ffffff",
+    fontSize: 10,
+    fontWeight: "800",
   },
   tagRow: {
     flexDirection: "row",
@@ -1209,10 +1543,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#e2e8f0",
   },
-  cityRowSelected: {
-    backgroundColor: "#fff1f2",
-    borderColor: "#fecdd3",
-  },
   cityLeft: {
     flexDirection: "row",
     alignItems: "center",
@@ -1221,20 +1551,14 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#dcfce7",
     alignItems: "center",
     justifyContent: "center",
-  },
-  cityIconBoxSelected: {
-    backgroundColor: "#fee2e2",
   },
   cityName: {
     fontSize: 13,
     fontWeight: "800",
     color: "#0f172a",
-  },
-  cityNameSelected: {
-    color: "#ef4444",
   },
   cityState: {
     fontSize: 11,

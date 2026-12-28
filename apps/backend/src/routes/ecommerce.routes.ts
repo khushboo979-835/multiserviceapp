@@ -852,6 +852,89 @@ router.put("/products/:id", requireAdmin, async (req: Request, res: Response) =>
   }
 });
 
+// POST /api/ecommerce/products/bulk - Admin bulk assign shop or hide/show (no deletes)
+router.post("/products/bulk", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { productIds, action, shopId } = req.body || {};
+    if (!Array.isArray(productIds) || productIds.length === 0) {
+      return res.status(400).json({ success: false, message: "Select at least one product." });
+    }
+    const cleanIds = productIds.map((v: any) => String(v || "").trim()).filter(Boolean);
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ success: false, message: "No valid product IDs provided." });
+    }
+    const objectIds = cleanIds
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    const filter: any =
+      objectIds.length > 0
+        ? { $or: [{ id: { $in: cleanIds } }, { _id: { $in: objectIds } }] }
+        : { id: { $in: cleanIds } };
+
+    if (action === "ASSIGN_SHOP") {
+      const cleanShopId = String(shopId || "").trim();
+      if (!cleanShopId || cleanShopId.toLowerCase() === "inisha_official") {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a real approved shop.",
+        });
+      }
+      const targetShop = await Shop.findOne({ shopId: cleanShopId }).lean<any>();
+      if (
+        !targetShop ||
+        targetShop.isActive === false ||
+        !targetShop.isApproved ||
+        targetShop.isBlocked ||
+        String(targetShop.kycStatus || "").toUpperCase() !== "APPROVED"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Target shop must exist and be active, approved & KYC verified.",
+        });
+      }
+      const result = await Product.updateMany(filter, {
+        $set: {
+          shopId: targetShop.shopId,
+          shopName: targetShop.name,
+          sellerName: targetShop.name,
+        },
+      });
+      const io = req.app.get("io");
+      if (io) {
+        io.emit("catalog_updated", { type: "PRODUCTS_BULK_ASSIGNED", shopId: targetShop.shopId, timestamp: Date.now() });
+      }
+      return res.status(200).json({
+        success: true,
+        action,
+        shopId: targetShop.shopId,
+        shopName: targetShop.name,
+        matchedCount: result.matchedCount,
+        modifiedCount: result.modifiedCount,
+      });
+    }
+
+    if (action === "HIDE" || action === "SHOW") {
+      const nextActive = action === "SHOW";
+      const result = await Product.updateMany(filter, { $set: { isActive: nextActive } });
+      const io = req.app.get("io");
+      if (io) {
+        io.emit("catalog_updated", { type: "PRODUCTS_BULK_VISIBILITY", isActive: nextActive, timestamp: Date.now() });
+      }
+      return res.status(200).json({
+        success: true,
+        action,
+        isActive: nextActive,
+        matchedCount: result.matchedCount,
+        modifiedCount: result.modifiedCount,
+      });
+    }
+
+    return res.status(400).json({ success: false, message: "Unsupported bulk action." });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Bulk update failed." });
+  }
+});
+
 // DELETE /api/ecommerce/products/:id - Admin delete product
 router.delete("/products/:id", requireAdmin, async (req: Request, res: Response) => {
   try {

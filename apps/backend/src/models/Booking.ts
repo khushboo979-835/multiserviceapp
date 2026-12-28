@@ -21,6 +21,17 @@ export interface IBooking extends Document {
   subcategoryId: string;
   formValues: Record<string, any>;
   selectedAddress: {
+    state?: string;
+    district?: string;
+    block?: string;
+    city?: string;
+    wardNumber?: number;
+    mohalla?: string;
+    road?: string;
+    houseNo?: string;
+    pincode?: string;
+    contactName?: string;
+    receiverPhone?: string;
     formattedAddress: string;
     landmark?: string;
     latitude: number;
@@ -195,6 +206,17 @@ const BookingSchema = new Schema<IBooking>(
       default: {},
     },
     selectedAddress: {
+      state: { type: String, default: "" },
+      district: { type: String, default: "" },
+      block: { type: String, default: "" },
+      city: { type: String, default: "" },
+      wardNumber: { type: Number },
+      mohalla: { type: String, default: "" },
+      road: { type: String, default: "" },
+      houseNo: { type: String, default: "" },
+      pincode: { type: String, default: "" },
+      contactName: { type: String, default: "" },
+      receiverPhone: { type: String, default: "" },
       formattedAddress: { type: String, required: true },
       landmark: String,
       latitude: { type: Number, required: true },

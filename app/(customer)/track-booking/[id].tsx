@@ -248,9 +248,9 @@ export default function TrackBookingScreen() {
       case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
       case "PENDING_PROVIDER":
-        return "Waiting for Admin Approval";
+        return "Booking Received • Confirming Slot";
       case "APPROVED":
-        return "Approved • Assigning Verified Technician";
+        return "Confirmed • Assigning Verified Specialist";
       case "ASSIGNED":
       case "ACCEPTED":
         return "Partner assigned • En route soon";
@@ -271,7 +271,7 @@ export default function TrackBookingScreen() {
 
   const steps: { label: string; status: BookingStatus }[] = [
     { label: "Booking Placed", status: "AWAITING_APPROVAL" },
-    { label: "Approved", status: "APPROVED" },
+    { label: "Confirmed", status: "APPROVED" },
     { label: "Partner Assigned", status: "ASSIGNED" },
     { label: "In Progress", status: "IN_PROGRESS" },
     { label: "Completed", status: "COMPLETED" },
@@ -368,9 +368,46 @@ export default function TrackBookingScreen() {
         <View style={{ width: 44 }} />
       </View>
 
-      {/* Live Map with Google Maps (hidden when cancelled) */}
+      {/* Clean status header before technician assignment; live GPS map once assigned */}
       {isCancelled ? (
         <View style={{ paddingTop: insets.top + 64 }} />
+      ) : !hasAssignedPartner && !isCompleted ? (
+        <View
+          style={{
+            paddingTop: insets.top + 70,
+            paddingHorizontal: 18,
+            paddingBottom: 18,
+            backgroundColor: "#0b532f",
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: "rgba(134, 239, 172, 0.2)",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <CheckCircle2 size={24} color="#86efac" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 16, fontWeight: "900", color: "#ffffff" }}>
+                {activeBooking.status === "APPROVED"
+                  ? "Booking Confirmed • Finding Specialist"
+                  : "Booking Placed Successfully"}
+              </Text>
+              <Text style={{ fontSize: 12, color: "#dcfce7", marginTop: 2 }} numberOfLines={2}>
+                {activeBooking.serviceName || activeBooking.serviceTitle || "Doorstep Service"}
+                {activeBooking.scheduledDate ? ` • ${activeBooking.scheduledDate}` : ""}
+              </Text>
+            </View>
+          </View>
+        </View>
       ) : (
         <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
           <LiveTrackingMap
@@ -447,9 +484,9 @@ export default function TrackBookingScreen() {
                     : activeBooking.status === "ACCEPTED"
                     ? "TECHNICIAN CONFIRMED"
                     : activeBooking.status === "APPROVED"
-                    ? "APPROVED — ASSIGNING PARTNER"
+                    ? "CONFIRMED • ASSIGNING SPECIALIST"
                     : isAwaitingOrApproved
-                    ? "WAITING FOR ADMIN APPROVAL"
+                    ? "BOOKING RECEIVED • CONFIRMING"
                     : "SPECIALIST ASSIGNED"}
                 </Text>
                 <Text
@@ -478,8 +515,8 @@ export default function TrackBookingScreen() {
                     : activeBooking.status === "ACCEPTED"
                     ? `${partnerName || "Verified Technician"} accepted & preparing to depart`
                     : isAwaitingOrApproved
-                    ? "Admin will confirm & assign a verified specialist shortly"
-                    : `${partnerName || "Verified Technician"} assigned • Awaiting confirmation`}
+                    ? "Confirming your slot and assigning a verified specialist nearby."
+                    : `${partnerName || "Verified Technician"} assigned • Preparing for visit`}
                 </Text>
               </View>
               {hasAssignedPartner &&
@@ -646,7 +683,7 @@ export default function TrackBookingScreen() {
               <View style={styles.paymentReviewPill}>
                 <ShieldCheck size={16} color="#0284c7" />
                 <Text style={styles.paymentReviewText}>
-                  UTR Submitted • Pending Admin Verification
+                  UTR Submitted • Payment Verification in Progress
                 </Text>
               </View>
             ) : (

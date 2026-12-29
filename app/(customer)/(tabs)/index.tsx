@@ -38,6 +38,7 @@ import SponsoredAdsBanner from "../../../src/components/common/SponsoredAdsBanne
 import { LocationService, UserAddressDetails } from "../../../src/services/location.service";
 import LocationPickerModal from "../../../src/components/location/LocationPickerModal";
 import UnserviceableBanner from "../../../src/components/location/UnserviceableBanner";
+import { fetchServiceAreas, PublicServiceArea } from "../../../src/api/serviceability";
 import { useAddressStore } from "../../../src/store/useAddressStore";
 import { sendNewJobDispatchNotification } from "../../../src/utils/notifications";
 import AIChatSupportModal from "../../../src/components/common/AIChatSupportModal";
@@ -140,6 +141,12 @@ export default function CustomerHomeScreen() {
     staleTime: 10000,
   });
   const productsQuery = useQuery({ queryKey: catalogKeys.products, queryFn: () => fetchCatalogProducts(), staleTime: 0 });
+  const serviceAreasQuery = useQuery({
+    queryKey: ["serviceability", "areas"],
+    queryFn: fetchServiceAreas,
+    staleTime: 60000,
+  });
+  const serviceAreas = serviceAreasQuery.data ?? [];
   const rawCategories = categoriesQuery.data ?? [];
   const categories = useMemo(() => {
     const seen = new Set<string>();
@@ -256,12 +263,14 @@ export default function CustomerHomeScreen() {
   const [detectingGps, setDetectingGps] = useState(false);
   const serviceability = useAddressStore((s) => s.serviceability);
   const verifyServiceability = useAddressStore((s) => s.verifyServiceability);
+  const markLocationUnverified = useAddressStore((s) => s.markLocationUnverified);
   const activeSavedAddress = useAddressStore((s) =>
     s.savedAddresses.find((a) => a.id === s.activeAddressId) ||
     s.savedAddresses.find((a) => a.isDefault) ||
     s.savedAddresses[0] ||
     null
   );
+  const isCheckingServiceability = !serviceability.checked;
   const isUnserviceable = serviceability.checked && !serviceability.serviceable;
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [activeOfferIndex, setActiveOfferIndex] = useState(0);
@@ -328,6 +337,46 @@ export default function CustomerHomeScreen() {
   useEffect(() => {
     const hydrateHomeLocation = async () => {
       try {
+        await useAddressStore.getState().initAddresses(user);
+        const saved = useAddressStore.getState().getActiveAddress();
+        if (
+          saved &&
+          Number.isFinite(Number(saved.latitude)) &&
+          Number.isFinite(Number(saved.longitude)) &&
+          (Number(saved.latitude) !== 0 || Number(saved.longitude) !== 0)
+        ) {
+          const hydrated: UserAddressDetails = {
+            formattedAddress: saved.formattedAddress,
+            state: saved.state,
+            district: saved.district,
+            block: saved.block,
+            city: saved.city,
+            wardNumber: saved.wardNumber,
+            mohalla: saved.mohalla,
+            road: saved.road,
+            houseNo: saved.houseNo,
+            postalCode: saved.pincode,
+            landmark: saved.landmark,
+            contactName: saved.contactName,
+            receiverPhone: saved.receiverPhone,
+            latitude: Number(saved.latitude),
+            longitude: Number(saved.longitude),
+          };
+          setLiveLocation(hydrated);
+          if (saved.city) setSelectedCity(saved.city);
+          void verifyServiceability({
+            lat: hydrated.latitude,
+            lng: hydrated.longitude,
+            pincode: hydrated.postalCode,
+            state: hydrated.state,
+            district: hydrated.district,
+            block: hydrated.block,
+            city: hydrated.city,
+            wardNumber: hydrated.wardNumber,
+          });
+          return;
+        }
+
         const AsyncStorage = require("@react-native-async-storage/async-storage").default;
         const [savedAddr, savedCoordsRaw, savedCity] = await Promise.all([
           AsyncStorage.getItem("@user_delivery_address"),
@@ -370,6 +419,11 @@ export default function CustomerHomeScreen() {
     try {
       const loc = await LocationService.getCurrentLocation();
       setLiveLocation(loc);
+      if (loc.city) setSelectedCity(loc.city);
+      const AsyncStorage = require("@react-native-async-storage/async-storage").default;
+      AsyncStorage.setItem("@user_delivery_address", loc.formattedAddress || loc.city || "Current GPS").catch(() => {});
+      AsyncStorage.setItem("@user_selected_city", loc.city || "").catch(() => {});
+      AsyncStorage.setItem("@user_delivery_coords", JSON.stringify([Number(loc.longitude), Number(loc.latitude)])).catch(() => {});
       void verifyServiceability({
         lat: loc.latitude,
         lng: loc.longitude,
@@ -377,10 +431,39 @@ export default function CustomerHomeScreen() {
       });
     } catch (error) {
       setLiveLocation(null);
-      console.error("Could not load customer GPS location:", error);
+      markLocationUnverified("Enable GPS or choose your delivery address to view available stores & services.");
+      console.warn("Could not load customer GPS location:", error);
     } finally {
       setDetectingGps(false);
     }
+  };
+
+  const handleSelectServiceArea = (area: PublicServiceArea) => {
+    const chosenLoc: UserAddressDetails = {
+      formattedAddress: `${area.city}, ${area.district}, ${area.state}${area.pincodes?.[0] ? ` - ${area.pincodes[0]}` : ""}`,
+      state: area.state,
+      district: area.district,
+      block: area.block,
+      city: area.city,
+      postalCode: area.pincodes?.[0] || "",
+      latitude: Number(area.centerLat),
+      longitude: Number(area.centerLng),
+    };
+    setLiveLocation(chosenLoc);
+    setSelectedCity(area.city);
+    const AsyncStorage = require("@react-native-async-storage/async-storage").default;
+    AsyncStorage.setItem("@user_delivery_address", chosenLoc.formattedAddress).catch(() => {});
+    AsyncStorage.setItem("@user_selected_city", area.city).catch(() => {});
+    AsyncStorage.setItem("@user_delivery_coords", JSON.stringify([Number(area.centerLng), Number(area.centerLat)])).catch(() => {});
+    void verifyServiceability({
+      lat: Number(area.centerLat),
+      lng: Number(area.centerLng),
+      pincode: area.pincodes?.[0],
+      state: area.state,
+      district: area.district,
+      block: area.block,
+      city: area.city,
+    });
   };
 
   const userLocationCity = liveLocation?.city || selectedCity || "Select City";
@@ -861,8 +944,15 @@ export default function CustomerHomeScreen() {
             </View>
           </ScrollView>
 
-          {/* Compact Serviceability Status Strip when checked & serviceable */}
-          {serviceability.checked && serviceability.serviceable && (
+          {/* Compact Serviceability Status Strip */}
+          {!serviceability.checked ? (
+            <View style={styles.heroServiceablePill}>
+              <ActivityIndicator size="small" color="#86efac" />
+              <Text style={styles.heroServiceableText} numberOfLines={1}>
+                Checking delivery availability...
+              </Text>
+            </View>
+          ) : serviceability.serviceable ? (
             <TouchableOpacity
               onPress={() => setIsLocationModalOpen(true)}
               style={styles.heroServiceablePill}
@@ -875,7 +965,7 @@ export default function CustomerHomeScreen() {
               </Text>
               <Text style={styles.heroServiceableAction}>Change</Text>
             </TouchableOpacity>
-          )}
+          ) : null}
         </View>
 
         {/* Live Home Search Results Panel */}
@@ -997,11 +1087,25 @@ export default function CustomerHomeScreen() {
           )}
         </View>
 
-        {/* Full Unserviceable Gate when outside active areas; hides ordering & booking */}
-        {isUnserviceable ? (
+        {/* Prevent 1-second flash: show skeletons until initial serviceability check resolves */}
+        {isCheckingServiceability ? (
+          <View style={{ gap: 12, marginTop: 4, marginBottom: 16 }}>
+            <View style={styles.mainHubRow}>
+              <View style={[styles.visualHubCard, { backgroundColor: "#e2e8f0", borderColor: "#e2e8f0", minHeight: 140 }]} />
+              <View style={[styles.visualHubCard, { backgroundColor: "#e2e8f0", borderColor: "#e2e8f0", minHeight: 140 }]} />
+            </View>
+            <View style={styles.mainHubRow}>
+              <View style={[styles.visualHubCard, { backgroundColor: "#f1f5f9", borderColor: "#e2e8f0", minHeight: 140 }]} />
+              <View style={[styles.visualHubCard, { backgroundColor: "#f1f5f9", borderColor: "#e2e8f0", minHeight: 140 }]} />
+            </View>
+            <View style={{ height: 110, backgroundColor: "#e2e8f0", borderRadius: 16 }} />
+          </View>
+        ) : isUnserviceable ? (
           <UnserviceableBanner
             message={serviceability.message}
             cityLabel={liveLocation?.formattedAddress || userLocationCity}
+            serviceAreas={serviceAreas}
+            onSelectServiceArea={handleSelectServiceArea}
             onChangeLocation={() => setIsLocationModalOpen(true)}
           />
         ) : (

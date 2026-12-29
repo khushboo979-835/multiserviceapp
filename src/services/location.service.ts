@@ -21,6 +21,22 @@ export interface UserAddressDetails {
 }
 
 export class LocationService {
+  private static withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(errorMessage)), ms);
+      promise.then(
+        (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+  }
+
   public static sanitizeAddress(addr: string): string {
     if (!addr) return "";
     return addr
@@ -44,7 +60,11 @@ export class LocationService {
       throw new Error("Choose a valid map location.");
     }
 
-    const results = await Location.reverseGeocodeAsync({ latitude, longitude });
+    const results = await this.withTimeout(
+      Location.reverseGeocodeAsync({ latitude, longitude }),
+      4000,
+      "Reverse geocoding timed out."
+    );
     const result = results[0];
     if (!result) {
       throw new Error("No street address was found for this map pin. Enter the address manually.");
@@ -89,9 +109,36 @@ export class LocationService {
     }
 
     try {
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
+      // Fast path: check recent cached OS fix first (<30ms) before querying active GPS radio
+      let position = await Location.getLastKnownPositionAsync({
+        maxAge: 300_000,
+        requiredAccuracy: 3000,
+      }).catch(() => null);
+
+      if (
+        !position?.coords ||
+        !Number.isFinite(position.coords.latitude) ||
+        !Number.isFinite(position.coords.longitude) ||
+        (position.coords.latitude === 0 && position.coords.longitude === 0)
+      ) {
+        try {
+          position = await this.withTimeout(
+            Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Balanced,
+            }),
+            4500,
+            "GPS lock timed out."
+          );
+        } catch {
+          position = await this.withTimeout(
+            Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Low,
+            }),
+            2500,
+            "GPS location request timed out."
+          );
+        }
+      }
 
       const { latitude, longitude } = position.coords;
       if (
@@ -104,7 +151,7 @@ export class LocationService {
         throw new Error("Device returned invalid GPS coordinates.");
       }
 
-      // Reverse geocode coordinates to real address
+      // Fast reverse geocode with 2.2s timeout so slow network geocoder never blocks GPS coordinates
       let formattedAddress = "";
       let city = "";
       let district = "";
@@ -113,10 +160,11 @@ export class LocationService {
       let landmark = "";
 
       try {
-        const reverseResults = await Location.reverseGeocodeAsync({
-          latitude,
-          longitude,
-        });
+        const reverseResults = await this.withTimeout(
+          Location.reverseGeocodeAsync({ latitude, longitude }),
+          2200,
+          "Reverse geocode timed out"
+        );
 
         if (reverseResults && reverseResults.length > 0) {
           const res = reverseResults[0];

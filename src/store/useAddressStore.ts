@@ -89,6 +89,7 @@ interface AddressStoreState {
     city?: string;
     wardNumber?: number;
   }) => Promise<boolean>;
+  markLocationUnverified: (message?: string) => void;
   clearAddressStore: () => void;
 }
 
@@ -166,12 +167,27 @@ export const useAddressStore = create<AddressStoreState>((set, get) => ({
       set((prev) => ({
         serviceability: {
           ...prev.serviceability,
+          checked: true,
           checking: false,
+          serviceable: prev.serviceability.checked ? prev.serviceability.serviceable : false,
           error: err?.response?.data?.message || err?.message || "Could not verify delivery area.",
         },
       }));
       return get().serviceability.serviceable;
     }
+  },
+
+  markLocationUnverified: (message) => {
+    set({
+      serviceability: {
+        checked: true,
+        checking: false,
+        serviceable: false,
+        error: null,
+        area: null,
+        message: message || "Select your delivery area or enable GPS to check availability.",
+      },
+    });
   },
 
   addAddress: async (addrInput) => {

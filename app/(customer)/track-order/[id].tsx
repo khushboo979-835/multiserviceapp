@@ -473,22 +473,22 @@ export default function TrackOrderScreen() {
     {
       label: "Order Placed",
       status: "PENDING_ADMIN_APPROVAL",
-      note: "We have received your request. Awaiting admin confirmation.",
+      note: "We have received your order.",
     },
     {
       label: "Order Confirmed",
       status: "APPROVED",
-      note: "Admin confirmed your order. Dispatching to delivery network.",
+      note: "Your order is confirmed & preparing for dispatch.",
     },
     {
       label: "Partner Assigned",
       status: "ASSIGNED",
-      note: "Delivery partner assigned at store dispatch hub.",
+      note: "Delivery partner assigned for pickup.",
     },
     {
       label: "Out for Delivery",
       status: "OUT_FOR_DELIVERY",
-      note: "Rider is en route to your delivery location.",
+      note: "Partner is on the way to your doorstep.",
     },
     {
       label: "Delivered",
@@ -670,9 +670,9 @@ export default function TrackOrderScreen() {
             numberOfLines={1}
           >
             {["AWAITING_APPROVAL", "PENDING_ADMIN_APPROVAL", "PENDING", "PLACED"].includes(order.status)
-              ? "Pending"
+              ? "Order Placed"
               : order.status === "APPROVED" || order.status === "ADMIN_APPROVED"
-              ? "Approved"
+              ? "Confirmed"
               : order.status === "CANCELLED"
               ? "Cancelled"
               : order.status === "DELIVERED"
@@ -682,9 +682,46 @@ export default function TrackOrderScreen() {
         </View>
       </View>
 
-      {/* Live Map with Route Polyline (hidden when order is cancelled to avoid empty map) */}
+      {/* Show clean confirmation header before partner is assigned; live GPS map once assigned */}
       {isCancelledPhase ? (
         <View style={{ paddingTop: insets.top + 64 }} />
+      ) : !hasAssignedRider && !isDeliveredPhase ? (
+        <View
+          style={{
+            paddingTop: insets.top + 70,
+            paddingHorizontal: 18,
+            paddingBottom: 18,
+            backgroundColor: "#0b532f",
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: "rgba(134, 239, 172, 0.2)",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <CheckCircle2 size={24} color="#86efac" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 16, fontWeight: "900", color: "#ffffff" }}>
+                {isApprovedAwaitingPartner
+                  ? "Order Confirmed • Preparing Dispatch"
+                  : "Order Placed Successfully"}
+              </Text>
+              <Text style={{ fontSize: 12, color: "#dcfce7", marginTop: 2 }} numberOfLines={2}>
+                {order.shopName ? `${order.shopName} • ` : ""}
+                {order.deliveryAddress || "Live map will appear once your partner picks up the order."}
+              </Text>
+            </View>
+          </View>
+        </View>
       ) : (
         <View style={[styles.mapContainer, mapExpanded && { height: "54%" }]}>
           <LiveTrackingMap
@@ -698,9 +735,9 @@ export default function TrackOrderScreen() {
               isDeliveredPhase
                 ? "Order Delivered"
                 : isWaitingAdminApproval
-                ? "Waiting for Admin Approval"
+                ? "Confirming Your Order"
                 : isApprovedAwaitingPartner && !hasAssignedRider
-                ? "Approved — Assigning Delivery Partner"
+                ? "Confirmed — Assigning Delivery Partner"
                 : normalizedOrderStatus === "RIDER_ASSIGNED"
                 ? "Delivery Partner Assigned"
                 : normalizedOrderStatus === "RIDER_ACCEPTED" || normalizedOrderStatus === "REACHED_SHOP"
@@ -751,17 +788,17 @@ export default function TrackOrderScreen() {
           ) : (isWaitingAdminApproval || (isApprovedAwaitingPartner && !order.deliveryPartner)) && (
             <View style={styles.pendingCard}>
               <View style={styles.pendingHeader}>
-                <Clock size={20} color="#d97706" />
+                <CheckCircle2 size={20} color="#0b532f" />
                 <Text style={styles.pendingTitle}>
                   {isApprovedAwaitingPartner
-                    ? "Order Approved — Assigning Partner"
-                    : "Waiting for Admin Approval"}
+                    ? "Order Confirmed • Assigning Partner"
+                    : "Order Received • Confirming Store Stock"}
                 </Text>
               </View>
               <Text style={styles.pendingSubtitle}>
                 {isApprovedAwaitingPartner
-                  ? "Admin has approved your order. A verified delivery rider is being assigned."
-                  : "We have received your request. Awaiting admin confirmation."}
+                  ? "Your order is confirmed and a delivery partner will be assigned shortly."
+                  : "We have received your order and are confirming availability with the store."}
               </Text>
               {canCancel && (
                 <TouchableOpacity

@@ -475,7 +475,7 @@ export default function LocationPickerModal({
   };
 
   const renderTagIcon = (addrTag: string, selected: boolean) => {
-    const color = selected ? "#ef4444" : "#475569";
+    const color = selected ? "#0b532f" : "#475569";
     if (addrTag === "Home") return <Home size={18} color={color} />;
     if (addrTag === "Work") return <Briefcase size={18} color={color} />;
     return <MapPin size={18} color={color} />;
@@ -495,6 +495,7 @@ export default function LocationPickerModal({
         style={styles.overlay}
       >
         <View style={styles.sheet}>
+          <View style={styles.sheetHandle} />
           {/* Header */}
           <View style={styles.headerRow}>
             <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
@@ -895,7 +896,7 @@ export default function LocationPickerModal({
                     <Text style={styles.gpsSubtitle} numberOfLines={1}>
                       {detectingGps
                         ? "Detecting GPS coordinates..."
-                        : currentLocation?.formattedAddress || "Auto-detect GPS & check serviceability"}
+                        : "Auto-detect your live GPS & check area"}
                     </Text>
                   </View>
                   <Navigation size={16} color="#16a34a" />
@@ -909,15 +910,15 @@ export default function LocationPickerModal({
                   activeOpacity={0.75}
                 >
                   <View style={styles.addAddrIconCircle}>
-                    <Plus size={18} color="#ef4444" strokeWidth={2.5} />
+                    <Plus size={18} color="#0b532f" strokeWidth={2.5} />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={[styles.gpsTitle, { color: "#ef4444" }]}>+ Add new address</Text>
+                    <Text style={[styles.gpsTitle, { color: "#0b532f" }]}>Add new doorstep address</Text>
                     <Text style={styles.gpsSubtitle}>
                       Ward (1–26), Mohalla, House No & Doorstep Pin
                     </Text>
                   </View>
-                  <ArrowRight size={16} color="#94a3b8" />
+                  <ArrowRight size={16} color="#64748b" />
                 </TouchableOpacity>
               </View>
 
@@ -1022,30 +1023,73 @@ export default function LocationPickerModal({
                 <>
                   <Text style={[styles.sectionLabel, { marginTop: 18 }]}>CURRENTLY SERVICEABLE AREAS</Text>
                   {serviceAreas.map((area) => (
-                    <TouchableOpacity
-                      key={area.areaId}
-                      onPress={() => {
-                        resetForm(area);
-                        setMode("ADD");
-                      }}
-                      style={styles.cityRow}
-                      activeOpacity={0.75}
-                    >
-                      <View style={styles.cityLeft}>
+                    <View key={area.areaId} style={styles.cityRow}>
+                      <View style={[styles.cityLeft, { flex: 1, marginRight: 8 }]}>
                         <View style={styles.cityIconBox}>
-                          <Building2 size={16} color="#16a34a" />
+                          <Building2 size={16} color="#0b532f" />
                         </View>
-                        <View style={{ marginLeft: 12 }}>
-                          <Text style={styles.cityName}>
+                        <View style={{ marginLeft: 10, flex: 1 }}>
+                          <Text style={styles.cityName} numberOfLines={1}>
                             {area.city}, {area.district}
                           </Text>
-                          <Text style={styles.cityState}>
-                            {area.state} • {area.wards?.length || 0} Wards • PINs: {area.pincodes.join(", ")}
+                          <Text style={styles.cityState} numberOfLines={1}>
+                            {area.state} • {area.wards?.length || 0} Wards • PIN {area.pincodes.join(", ")}
                           </Text>
                         </View>
                       </View>
-                      <ArrowRight size={16} color="#16a34a" />
-                    </TouchableOpacity>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <TouchableOpacity
+                          onPress={async () => {
+                            await verifyServiceability({
+                              lat: area.centerLat,
+                              lng: area.centerLng,
+                              pincode: area.pincodes?.[0],
+                              state: area.state,
+                              district: area.district,
+                              block: area.block,
+                              city: area.city,
+                            });
+                            onSelectLocation({
+                              formattedAddress: `${area.city}, ${area.district}, ${area.state}`,
+                              state: area.state,
+                              district: area.district,
+                              block: area.block,
+                              city: area.city,
+                              postalCode: area.pincodes?.[0] || "",
+                              latitude: Number(area.centerLat),
+                              longitude: Number(area.centerLng),
+                            });
+                            onClose();
+                          }}
+                          style={{
+                            backgroundColor: "#0b532f",
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 9,
+                          }}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: "800" }}>Browse</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => {
+                            resetForm(area);
+                            setMode("ADD");
+                          }}
+                          style={{
+                            backgroundColor: "#f0fdf4",
+                            borderWidth: 1,
+                            borderColor: "#bbf7d0",
+                            paddingHorizontal: 9,
+                            paddingVertical: 6,
+                            borderRadius: 9,
+                          }}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={{ color: "#0b532f", fontSize: 11, fontWeight: "800" }}>+ Address</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
                   ))}
                 </>
               )}
@@ -1068,7 +1112,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,
-    paddingTop: 18,
+    paddingTop: 10,
     paddingBottom: 24,
     maxHeight: "92%",
     minHeight: 540,
@@ -1077,6 +1121,14 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 18,
     elevation: 20,
+  },
+  sheetHandle: {
+    width: 42,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#cbd5e1",
+    alignSelf: "center",
+    marginBottom: 12,
   },
   headerRow: {
     flexDirection: "row",
@@ -1172,7 +1224,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: "#fee2e2",
+    backgroundColor: "#dcfce7",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1224,8 +1276,8 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   savedCardActive: {
-    borderColor: "#ef4444",
-    backgroundColor: "#fffbfa",
+    borderColor: "#16a34a",
+    backgroundColor: "#f0fdf4",
   },
   savedCardTapArea: {
     flexDirection: "row",
@@ -1242,7 +1294,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   savedTagIconBoxActive: {
-    backgroundColor: "#fee2e2",
+    backgroundColor: "#dcfce7",
   },
   savedTagTitle: {
     fontSize: 14,

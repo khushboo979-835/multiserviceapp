@@ -363,8 +363,8 @@ export default function OrdersScreen() {
                 order.otp !== "---";
 
               const getFriendlyStatus = () => {
-                if (isAwaiting) return "Waiting Approval";
-                if (st === "APPROVED" || st === "ADMIN_APPROVED") return "Approved by Admin";
+                if (isAwaiting) return "Order Placed";
+                if (st === "APPROVED" || st === "ADMIN_APPROVED") return "Confirmed";
                 if (st === "SHOP_ACCEPTED" || st === "ACCEPTED") return "Accepted by Store";
                 if (st === "ASSIGNED" || st === "RIDER_ASSIGNED") return "Rider Assigned";
                 if (st === "RIDER_ACCEPTED") return "Rider En Route to Store";
@@ -583,11 +583,11 @@ export default function OrdersScreen() {
                           ]}
                         >
                           {isAwaiting
-                            ? "Waiting Approval"
+                            ? "Booking Placed"
                             : isDone
                             ? "Work Done • Completed"
                             : st === "APPROVED"
-                            ? "Approved"
+                            ? "Confirmed"
                             : st.replace(/_/g, " ")}
                         </Text>
                       </View>

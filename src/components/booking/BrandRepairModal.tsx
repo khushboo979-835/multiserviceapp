@@ -64,6 +64,8 @@ export default function BrandRepairModal({
   const [brandsError, setBrandsError] = useState<string>("");
   const [selectedBrandName, setSelectedBrandName] = useState<string>("Apple");
   const [selectedModel, setSelectedModel] = useState<string>("");
+  const [isCustomModel, setIsCustomModel] = useState<boolean>(false);
+  const [customModelInput, setCustomModelInput] = useState<string>("");
   const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
   const [customProblem, setCustomProblem] = useState<string>("");
   const [customerAddress, setCustomerAddress] = useState<string>("");
@@ -108,11 +110,18 @@ export default function BrandRepairModal({
       const activeName = active?.name || (active as any)?.brandName || "Apple";
       setSelectedBrandName(activeName);
       const firstModel = active?.models?.[0] || "";
+      setIsCustomModel(!firstModel);
+      setCustomModelInput("");
       setSelectedModel(firstModel);
 
-      // Default first repair selected
-      if (active?.repairs && active.repairs.length > 0 && active.repairs[0]?.name) {
-        setSelectedIssues([active.repairs[0].name]);
+      // Default first repair selected (using model-specific price if available)
+      const firstOverride = (active?.modelPricing || []).find(
+        (mp) => mp.modelName.trim().toLowerCase() === firstModel.trim().toLowerCase()
+      );
+      const initialRepairs =
+        firstOverride && firstOverride.repairs.length > 0 ? firstOverride.repairs : active?.repairs || [];
+      if (initialRepairs.length > 0 && initialRepairs[0]?.name) {
+        setSelectedIssues([initialRepairs[0].name]);
       } else {
         setSelectedIssues([]);
       }
@@ -148,11 +157,48 @@ export default function BrandRepairModal({
     setSelectedBrandName(brandName);
     const b = brands.find((it) => (it.name || (it as any).brandName) === brandName) || brands[0];
     const firstModel = b?.models?.[0] || "";
+    setIsCustomModel(!firstModel);
+    setCustomModelInput("");
     setSelectedModel(firstModel);
-    if (b?.repairs && b.repairs.length > 0 && b.repairs[0]?.name) {
-      setSelectedIssues([b.repairs[0].name]);
+    const firstOverride = (b?.modelPricing || []).find(
+      (mp) => mp.modelName.trim().toLowerCase() === firstModel.trim().toLowerCase()
+    );
+    const nextRepairs =
+      firstOverride && firstOverride.repairs.length > 0 ? firstOverride.repairs : b?.repairs || [];
+    if (nextRepairs.length > 0 && nextRepairs[0]?.name) {
+      setSelectedIssues([nextRepairs[0].name]);
     } else {
       setSelectedIssues([]);
+    }
+  };
+
+  const effectiveModelName = isCustomModel ? customModelInput.trim() : selectedModel.trim();
+
+  const displayedRepairs = React.useMemo(() => {
+    if (!activeBrand) return [];
+    const overrides = Array.isArray(activeBrand.modelPricing) ? activeBrand.modelPricing : [];
+    const norm = effectiveModelName.toLowerCase();
+    const matched = norm
+      ? overrides.find((mp) => mp.modelName.trim().toLowerCase() === norm)
+      : undefined;
+    if (matched && Array.isArray(matched.repairs) && matched.repairs.length > 0) {
+      return matched.repairs;
+    }
+    return Array.isArray(activeBrand.repairs) ? activeBrand.repairs : [];
+  }, [activeBrand, effectiveModelName]);
+
+  const handleModelSelect = (modelName: string) => {
+    setIsCustomModel(false);
+    setSelectedModel(modelName);
+    const overrides = Array.isArray(activeBrand?.modelPricing) ? activeBrand!.modelPricing! : [];
+    const matched = overrides.find(
+      (mp) => mp.modelName.trim().toLowerCase() === modelName.trim().toLowerCase()
+    );
+    const nextRepairs =
+      matched && matched.repairs.length > 0 ? matched.repairs : activeBrand?.repairs || [];
+    if (nextRepairs.length > 0) {
+      const preserved = selectedIssues.filter((s) => nextRepairs.some((r) => r.name === s));
+      setSelectedIssues(preserved.length > 0 ? preserved : [nextRepairs[0].name]);
     }
   };
 
@@ -164,8 +210,8 @@ export default function BrandRepairModal({
     }
   };
 
-  // Calculate dynamic total price
-    const repairsTotal = (activeBrand?.repairs || [])
+  // Calculate dynamic total price strictly for the chosen model
+  const repairsTotal = displayedRepairs
     .filter((r: any) => selectedIssues.includes(r.name))
     .reduce((sum: number, r: any) => sum + Number(r.price || 0), 0);
 
@@ -191,8 +237,8 @@ export default function BrandRepairModal({
       return;
     }
 
-    if (!selectedModel) {
-      Alert.alert("Select Model", "Please select your mobile model.");
+    if (!effectiveModelName) {
+      Alert.alert("Select Model", "Please select or enter your mobile model.");
       return;
     }
 
@@ -230,7 +276,7 @@ export default function BrandRepairModal({
     const brandName = activeBrand?.name || (activeBrand as any)?.brandName || selectedBrandName || "Smartphone";
     const payload = {
       brand: brandName,
-      model: selectedModel,
+      model: effectiveModelName,
       selectedIssues: selectedIssues.length > 0 ? selectedIssues : ["Doorstep Mobile Inspection & Repair"],
       customProblem: customProblem.trim(),
       totalAmount,
@@ -362,42 +408,76 @@ export default function BrandRepairModal({
             </ScrollView>
           </View>
 
-          {/* Popular Models Selectable Chips */}
+          {/* Popular Models Selectable Chips + Custom Model */}
           <View style={styles.sectionContainer}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeading}>2. Choose Your Model</Text>
-              <Text style={styles.modelCountBadge}>{activeBrand?.models?.length || 0} Models</Text>
+              <Text style={styles.modelCountBadge}>
+                {(activeBrand?.models?.length || 0)} Models
+              </Text>
             </View>
             <View style={styles.modelsWrap}>
               {(activeBrand?.models || []).map((modelName: string, idx: number) => {
-                const isSelected = selectedModel === modelName;
+                const isSelected = !isCustomModel && selectedModel === modelName;
+                const hasCustomPrice = (activeBrand?.modelPricing || []).some(
+                  (mp) => mp.modelName.trim().toLowerCase() === modelName.trim().toLowerCase()
+                );
                 return (
                   <TouchableOpacity
                     key={idx}
                     style={[styles.modelChip, isSelected && styles.modelChipSelected]}
-                    onPress={() => setSelectedModel(modelName)}
+                    onPress={() => handleModelSelect(modelName)}
                     activeOpacity={0.7}
                   >
                     <Smartphone size={13} color={isSelected ? "#dc2626" : "#64748b"} />
                     <Text style={[styles.modelChipText, isSelected && styles.modelChipTextSelected]}>
                       {modelName}
                     </Text>
+                    {hasCustomPrice ? (
+                      <Text style={{ fontSize: 10, fontWeight: "800", color: isSelected ? "#dc2626" : "#16a34a" }}>
+                        ₹
+                      </Text>
+                    ) : null}
                     {isSelected && <Check size={14} color="#dc2626" />}
                   </TouchableOpacity>
                 );
               })}
+              <TouchableOpacity
+                style={[styles.modelChip, isCustomModel && styles.modelChipSelected]}
+                onPress={() => setIsCustomModel(true)}
+                activeOpacity={0.7}
+              >
+                <Smartphone size={13} color={isCustomModel ? "#dc2626" : "#64748b"} />
+                <Text style={[styles.modelChipText, isCustomModel && styles.modelChipTextSelected]}>
+                  + Other Model
+                </Text>
+              </TouchableOpacity>
             </View>
+            {isCustomModel && (
+              <View style={[styles.customInputWrap, { marginTop: 10 }]}>
+                <Smartphone size={17} color="#64748b" style={styles.inputPrefixIcon} />
+                <TextInput
+                  style={[styles.customTextInput, { minHeight: 36 }]}
+                  placeholder="Type your exact mobile model (e.g. Samsung A55 5G)"
+                  placeholderTextColor="#94a3b8"
+                  value={customModelInput}
+                  onChangeText={setCustomModelInput}
+                />
+              </View>
+            )}
           </View>
 
-          {/* Common Repairs & Pricing Checkboxes */}
+          {/* Common Repairs & Pricing Checkboxes (Dynamic per Model) */}
           <View style={styles.sectionContainer}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeading}>3. Select Repair Issues</Text>
-              <Text style={styles.multiSelectNotice}>Select one or multiple</Text>
+              <Text style={styles.sectionHeading}>
+                3. Select Repair Issues{effectiveModelName ? ` • ${effectiveModelName}` : ""}
+              </Text>
+              <Text style={styles.multiSelectNotice}>Model-wise rates</Text>
             </View>
 
             <View style={styles.repairsGrid}>
-              {(activeBrand?.repairs || []).map((repair: any, idx: number) => {
+              {displayedRepairs.map((repair: any, idx: number) => {
                 const isChecked = selectedIssues.includes(repair.name);
                 return (
                   <TouchableOpacity
@@ -416,7 +496,9 @@ export default function BrandRepairModal({
                         <Text style={[styles.repairCardName, isChecked && styles.repairCardNameChecked]}>
                           {repair.name}
                         </Text>
-                        <Text style={styles.repairCardWarranty}>✓ 100% Genuine Spares • 15D Warranty</Text>
+                        <Text style={styles.repairCardWarranty}>
+                          {repair.description || "✓ 100% Genuine Spares • 15D Warranty"}
+                        </Text>
                       </View>
                     </View>
                     <View style={[styles.repairPricePill, isChecked && styles.repairPricePillChecked]}>
@@ -559,6 +641,18 @@ export default function BrandRepairModal({
             </View>
           </View>
 
+          {/* Pickup -> Partner Repair Shop -> Safe Return Flow */}
+          <View style={{ marginHorizontal: 16, marginBottom: 14, backgroundColor: "#f0fdf4", borderRadius: 14, padding: 12, borderWidth: 1, borderColor: "#bbf7d0" }}>
+            <Text style={{ fontSize: 12, fontWeight: "800", color: "#15803d", marginBottom: 4 }}>
+              Pickup & Partner Repair Shop Flow
+            </Text>
+            <Text style={{ fontSize: 11, color: "#166534", fontWeight: "600", lineHeight: 17 }}>
+              1. Delivery partner picks up phone from your doorstep (OTP verified){"\n"}
+              2. Repaired cleanly at our linked Partner Repair Shop{"\n"}
+              3. Delivery partner brings the repaired phone back to your doorstep
+            </Text>
+          </View>
+
           {/* Trust Guarantees */}
           <View style={styles.guaranteeRow}>
             <View style={styles.guaranteeCard}>
@@ -600,7 +694,7 @@ export default function BrandRepairModal({
             ) : (
               <>
                 <Sparkles size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.bookBtnText}>Book Doorstep Repair</Text>
+                <Text style={styles.bookBtnText}>Book Pickup & Repair</Text>
               </>
             )}
           </TouchableOpacity>

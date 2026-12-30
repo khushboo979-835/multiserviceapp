@@ -317,14 +317,28 @@ export const resolveMobileRepairPricing = async (params: {
       (b) => b.brandName.toLowerCase() === brandClean.toLowerCase() || b.brandId === brandClean
     );
 
-  const brandServices: any[] = brandDoc?.services || [];
+  const brandServices: any[] = Array.isArray(brandDoc?.repairs)
+    ? brandDoc.repairs
+    : Array.isArray(brandDoc?.services)
+    ? brandDoc.services
+    : [];
+
+  const modelClean = String(model || "").trim().toLowerCase();
+  const modelPricingList: any[] = Array.isArray(brandDoc?.modelPricing) ? brandDoc.modelPricing : [];
+  const matchedModelEntry = modelClean
+    ? modelPricingList.find((entry) => String(entry?.modelName || "").trim().toLowerCase() === modelClean)
+    : null;
+  const modelRepairs: any[] = Array.isArray(matchedModelEntry?.repairs) ? matchedModelEntry.repairs : [];
+
   let sum = 0;
   for (const name of issueNames) {
-    const found = brandServices.find(
-      (s) => String(s.name || "").toLowerCase() === name.toLowerCase()
-    );
-    if (found && Number(found.price) > 0) {
-      sum += Number(found.price);
+    const issueLower = name.toLowerCase();
+    const modelFound = modelRepairs.find((s) => String(s?.name || "").trim().toLowerCase() === issueLower);
+    const brandFound = brandServices.find((s) => String(s?.name || "").trim().toLowerCase() === issueLower);
+    const chosen = modelFound && Number(modelFound.price) > 0 ? modelFound : brandFound;
+
+    if (chosen && Number(chosen.price) > 0) {
+      sum += Number(chosen.price);
     } else {
       const globalSvc = await Service.findOne({
         isActive: true,
@@ -335,6 +349,8 @@ export const resolveMobileRepairPricing = async (params: {
         .catch(() => null);
       if (globalSvc && Number(globalSvc.price) > 0) {
         sum += Number(globalSvc.price);
+      } else if (issueLower.includes("doorstep mobile inspection")) {
+        sum += 499;
       }
     }
   }

@@ -142,6 +142,13 @@ export const detectHomeRepairBucket = (
 /**
  * Matches live sub-services from /api/catalog/services against a selected category/subcategory.
  */
+const cleanCategoryLabel = (val: string): string =>
+  String(val || "")
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .trim();
+
 export const filterLiveServicesByCategory = (
   liveServices: CatalogServiceItem[] | undefined,
   categoryQuery: string,
@@ -170,6 +177,21 @@ export const filterLiveServicesByCategory = (
     return liveServices.filter((s) => isMobileRepairText(`${s.category} ${s.subCategory}`));
   }
 
+  const catLower = cleanCategoryLabel(categoryQuery);
+  const subLower = cleanCategoryLabel(subCategoryQuery);
+  if (!catLower && !subLower) return liveServices;
+
+  const directMatches = liveServices.filter((s) => {
+    const c = cleanCategoryLabel(s.category);
+    const sc = cleanCategoryLabel(s.subCategory);
+    if (!c && !sc) return false;
+    return (
+      Boolean(catLower && (c === catLower || c.includes(catLower) || catLower.includes(c) || sc === catLower || sc.includes(catLower))) ||
+      Boolean(subLower && (c === subLower || sc === subLower || sc.includes(subLower) || subLower.includes(sc)))
+    );
+  });
+  if (directMatches.length > 0) return directMatches;
+
   const targetHome = detectHomeRepairBucket(combined);
   if (targetHome) {
     return liveServices.filter((s) => {
@@ -179,13 +201,7 @@ export const filterLiveServicesByCategory = (
     });
   }
 
-  const catLower = categoryQuery.toLowerCase().trim();
-  if (!catLower) return liveServices;
-  return liveServices.filter((s) => {
-    const c = (s.category || "").toLowerCase().trim();
-    const sc = (s.subCategory || "").toLowerCase().trim();
-    return c === catLower || c.includes(catLower) || catLower.includes(c) || sc === catLower;
-  });
+  return [];
 };
 
 const fieldTypes: FormFieldType[] = ["TEXT", "NUMBER", "SELECT", "MULTI_SELECT", "DATE", "TIME_SLOT", "ADDRESS_GPS", "IMAGE"];
@@ -235,12 +251,14 @@ export const fetchCatalogCategories = async (): Promise<Category[]> => {
         })
       );
 
+      const basePrice = numberOr(item.basePrice ?? item.subcategories?.[0]?.basePrice, 0);
       return {
         id,
         name: nonEmptyString(item.name, "Service"),
         slug: nonEmptyString(item.slug, id),
         description: nonEmptyString(item.description, ""),
         imageUrl: nonEmptyString(item.imageUrl, ""),
+        basePrice,
         subcategories,
         isActive: item.isActive !== false,
       };
@@ -415,13 +433,29 @@ export const fetchCatalogMobileRepairs = async (): Promise<MobileBrand[]> => {
     id: nonEmptyString(r.brandId || r.id || r._id, `brand_${idx}`),
     name: nonEmptyString(r.brandName || r.name, "Brand"),
     logoUrl: nonEmptyString(r.logoUrl, ""),
-    models: Array.isArray(r.models) ? r.models : [],
+    models: Array.isArray(r.models)
+      ? r.models.map((m: any) => String(m || "").trim()).filter(Boolean)
+      : [],
     repairs: Array.isArray(r.repairs)
       ? r.repairs.map((rp: any) => ({
           name: nonEmptyString(rp.name, "Inspection"),
           price: numberOr(rp.price, 0),
           description: nonEmptyString(rp.description, ""),
         }))
+      : [],
+    modelPricing: Array.isArray(r.modelPricing)
+      ? r.modelPricing
+          .map((mp: any) => ({
+            modelName: nonEmptyString(mp.modelName, ""),
+            repairs: Array.isArray(mp.repairs)
+              ? mp.repairs.map((rp: any) => ({
+                  name: nonEmptyString(rp.name, "Inspection"),
+                  price: numberOr(rp.price, 0),
+                  description: nonEmptyString(rp.description, ""),
+                }))
+              : [],
+          }))
+          .filter((mp: any) => Boolean(mp.modelName) && mp.repairs.length > 0)
       : [],
   }));
 };

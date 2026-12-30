@@ -243,25 +243,51 @@ export default function TrackBookingScreen() {
     );
   }
 
+  const isRepairPickupFlow =
+    activeBooking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" ||
+    activeBooking.categoryId === "cat_mobile";
+
+  const getRepairStageLabel = (stage?: string) => {
+    switch (String(stage || "").toUpperCase()) {
+      case "PICKED_UP_FROM_CUSTOMER":
+        return "Phone picked up by Delivery Boy • Heading to Partner Repair Shop";
+      case "AT_REPAIR_SHOP":
+        return `Phone at ${activeBooking.repairShop?.name || "Partner Repair Shop"} • Repair in progress`;
+      case "REPAIRED_READY":
+        return "Repair finished • Delivery Partner collecting phone for return";
+      case "OUT_FOR_RETURN":
+        return `${partnerName || "Delivery Partner"} is on the way back with your repaired phone`;
+      case "DELIVERED":
+        return "Repaired phone delivered safely to you";
+      default:
+        return `${partnerName || "Delivery Partner"} will pick up your phone at doorstep`;
+    }
+  };
+
   const getStatusDescription = () => {
+    if (isRepairPickupFlow && activeBooking.status === "IN_PROGRESS") {
+      return getRepairStageLabel(activeBooking.repairLogistics?.stage);
+    }
     switch (activeBooking.status) {
       case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
       case "PENDING_PROVIDER":
         return "Booking Received • Confirming Slot";
       case "APPROVED":
-        return "Confirmed • Assigning Verified Specialist";
+        return isRepairPickupFlow
+          ? "Confirmed • Assigning Pickup Delivery Partner"
+          : "Confirmed • Assigning Verified Specialist";
       case "ASSIGNED":
       case "ACCEPTED":
-        return "Partner assigned • En route soon";
+        return isRepairPickupFlow ? "Pickup Partner assigned • En route soon" : "Partner assigned • En route soon";
       case "EN_ROUTE":
-        return "Partner is moving towards your location";
+        return isRepairPickupFlow ? "Delivery Partner coming for phone pickup" : "Partner is moving towards your location";
       case "ARRIVED":
-        return "Partner has arrived at your doorstep";
+        return isRepairPickupFlow ? "Delivery Partner arrived • Share Pickup OTP" : "Partner has arrived at your doorstep";
       case "IN_PROGRESS":
         return "Doorstep service in progress";
       case "COMPLETED":
-        return "Service completed successfully";
+        return isRepairPickupFlow ? "Repaired & delivered safely" : "Service completed successfully";
       case "CANCELLED":
         return "Booking cancelled";
       default:
@@ -269,15 +295,37 @@ export default function TrackBookingScreen() {
     }
   };
 
-  const steps: { label: string; status: BookingStatus }[] = [
-    { label: "Booking Placed", status: "AWAITING_APPROVAL" },
-    { label: "Confirmed", status: "APPROVED" },
-    { label: "Partner Assigned", status: "ASSIGNED" },
-    { label: "In Progress", status: "IN_PROGRESS" },
-    { label: "Completed", status: "COMPLETED" },
-  ];
+  const steps: { label: string; status: string }[] = isRepairPickupFlow
+    ? [
+        { label: "Order Placed", status: "AWAITING_APPROVAL" },
+        { label: "Delivery Partner Assigned", status: "ASSIGNED" },
+        { label: "Phone Picked Up (OTP Verified)", status: "PICKED_UP_FROM_CUSTOMER" },
+        { label: "At Partner Repair Shop", status: "AT_REPAIR_SHOP" },
+        { label: "Repair Completed", status: "REPAIRED_READY" },
+        { label: "Out for Return Delivery", status: "OUT_FOR_RETURN" },
+        { label: "Delivered to Customer", status: "COMPLETED" },
+      ]
+    : [
+        { label: "Booking Placed", status: "AWAITING_APPROVAL" },
+        { label: "Confirmed", status: "APPROVED" },
+        { label: "Partner Assigned", status: "ASSIGNED" },
+        { label: "In Progress", status: "IN_PROGRESS" },
+        { label: "Completed", status: "COMPLETED" },
+      ];
 
   const getStepIndex = (status: string) => {
+    if (isRepairPickupFlow) {
+      if (status === "COMPLETED" || String(activeBooking.repairLogistics?.stage || "").toUpperCase() === "DELIVERED") return 6;
+      const stg = String(activeBooking.repairLogistics?.stage || "").toUpperCase();
+      if (status === "IN_PROGRESS") {
+        if (stg === "OUT_FOR_RETURN") return 5;
+        if (stg === "REPAIRED_READY") return 4;
+        if (stg === "AT_REPAIR_SHOP") return 3;
+        return 2;
+      }
+      if (["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED"].includes(status)) return 1;
+      return 0;
+    }
     switch (status) {
       case "AWAITING_APPROVAL":
       case "PENDING_ADMIN_APPROVAL":
@@ -501,22 +549,28 @@ export default function TrackBookingScreen() {
                   {activeBooking.status === "CANCELLED"
                     ? "This service request has been cancelled"
                     : activeBooking.status === "COMPLETED" || (activeBooking.status as any) === "SUCCESS"
-                    ? `Completed by ${partnerName || "Verified Technician"} • ${
+                    ? `Completed by ${partnerName || "Verified Partner"} • ${
                         ["SUCCESS", "PAID", "COMPLETED"].includes(String(activeBooking.paymentStatus || "").toUpperCase())
                           ? "Payment Paid"
                           : "Cash Collected"
                       }`
                     : activeBooking.status === "IN_PROGRESS"
-                    ? `${partnerName || "Verified Technician"} has started work at your location`
+                    ? isRepairPickupFlow
+                      ? getRepairStageLabel(activeBooking.repairLogistics?.stage)
+                      : `${partnerName || "Verified Technician"} has started work at your location`
                     : activeBooking.status === "ARRIVED"
-                    ? `Share your 4-digit Start OTP with ${partnerName || "Technician"}`
+                    ? isRepairPickupFlow
+                      ? `Share your 4-digit Pickup OTP with ${partnerName || "Rider"} before handing over phone`
+                      : `Share your 4-digit Start OTP with ${partnerName || "Technician"}`
                     : activeBooking.status === "EN_ROUTE"
-                    ? `${partnerName || "Verified Technician"} is on the way`
+                    ? `${partnerName || "Verified Partner"} is on the way`
                     : activeBooking.status === "ACCEPTED"
-                    ? `${partnerName || "Verified Technician"} accepted & preparing to depart`
+                    ? `${partnerName || "Verified Partner"} accepted & preparing to depart`
                     : isAwaitingOrApproved
-                    ? "Confirming your slot and assigning a verified specialist nearby."
-                    : `${partnerName || "Verified Technician"} assigned • Preparing for visit`}
+                    ? isRepairPickupFlow
+                      ? "Confirming repair order & assigning nearest pickup rider."
+                      : "Confirming your slot and assigning a verified specialist nearby."
+                    : `${partnerName || "Verified Partner"} assigned • Preparing for visit`}
                 </Text>
               </View>
               {hasAssignedPartner &&
@@ -579,11 +633,39 @@ export default function TrackBookingScreen() {
               <View style={styles.otpLeft}>
                 <ShieldCheck size={22} color="#16a34a" />
                 <View style={styles.otpTexts}>
-                  <Text style={styles.otpTitle}>Start-Service Verification OTP</Text>
-                  <Text style={styles.otpSubtitle}>Share with partner upon doorstep arrival</Text>
+                  <Text style={styles.otpTitle}>
+                    {isRepairPickupFlow ? "Phone Pickup Verification OTP" : "Start-Service Verification OTP"}
+                  </Text>
+                  <Text style={styles.otpSubtitle}>
+                    {isRepairPickupFlow
+                      ? "Share with delivery partner when handing over phone"
+                      : "Share with partner upon doorstep arrival"}
+                  </Text>
                 </View>
               </View>
               <Text style={[styles.otpCode, { color: "#15803d" }]}>{activeBooking.otp}</Text>
+            </View>
+          )}
+
+          {/* Connected Partner Repair Shop Card */}
+          {isRepairPickupFlow && activeBooking.repairShop?.name && (
+            <View style={{ backgroundColor: "#eef2ff", borderRadius: 16, padding: 14, marginBottom: 14, borderWidth: 1, borderColor: "#c7d2fe" }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#4338ca", textTransform: "uppercase" }}>
+                Partner Mobile Repair Shop
+              </Text>
+              <Text style={{ fontSize: 15, fontWeight: "900", color: "#1e1b4b", marginTop: 2 }}>
+                {activeBooking.repairShop.name}
+              </Text>
+              {activeBooking.repairShop.address ? (
+                <Text style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                  {activeBooking.repairShop.address}
+                </Text>
+              ) : null}
+              {activeBooking.repairShop.phone ? (
+                <Text style={{ fontSize: 12, fontWeight: "700", color: "#4338ca", marginTop: 4 }}>
+                  Shop Contact: {activeBooking.repairShop.phone}
+                </Text>
+              ) : null}
             </View>
           )}
 

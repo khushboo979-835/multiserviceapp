@@ -244,6 +244,50 @@ export default function ProviderActiveJobScreen() {
     }
   };
 
+  const handleAdvanceRepairStage = async (
+    stage: "AT_REPAIR_SHOP" | "REPAIRED_READY" | "OUT_FOR_RETURN" | "DELIVERED",
+    confirmMsg?: string
+  ) => {
+    if (!booking || !id) return;
+    const isCash =
+      stage === "DELIVERED" &&
+      (booking.paymentMethod === "CASH_AFTER_SERVICE" || booking.paymentMethod === "COD");
+    const run = async () => {
+      setUpdatingStatus(true);
+      try {
+        await apiClient.put(`/bookings/${encodeURIComponent(String(id))}/repair-stage`, {
+          stage,
+          cashCollected: isCash ? true : undefined,
+        });
+        const refreshed = await apiClient.get(`/bookings/${encodeURIComponent(String(id))}`);
+        if (refreshed.data?.booking) {
+          setBooking(normalizeServerBooking(refreshed.data.booking, String(id)));
+        }
+        if (stage === "DELIVERED") {
+          Alert.alert("Phone Delivered!", "Mobile repair pickup & return completed cleanly.", [
+            { text: "Done", onPress: () => router.replace("/(provider)/(tabs)/dashboard") },
+          ]);
+        }
+      } catch (err: any) {
+        Alert.alert("Update Failed", err?.response?.data?.message || "Could not update repair stage.");
+      } finally {
+        setUpdatingStatus(false);
+      }
+    };
+    if (confirmMsg) {
+      Alert.alert(
+        isCash ? "Collect Cash & Deliver" : "Confirm Stage Update",
+        confirmMsg,
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Confirm", onPress: () => void run() },
+        ]
+      );
+    } else {
+      await run();
+    }
+  };
+
   const handleCompleteJob = async () => {
     const isCash =
       booking.paymentMethod === "CASH_AFTER_SERVICE" || booking.paymentMethod === "COD";
@@ -444,6 +488,48 @@ export default function ProviderActiveJobScreen() {
           </TouchableOpacity>
         )}
 
+        {booking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" && booking.repairShop?.name && (
+          <View style={[styles.card, { backgroundColor: "#eef2ff", borderColor: "#c7d2fe", borderWidth: 1 }]}>
+            <Text style={[styles.cardSectionTitle, { color: "#4338ca" }]}>LINKED PARTNER REPAIR SHOP</Text>
+            <Text style={{ fontSize: 15, fontWeight: "900", color: "#1e1b4b", marginBottom: 4 }}>
+              {booking.repairShop.name}
+            </Text>
+            {booking.repairShop.address ? (
+              <Text style={{ fontSize: 12, color: "#475569", marginBottom: 8 }}>{booking.repairShop.address}</Text>
+            ) : null}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {booking.repairShop.latitude && booking.repairShop.longitude ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    const lat = Number(booking.repairShop.latitude);
+                    const lng = Number(booking.repairShop.longitude);
+                    const url =
+                      Platform.select({
+                        android: `google.navigation:q=${lat},${lng}`,
+                        ios: `maps:0,0?q=${lat},${lng}`,
+                      }) || `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+                    Linking.openURL(url).catch(() =>
+                      Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`)
+                    );
+                  }}
+                  style={[styles.navButton, { flex: 1, backgroundColor: "#4338ca" }]}
+                >
+                  <Navigation size={15} color="#ffffff" style={{ marginRight: 6 }} />
+                  <Text style={styles.navButtonText}>Navigate to Shop</Text>
+                </TouchableOpacity>
+              ) : null}
+              {booking.repairShop.phone ? (
+                <TouchableOpacity
+                  onPress={() => Linking.openURL(`tel:${booking.repairShop.phone}`)}
+                  style={styles.circleBtn}
+                >
+                  <Phone size={18} color="#4338ca" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        )}
+
         {/* Doorstep Start OTP Section / Active Progress / Work Done */}
         {booking.status === "COMPLETED" ? (
           <View
@@ -473,10 +559,16 @@ export default function ProviderActiveJobScreen() {
           <View style={styles.otpSectionCard}>
             <View style={styles.otpHeaderRow}>
               <Key size={20} color="#ef4444" />
-              <Text style={styles.otpSectionTitle}>Enter Customer Start OTP</Text>
+              <Text style={styles.otpSectionTitle}>
+                {booking.repairLogistics?.mode === "PICKUP_SHOP_RETURN"
+                  ? "Verify Pickup OTP & Collect Phone"
+                  : "Enter Customer Start OTP"}
+              </Text>
             </View>
             <Text style={styles.otpInstructions}>
-              Ask customer for the 4-digit code displayed on their screen to unlock and begin service.
+              {booking.repairLogistics?.mode === "PICKUP_SHOP_RETURN"
+                ? "Ask customer for their 4-digit Pickup OTP before collecting the mobile phone to take to the repair shop."
+                : "Ask customer for the 4-digit code displayed on their screen to unlock and begin service."}
             </Text>
 
             <View style={styles.otpInputRow}>
@@ -535,14 +627,88 @@ export default function ProviderActiveJobScreen() {
               </View>
             </View>
 
-            <TouchableOpacity
-              onPress={handleCompleteJob}
-              style={styles.completeJobButton}
-              activeOpacity={0.85}
-            >
-              <CheckCircle2 size={20} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text style={styles.completeJobText}>Mark Work Done & Complete (₹{booking.amount})</Text>
-            </TouchableOpacity>
+            {booking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" ? (
+              <View style={{ gap: 10, marginTop: 6 }}>
+                <Text style={{ fontSize: 12, fontWeight: "800", color: "#4338ca" }}>
+                  Current Stage: {String(booking.repairLogistics?.stage || "PICKED_UP_FROM_CUSTOMER").replace(/_/g, " ")}
+                </Text>
+
+                {(!booking.repairLogistics?.stage ||
+                  booking.repairLogistics?.stage === "AWAITING_PICKUP" ||
+                  booking.repairLogistics?.stage === "PICKED_UP_FROM_CUSTOMER") && (
+                  <TouchableOpacity
+                    onPress={() => void handleAdvanceRepairStage("AT_REPAIR_SHOP")}
+                    disabled={updatingStatus}
+                    style={[styles.completeJobButton, { backgroundColor: "#4338ca" }]}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.completeJobText}>Dropped Phone at Repair Shop</Text>
+                  </TouchableOpacity>
+                )}
+
+                {booking.repairLogistics?.stage === "AT_REPAIR_SHOP" && (
+                  <View style={{ gap: 8 }}>
+                    <View style={{ backgroundColor: "#eef2ff", padding: 10, borderRadius: 10 }}>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#3730a3" }}>
+                        Device is at Partner Repair Shop. Wait for shop repair or confirm return pickup below once repaired.
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() =>
+                        void handleAdvanceRepairStage(
+                          "OUT_FOR_RETURN",
+                          "Confirm repaired phone is collected from shop and you are starting return delivery?"
+                        )
+                      }
+                      disabled={updatingStatus}
+                      style={[styles.completeJobButton, { backgroundColor: "#2563eb" }]}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.completeJobText}>Repair Done • Start Return to Customer</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {booking.repairLogistics?.stage === "REPAIRED_READY" && (
+                  <TouchableOpacity
+                    onPress={() => void handleAdvanceRepairStage("OUT_FOR_RETURN")}
+                    disabled={updatingStatus}
+                    style={[styles.completeJobButton, { backgroundColor: "#2563eb" }]}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.completeJobText}>Picked Up Repaired Phone • Out for Return</Text>
+                  </TouchableOpacity>
+                )}
+
+                {booking.repairLogistics?.stage === "OUT_FOR_RETURN" && (
+                  <TouchableOpacity
+                    onPress={() =>
+                      void handleAdvanceRepairStage(
+                        "DELIVERED",
+                        booking.paymentMethod === "CASH_AFTER_SERVICE" || booking.paymentMethod === "COD"
+                          ? `Confirm repaired phone handed back to customer and ₹${booking.amount} cash collected?`
+                          : "Confirm repaired phone delivered back to customer?"
+                      )
+                    }
+                    disabled={updatingStatus}
+                    style={styles.completeJobButton}
+                    activeOpacity={0.85}
+                  >
+                    <CheckCircle2 size={20} color="#ffffff" style={{ marginRight: 8 }} />
+                    <Text style={styles.completeJobText}>Delivered Phone to Customer (₹{booking.amount})</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={handleCompleteJob}
+                style={styles.completeJobButton}
+                activeOpacity={0.85}
+              >
+                <CheckCircle2 size={20} color="#ffffff" style={{ marginRight: 8 }} />
+                <Text style={styles.completeJobText}>Mark Work Done & Complete (₹{booking.amount})</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
       </ScrollView>

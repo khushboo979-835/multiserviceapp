@@ -300,6 +300,13 @@ export default function CustomerHomeScreen() {
     visible: boolean;
     category: string;
     subCategory?: string;
+    customServices?: Array<{
+      id: string;
+      name: string;
+      basePrice: number;
+      description?: string;
+      imageUrl?: string;
+    }>;
   } | null>(null);
   const [isAIChatOpen, setIsAIChatOpen] = useState(false);
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
@@ -471,13 +478,29 @@ export default function CustomerHomeScreen() {
   const handleCategoryPress = (category: Category) => {
     const norm = (category.name || category.slug || "").toLowerCase();
     if (norm.includes("mobile") || norm.includes("phone")) {
-      setDrillDownService({
-        visible: true,
-        category: "Mobile Repair",
-        subCategory: "Doorstep Mobile Repair",
-      });
+      setIsBrandModalOpen(true);
       return;
     }
+    const fallbackCustom =
+      Array.isArray(category.subcategories) && category.subcategories.length > 0
+        ? category.subcategories.map((sub) => ({
+            id: sub.id,
+            name: sub.name,
+            basePrice: Number(sub.basePrice || category.basePrice || 0),
+            description: sub.description || category.description,
+            imageUrl: sub.imageUrl || category.imageUrl,
+          }))
+        : Number(category.basePrice || 0) > 0
+        ? [
+            {
+              id: category.id,
+              name: category.name,
+              basePrice: Number(category.basePrice),
+              description: category.description || "Verified doorstep visit & service",
+              imageUrl: category.imageUrl,
+            },
+          ]
+        : [];
     if (
       norm.includes("beauty") ||
       norm.includes("parlour") ||
@@ -488,6 +511,7 @@ export default function CustomerHomeScreen() {
         visible: true,
         category: "Beauty Parlour",
         subCategory: "Men's Grooming",
+        customServices: fallbackCustom,
       });
       return;
     }
@@ -495,6 +519,7 @@ export default function CustomerHomeScreen() {
       visible: true,
       category: category.name,
       subCategory: category.subcategories?.[0]?.name,
+      customServices: fallbackCustom,
     });
   };
 
@@ -2160,6 +2185,7 @@ export default function CustomerHomeScreen() {
           onClose={() => setDrillDownService(null)}
           initialCategory={drillDownService.category}
           initialSubCategory={drillDownService.subCategory}
+          customServices={drillDownService.customServices}
           liveServices={liveServices}
           loading={servicesQuery.isLoading}
           error={servicesQuery.isError ? "Could not load services. Please retry." : null}

@@ -45,6 +45,7 @@ router.get("/categories", async (req: Request, res: Response) => {
       slug: c.slug,
       description: c.description || "",
       imageUrl: c.imageUrl || "",
+      basePrice: Number(c.basePrice || c.subcategories?.[0]?.basePrice || 0),
       subcategories: Array.isArray(c.subcategories) ? c.subcategories : [],
       isActive: c.isActive !== false,
     }));

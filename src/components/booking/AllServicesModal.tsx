@@ -251,13 +251,28 @@ export default function AllServicesModal({
       }) ||
       categories[0];
 
+    const fallbackCustom =
+      box.dbCategory?.subcategories && box.dbCategory.subcategories.length > 0
+        ? box.dbCategory.subcategories
+        : Number(box.dbCategory?.basePrice || 0) > 0 && box.dbCategory
+        ? [
+            {
+              id: box.dbCategory.id,
+              name: box.dbCategory.name,
+              basePrice: Number(box.dbCategory.basePrice),
+              description: box.dbCategory.description || "Verified doorstep visit & service",
+              imageUrl: box.dbCategory.imageUrl,
+            },
+          ]
+        : undefined;
+
     setDrillDownState({
       visible: true,
       category: box.drillCategory,
       subCategory: box.drillSubCategory,
       parentCategory: matchedCat,
       parentSubcategory: matchedCat?.subcategories?.[0],
-      customServices: box.dbCategory?.subcategories,
+      customServices: fallbackCustom,
     });
   };
 

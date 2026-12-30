@@ -1613,7 +1613,263 @@ async function runPhase3Tests() {
 
     console.log("  ✓ Test 17 passed (Part 4 Serviceability: Seed, /check, 422 Enforcement, Structured Address, Old App 1.1.0, Zero-Area Block & Toggle)");
 
-    console.log("\n[Phase3 E2E] ALL 17 TEST SUITES PASSED SUCCESSFULLY!");
+    // =========================================================================
+    // TEST 18: Model-Wise Mobile Repair Pricing + Pickup -> Shop -> Return Flow
+    // =========================================================================
+    // Re-activate Sultanganj ServiceArea (cleared at end of Test 17)
+    const repairAreaRes = await api.post(
+      "/serviceability/admin/areas",
+      {
+        areaId: "area_sultanganj_test18",
+        state: "Bihar",
+        district: "Bhagalpur",
+        block: "Sultanganj",
+        city: "Sultanganj",
+        pincodes: ["813213"],
+        centerLat: 25.2412,
+        centerLng: 86.7376,
+        radiusKm: 6,
+        wards: [{ number: 1, name: "Ward 1", mohallas: ["Cinema Road"] }],
+        isActive: true,
+      },
+      adminHdr
+    );
+    assert.ok([200, 201].includes(repairAreaRes.status), JSON.stringify(repairAreaRes.data));
+
+    // Create linked partner repair shop & SHOP_OWNER user
+    const repairShopDoc = await Shop.create({
+      shopId: "shop_sultanganj_mobile_fix",
+      name: "Sultanganj Mobile Care Hub",
+      ownerName: "Rakesh Tech",
+      phone: "9835099881",
+      category: "MOBILE_ELECTRONICS",
+      subCategories: ["Mobile Repair"],
+      address: { street: "Cinema Road, Ward 1", city: "Sultanganj", state: "Bihar", pincode: "813213" },
+      location: { type: "Point", coordinates: [86.738, 25.2415] },
+      isActive: true,
+      isApproved: true,
+      isBlocked: false,
+      kycStatus: "APPROVED",
+    });
+    const shopOwnerUser = await User.create({
+      phoneNumber: "+919835099881",
+      name: "Rakesh Tech",
+      role: "SHOP_OWNER",
+      shopId: repairShopDoc.shopId,
+      otpVerified: true,
+    });
+    const shopOwnerToken = signHs256Jwt(
+      {
+        userId: shopOwnerUser._id.toString(),
+        id: shopOwnerUser._id.toString(),
+        phone: shopOwnerUser.phoneNumber,
+        role: "SHOP_OWNER",
+        shopId: repairShopDoc.shopId,
+        name: shopOwnerUser.name,
+      },
+      process.env.JWT_SECRET!
+    );
+    const shopOwnerHdr = { headers: { Authorization: `Bearer ${shopOwnerToken}` } };
+
+    // Admin publishes Apple MobileRepair with distinct model-wise pricing
+    const brandUpsertRes = await api.post(
+      "/admin/mobile-repairs",
+      {
+        brandId: "brand_apple_test18",
+        brandName: "Apple",
+        models: ["iPhone 16 Pro Max", "iPhone 11"],
+        repairs: [
+          { name: "Screen Replacement", price: 3499, description: "Default brand OLED rate" },
+          { name: "Battery Replacement", price: 1499, description: "Default brand battery" },
+        ],
+        modelPricing: [
+          {
+            modelName: "iPhone 16 Pro Max",
+            repairs: [
+              { name: "Screen Replacement", price: 6999, description: "iPhone 16 Pro Max OLED" },
+              { name: "Battery Replacement", price: 2499, description: "iPhone 16 Pro Max Battery" },
+            ],
+          },
+          {
+            modelName: "iPhone 11",
+            repairs: [
+              { name: "Screen Replacement", price: 1999, description: "iPhone 11 LCD" },
+              { name: "Battery Replacement", price: 999, description: "iPhone 11 Battery" },
+            ],
+          },
+        ],
+        isActive: true,
+        orderIndex: 1,
+      },
+      adminHdr
+    );
+    assert.ok([200, 201].includes(brandUpsertRes.status), JSON.stringify(brandUpsertRes.data));
+
+    const catMobileRes = await api.get("/catalog/mobile-repairs");
+    assert.equal(catMobileRes.status, 200);
+    const appleCatalog = (catMobileRes.data.repairs || []).find((b: any) => b.brandName === "Apple");
+    assert.ok(appleCatalog, "Apple brand must appear in /catalog/mobile-repairs");
+    assert.equal(appleCatalog.modelPricing?.length, 2, "modelPricing must be returned to mobile app");
+
+    // Customer books iPhone 16 Pro Max with tampered totalAmount -> server must compute 6999 + 18% GST = 8259
+    const r16Res = await api.post(
+      "/bookings/repair",
+      {
+        brand: "Apple",
+        model: "iPhone 16 Pro Max",
+        selectedIssues: ["Screen Replacement"],
+        totalAmount: 100,
+        paymentMethod: "CASH_AFTER_SERVICE",
+        address: {
+          state: "Bihar",
+          district: "Bhagalpur",
+          block: "Sultanganj",
+          city: "Sultanganj",
+          wardNumber: 1,
+          mohalla: "Cinema Road",
+          houseNo: "14",
+          pincode: "813213",
+          formattedAddress: "14 Cinema Road, Ward 1, Sultanganj",
+          latitude: 25.2412,
+          longitude: 86.7376,
+        },
+        latitude: 25.2412,
+        longitude: 86.7376,
+        scheduledDate: "2026-12-30",
+        scheduledTime: "Within 60 Minutes",
+      },
+      custHdr
+    );
+    assert.equal(r16Res.status, 201, JSON.stringify(r16Res.data));
+    assert.equal(r16Res.data.booking.pricing.basePrice, 6999, "Must use iPhone 16 Pro Max price, not default/client");
+    assert.equal(r16Res.data.booking.pricing.finalAmount, 6999 + Math.round(6999 * 0.18));
+    assert.equal(r16Res.data.booking.repairLogistics?.mode, "PICKUP_SHOP_RETURN");
+    assert.equal(r16Res.data.booking.repairLogistics?.stage, "AWAITING_PICKUP");
+    assert.equal(r16Res.data.booking.repairShop?.shopId, repairShopDoc.shopId);
+    const repairBookingId = r16Res.data.booking.bookingId;
+
+    // Customer books iPhone 11 -> server must compute 1999 + 18% GST = 2359
+    const r11Res = await api.post(
+      "/bookings/repair",
+      {
+        brand: "Apple",
+        model: "iPhone 11",
+        selectedIssues: ["Screen Replacement"],
+        paymentMethod: "CASH_AFTER_SERVICE",
+        address: {
+          formattedAddress: "Cinema Road, Ward 1, Sultanganj",
+          latitude: 25.2412,
+          longitude: 86.7376,
+        },
+        latitude: 25.2412,
+        longitude: 86.7376,
+        scheduledDate: "2026-12-30",
+        scheduledTime: "Within 60 Minutes",
+      },
+      custHdr
+    );
+    assert.equal(r11Res.status, 201, JSON.stringify(r11Res.data));
+    assert.equal(r11Res.data.booking.pricing.basePrice, 1999, "iPhone 11 must have its own distinct model price");
+
+    // Admin creates a fresh delivery rider, approves repair booking, and assigns delivery rider
+    const pickupRiderCreate = await api.post(
+      "/admin/partners",
+      {
+        type: "DELIVERY_RIDER",
+        name: "Sonu Pickup Rider",
+        phone: "9835077889",
+        password: "Pickup#Rider!2026",
+        vehicleType: "Bike",
+        vehicleNumber: "BR-10-XY-9090",
+      },
+      adminHdr
+    );
+    assert.equal(pickupRiderCreate.status, 201, JSON.stringify(pickupRiderCreate.data));
+    const pickupRiderId = pickupRiderCreate.data.credentials.loginId;
+    const pickupRiderLogin = await api.post("/auth/delivery/login", {
+      identifier: pickupRiderId,
+      password: "Pickup#Rider!2026",
+    });
+    assert.equal(pickupRiderLogin.status, 200);
+    const pickupRiderHdr = { headers: { Authorization: `Bearer ${pickupRiderLogin.data.token}` } };
+    await Partner.updateOne(
+      { partnerId: pickupRiderId },
+      { $set: { isOnline: true, isAvailable: true, approvalStatus: "APPROVED", kycStatus: "APPROVED", status: "ACTIVE" } }
+    );
+
+    assert.equal((await api.put(`/bookings/${repairBookingId}/approve`, {}, adminHdr)).status, 200);
+    const assignRepairRider = await api.post(
+      `/bookings/${repairBookingId}/assign-partner`,
+      { partnerId: pickupRiderId },
+      adminHdr
+    );
+    assert.equal(assignRepairRider.status, 200, JSON.stringify(assignRepairRider.data));
+    const pickupOtp = assignRepairRider.data.booking.startServiceOtp;
+    assert.ok(pickupOtp && pickupOtp.length === 4, "Repair pickup must have 4-digit OTP");
+
+    // Rider picks up phone from customer (ACCEPT -> EN_ROUTE -> ARRIVED -> verify-start-otp)
+    assert.equal((await api.put(`/bookings/${repairBookingId}/partner-response`, { action: "ACCEPT" }, pickupRiderHdr)).status, 200);
+    assert.equal((await api.put(`/bookings/${repairBookingId}/status`, { status: "EN_ROUTE" }, pickupRiderHdr)).status, 200);
+    assert.equal((await api.put(`/bookings/${repairBookingId}/status`, { status: "ARRIVED" }, pickupRiderHdr)).status, 200);
+    const pickupOtpRes = await api.post(`/bookings/${repairBookingId}/verify-start-otp`, { otp: pickupOtp }, pickupRiderHdr);
+    assert.equal(pickupOtpRes.status, 200, JSON.stringify(pickupOtpRes.data));
+
+    // Drops at partner repair shop
+    const atShopRes = await api.put(
+      `/bookings/${repairBookingId}/repair-stage`,
+      { stage: "AT_REPAIR_SHOP" },
+      pickupRiderHdr
+    );
+    assert.equal(atShopRes.status, 200, JSON.stringify(atShopRes.data));
+    assert.equal(atShopRes.data.booking.repairLogistics?.stage, "AT_REPAIR_SHOP");
+
+    // Linked SHOP_OWNER fetches shop repair bookings and marks repair done (REPAIRED_READY)
+    const shopListRes = await api.get(`/bookings/shop/${repairShopDoc.shopId}`, shopOwnerHdr);
+    assert.equal(shopListRes.status, 200);
+    assert.ok(shopListRes.data.bookings.some((b: any) => b.bookingId === repairBookingId));
+
+    // Random customer must get 403 on repair-stage
+    assert.equal(
+      (await api.put(`/bookings/${repairBookingId}/repair-stage`, { stage: "REPAIRED_READY" }, custHdr)).status,
+      403
+    );
+
+    const repairedReadyRes = await api.put(
+      `/bookings/${repairBookingId}/repair-stage`,
+      { stage: "REPAIRED_READY" },
+      shopOwnerHdr
+    );
+    assert.equal(repairedReadyRes.status, 200, JSON.stringify(repairedReadyRes.data));
+    assert.equal(repairedReadyRes.data.booking.repairLogistics?.stage, "REPAIRED_READY");
+
+    // Rider collects repaired phone from shop -> OUT_FOR_RETURN -> DELIVERED (requires cashCollected on COD)
+    const outReturnRes = await api.put(
+      `/bookings/${repairBookingId}/repair-stage`,
+      { stage: "OUT_FOR_RETURN" },
+      pickupRiderHdr
+    );
+    assert.equal(outReturnRes.status, 200);
+    assert.equal(outReturnRes.data.booking.repairLogistics?.stage, "OUT_FOR_RETURN");
+
+    const missingCashDelivered = await api.put(
+      `/bookings/${repairBookingId}/repair-stage`,
+      { stage: "DELIVERED" },
+      pickupRiderHdr
+    );
+    assert.equal(missingCashDelivered.status, 400, "Cash booking return delivery must require cashCollected: true");
+
+    const deliveredRes = await api.put(
+      `/bookings/${repairBookingId}/repair-stage`,
+      { stage: "DELIVERED", cashCollected: true },
+      pickupRiderHdr
+    );
+    assert.equal(deliveredRes.status, 200, JSON.stringify(deliveredRes.data));
+    assert.equal(deliveredRes.data.booking.status, "COMPLETED");
+    assert.equal(deliveredRes.data.booking.paymentStatus, "SUCCESS");
+    assert.equal(deliveredRes.data.booking.repairLogistics?.stage, "DELIVERED");
+    console.log("  ✓ Test 18 passed (Model-wise Mobile Repair Pricing + Rider Pickup -> Repair Shop -> Return Delivery Flow)");
+
+    console.log("\n[Phase3 E2E] ALL 18 TEST SUITES PASSED SUCCESSFULLY!");
   } finally {
     socketsToClose.forEach((s) => s.disconnect());
     io.close();

@@ -124,7 +124,8 @@ export default function ServiceSubListDrillDown({
         ? "Doorstep Mobile Repair"
         : "";
       list = filterLiveServicesByCategory(liveServices, initialCategory, subQuery);
-    } else if (Array.isArray(customServices) && customServices.length > 0) {
+    }
+    if (list.length === 0 && Array.isArray(customServices) && customServices.length > 0) {
       list = customServices.map((cs) => ({
         id: cs.id,
         serviceName: cs.name,

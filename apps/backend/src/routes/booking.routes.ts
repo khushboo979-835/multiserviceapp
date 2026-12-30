@@ -13,6 +13,9 @@ import {
   partnerResponse,
   approveBooking,
   cancelBooking,
+  assignRepairShopToBooking,
+  updateRepairLogisticsStage,
+  getShopRepairBookings,
   createBookingInvoiceToken,
   downloadBookingInvoicePdf,
 } from "../controllers/booking.controller";
@@ -25,6 +28,7 @@ router.post("/repair", requireAuth, createRepairBooking);
 router.get("/my-bookings", requireAuth, getMyBookings);
 router.get("/admin/all", requireAuth, requireRole("ADMIN"), getAllBookings);
 router.get("/all", requireAuth, requireRole("ADMIN"), getAllBookings);
+router.get("/shop/:shopId", requireAuth, requireRole("SHOP_OWNER", "ADMIN"), getShopRepairBookings);
 router.post("/:id/invoice-token", requireAuth, createBookingInvoiceToken);
 router.get("/:id/invoice.pdf", downloadBookingInvoicePdf);
 router.get("/:id", requireAuth, getBookingById);
@@ -41,6 +45,13 @@ router.post(
   verifyStartOtp
 );
 router.put("/:id/approve", requireAuth, requireRole("ADMIN"), approveBooking);
+router.put("/:id/repair-shop", requireAuth, requireRole("ADMIN"), assignRepairShopToBooking);
+router.put(
+  "/:id/repair-stage",
+  requireAuth,
+  requireRole("PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY", "SHOP_OWNER", "ADMIN"),
+  updateRepairLogisticsStage
+);
 router.post("/:id/assign-partner", requireAuth, requireRole("ADMIN"), assignPartnerToBooking);
 router.post("/:id/unassign-partner", requireAuth, requireRole("ADMIN"), unassignPartnerFromBooking);
 router.put(

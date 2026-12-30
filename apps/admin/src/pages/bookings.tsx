@@ -80,6 +80,17 @@ interface BookingItem {
   otp?: string;
   createdAt: any;
   notes?: string;
+  categoryId?: string;
+  repairShop?: {
+    shopId: string;
+    name: string;
+    phone?: string;
+    address?: string;
+  } | null;
+  repairLogistics?: {
+    mode?: string;
+    stage?: string;
+  } | null;
   timeline?: TimelineEntry[];
 }
 
@@ -118,6 +129,8 @@ export default function BookingsManagementPage() {
   const [promisedServiceTime, setPromisedServiceTime] = useState("");
   const [categoryMatchOnly, setCategoryMatchOnly] = useState(true);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [repairShops, setRepairShops] = useState<Array<{ shopId: string; name: string; category?: string }>>([]);
+  const [selectedRepairShopId, setSelectedRepairShopId] = useState("");
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Force Override Reason Modal state
@@ -184,6 +197,9 @@ export default function BookingsManagementPage() {
                   ? new Date(b.createdAt).getTime()
                   : b.createdAt || Date.now(),
               notes: b.notes || "",
+              categoryId: b.categoryId || "",
+              repairShop: b.repairShop || null,
+              repairLogistics: b.repairLogistics || null,
               timeline: Array.isArray(b.timeline) ? b.timeline : [],
             };
           });
@@ -206,44 +222,88 @@ export default function BookingsManagementPage() {
     }
   };
 
-  const fetchProviders = async (destLat?: number, destLng?: number) => {
+  const fetchProviders = async (destLat?: number, destLng?: number, includeDeliveryRiders = false) => {
     try {
-      const params = new URLSearchParams({ type: "TECHNICIAN" });
-      if (destLat && destLng) {
-        params.set("lat", String(destLat));
-        params.set("lng", String(destLng));
-      }
-      const res = await apiClient.get(`/admin/partners?${params.toString()}`).catch(() => null);
-      const list = res?.data?.partners || [];
-      if (Array.isArray(list)) {
-        setProviders(
-          list
-            .filter((p: any) => p.isVerified !== false && !p.isBlocked)
-            .map((p: any) => ({
-              id: p.partnerId || p.id || p._id,
-              partnerId: p.partnerId || p.id || p._id,
-              type: "TECHNICIAN",
-              name: p.name || "Technician",
-              phone: p.phone || "",
-              serviceCategories: Array.isArray(p.serviceCategories) ? p.serviceCategories : [],
-              skills: Array.isArray(p.skills) ? p.skills : [],
-              isOnline: Boolean(p.isOnline),
-              isVerified: Boolean(p.isVerified),
-              isBlocked: Boolean(p.isBlocked),
-              activeJobCount: Number(p.activeJobCount || 0),
-              maxActiveJobs: Number(p.maxActiveJobs || 1),
-              atCapacity: Boolean(p.atCapacity || Number(p.activeJobCount || 0) >= Number(p.maxActiveJobs || 1)),
-              hasRecentLocation: Boolean(p.hasRecentLocation),
-              distanceKm: p.distanceKm ?? null,
-              etaMins: p.etaMins ?? null,
-              currentLocation: p.currentLocation || null,
-            }))
-        );
-      } else {
-        setProviders([]);
-      }
+      const fetchByType = async (partnerType: "TECHNICIAN" | "DELIVERY_RIDER") => {
+        const params = new URLSearchParams({ type: partnerType });
+        if (destLat && destLng) {
+          params.set("lat", String(destLat));
+          params.set("lng", String(destLng));
+        }
+        const res = await apiClient.get(`/admin/partners?${params.toString()}`).catch(() => null);
+        return Array.isArray(res?.data?.partners) ? res.data.partners : [];
+      };
+
+      const techList = await fetchByType("TECHNICIAN");
+      const riderList = includeDeliveryRiders ? await fetchByType("DELIVERY_RIDER") : [];
+      const combined = [...riderList, ...techList];
+
+      setProviders(
+        combined
+          .filter((p: any) => p.isVerified !== false && !p.isBlocked)
+          .map((p: any) => ({
+            id: p.partnerId || p.id || p._id,
+            partnerId: p.partnerId || p.id || p._id,
+            type: p.type === "DELIVERY_RIDER" ? "DELIVERY_RIDER" : "TECHNICIAN",
+            name: `${p.name || "Partner"}${p.type === "DELIVERY_RIDER" ? " (Delivery Boy)" : ""}`,
+            phone: p.phone || "",
+            serviceCategories: Array.isArray(p.serviceCategories) ? p.serviceCategories : [],
+            skills: Array.isArray(p.skills) ? p.skills : [],
+            isOnline: Boolean(p.isOnline),
+            isVerified: Boolean(p.isVerified),
+            isBlocked: Boolean(p.isBlocked),
+            activeJobCount: Number(p.activeJobCount || 0),
+            maxActiveJobs: Number(p.maxActiveJobs || 1),
+            atCapacity: Boolean(p.atCapacity || Number(p.activeJobCount || 0) >= Number(p.maxActiveJobs || 1)),
+            hasRecentLocation: Boolean(p.hasRecentLocation),
+            distanceKm: p.distanceKm ?? null,
+            etaMins: p.etaMins ?? null,
+            currentLocation: p.currentLocation || null,
+          }))
+      );
     } catch {
       setProviders([]);
+    }
+  };
+
+  const fetchRepairShops = async () => {
+    try {
+      const res = await apiClient.get("/catalog/shops").catch(() => null);
+      const list = Array.isArray(res?.data?.shops) ? res.data.shops : [];
+      setRepairShops(list.map((s: any) => ({ shopId: s.shopId, name: s.name, category: s.category })));
+    } catch {}
+  };
+
+  const handleAssignRepairShop = async () => {
+    if (!selectedBooking || !selectedRepairShopId) return;
+    try {
+      setIsUpdatingStatus(true);
+      await apiClient.put(`/bookings/${selectedBooking.id}/repair-shop`, {
+        shopId: selectedRepairShopId,
+      });
+      showToast("success", "Connected partner repair shop linked.");
+      await fetchBookings(true);
+    } catch (err: any) {
+      showToast("error", err?.response?.data?.message || "Failed to link repair shop.");
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleAdvanceRepairStage = async (stage: string) => {
+    if (!selectedBooking) return;
+    try {
+      setIsUpdatingStatus(true);
+      await apiClient.put(`/bookings/${selectedBooking.id}/repair-stage`, {
+        stage,
+        cashCollected: stage === "DELIVERED" ? true : undefined,
+      });
+      showToast("success", `Repair stage updated to ${stage.replace(/_/g, " ")}.`);
+      await fetchBookings(true);
+    } catch (err: any) {
+      showToast("error", err?.response?.data?.message || "Failed to update repair stage.");
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
@@ -277,6 +337,7 @@ export default function BookingsManagementPage() {
   useEffect(() => {
     fetchBookings(false);
     fetchProviders();
+    fetchRepairShops();
 
     const interval = setInterval(() => {
       fetchBookings(true);
@@ -882,7 +943,15 @@ export default function BookingsManagementPage() {
                       setSelectedPartnerId("");
                       setDispatchReason("");
                       setAllowDispatchOverride(false);
-                      fetchProviders(selectedBooking.customerLatitude, selectedBooking.customerLongitude);
+                      const isMobileBooking =
+                        selectedBooking.categoryId === "cat_mobile" ||
+                        selectedBooking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" ||
+                        /mobile/i.test(String(selectedBooking.category || selectedBooking.serviceTitle || ""));
+                      fetchProviders(
+                        selectedBooking.customerLatitude,
+                        selectedBooking.customerLongitude,
+                        isMobileBooking
+                      );
                       setAssignPartnerModalOpen(true);
                     }}
                     className="text-red-600 font-bold text-[10px] hover:underline"
@@ -894,20 +963,85 @@ export default function BookingsManagementPage() {
               {selectedBooking.partnerName ? (
                 <>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Technician:</span>
+                    <span className="text-slate-600">Assigned Partner:</span>
                     <span className="font-bold text-slate-900">{selectedBooking.partnerName}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Technician Contact:</span>
+                    <span className="text-slate-600">Contact:</span>
                     <span className="font-mono font-bold text-slate-900">
                       {selectedBooking.partnerPhone || "N/A"}
                     </span>
                   </div>
                 </>
               ) : (
-                <p className="text-amber-700 font-medium text-xs">No technician currently assigned.</p>
+                <p className="text-amber-700 font-medium text-xs">No partner/rider currently assigned.</p>
               )}
             </div>
+
+            {/* Mobile Repair Pickup -> Shop -> Return Logistics Box */}
+            {(selectedBooking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" ||
+              selectedBooking.categoryId === "cat_mobile" ||
+              /mobile\s*repair/i.test(String(selectedBooking.category || ""))) && (
+              <div className="bg-blue-50/70 border border-blue-200 p-3.5 rounded-2xl space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-blue-900 uppercase tracking-wider text-[10px]">
+                    Mobile Repair Shop & Pickup Flow
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-black">
+                    {(selectedBooking.repairLogistics?.stage || "AWAITING_PICKUP").replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="text-slate-700">
+                  Connected Shop:{" "}
+                  <b>{selectedBooking.repairShop?.name || "Not linked yet (select below)"}</b>
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    value={selectedRepairShopId || selectedBooking.repairShop?.shopId || ""}
+                    onChange={(e) => setSelectedRepairShopId(e.target.value)}
+                    className="flex-1 bg-white border border-blue-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-900"
+                  >
+                    <option value="">-- Choose Connected Repair Shop --</option>
+                    {repairShops.map((s) => (
+                      <option key={s.shopId} value={s.shopId}>
+                        {s.name} ({s.category || "Shop"})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={isUpdatingStatus || !(selectedRepairShopId || selectedBooking.repairShop?.shopId)}
+                    onClick={handleAssignRepairShop}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold"
+                  >
+                    Link Shop
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {[
+                    { id: "PICKED_UP_FROM_CUSTOMER", label: "Phone Picked Up" },
+                    { id: "AT_REPAIR_SHOP", label: "At Repair Shop" },
+                    { id: "REPAIRED_READY", label: "Repair Done" },
+                    { id: "OUT_FOR_RETURN", label: "Out for Return" },
+                    { id: "DELIVERED", label: "Delivered to Customer" },
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      disabled={isUpdatingStatus}
+                      onClick={() => handleAdvanceRepairStage(st.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                        selectedBooking.repairLogistics?.stage === st.id
+                          ? "bg-blue-600 text-white border-blue-600"
+                          : "bg-white text-slate-700 border-blue-200 hover:bg-blue-100"
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Financials Breakdown */}
             <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl space-y-1.5 text-xs font-mono">
@@ -1110,7 +1244,12 @@ export default function BookingsManagementPage() {
           .toLowerCase()
           .split(/[\s,_\-&/]+/)
           .filter((t) => t.length >= 2);
+        const isMobileModalBooking =
+          selectedBooking.categoryId === "cat_mobile" ||
+          selectedBooking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" ||
+          /mobile\s*repair/i.test(String(selectedBooking.category || selectedBooking.serviceTitle || ""));
         const doesMatch = (p: DispatchPartner) => {
+          if (isMobileModalBooking && p.type === "DELIVERY_RIDER") return true;
           const allSkills = [...(p.serviceCategories || []), ...(p.skills || [])].map((s) => s.toLowerCase());
           if (allSkills.includes("all")) return true;
           return allSkills.some((sk) => bCatTokens.some((tok) => sk.includes(tok) || tok.includes(sk)));

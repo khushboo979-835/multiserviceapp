@@ -441,7 +441,12 @@ export const assignBookingAtomic = async (params: {
     return { ok: false, status: 404, message: "Partner not found in unified Partner directory." };
   }
 
-  if (partner.type !== "TECHNICIAN") {
+  const isMobilePickupJob =
+    currentBooking.categoryId === "cat_mobile" ||
+    currentBooking.repairLogistics?.mode === "PICKUP_SHOP_RETURN" ||
+    /mobile\s*repair/i.test(String(currentBooking.categoryName || currentBooking.serviceTitle || ""));
+
+  if (partner.type !== "TECHNICIAN" && !(isMobilePickupJob && partner.type === "DELIVERY_RIDER")) {
     return {
       ok: false,
       status: 400,
@@ -478,7 +483,7 @@ export const assignBookingAtomic = async (params: {
     };
   }
 
-  if (!doesTechnicianMatchCategory(partner, currentBooking)) {
+  if (partner.type === "TECHNICIAN" && !doesTechnicianMatchCategory(partner, currentBooking)) {
     return {
       ok: false,
       status: 400,
@@ -489,7 +494,7 @@ export const assignBookingAtomic = async (params: {
   // Atomic capacity check & increment on Partner
   const capacityFilter: any = {
     partnerId: partner.partnerId,
-    type: "TECHNICIAN",
+    type: isMobilePickupJob ? { $in: ["TECHNICIAN", "DELIVERY_RIDER"] } : "TECHNICIAN",
     isDeleted: { $ne: true },
     isBlocked: false,
     isVerified: true,

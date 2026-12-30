@@ -7,12 +7,18 @@ export interface IRepairIssue {
   description?: string;
 }
 
+export interface IModelRepairPricing {
+  modelName: string;
+  repairs: IRepairIssue[];
+}
+
 export interface IMobileRepair extends Document {
   brandId: string;
   brandName: string;
   logoUrl: string;
   models: string[];
   repairs: IRepairIssue[];
+  modelPricing?: IModelRepairPricing[];
   isActive: boolean;
   sortOrder: number;
   createdAt: Date;
@@ -25,6 +31,14 @@ const RepairIssueSchema = new Schema<IRepairIssue>(
     price: { type: Number, required: true, min: 0 },
     estimatedMins: { type: Number, default: 45 },
     description: { type: String, default: "" },
+  },
+  { _id: false }
+);
+
+const ModelRepairPricingSchema = new Schema<IModelRepairPricing>(
+  {
+    modelName: { type: String, required: true, trim: true },
+    repairs: { type: [RepairIssueSchema], default: [] },
   },
   { _id: false }
 );
@@ -54,6 +68,10 @@ const MobileRepairSchema = new Schema<IMobileRepair>(
     },
     repairs: {
       type: [RepairIssueSchema],
+      default: [],
+    },
+    modelPricing: {
+      type: [ModelRepairPricingSchema],
       default: [],
     },
     isActive: {

@@ -84,6 +84,29 @@ export interface IBooking extends Document {
   offerSentAt?: Date;
   offerExpiresAt?: Date;
   promisedServiceTime?: string;
+  repairShop?: {
+    shopId: string;
+    name: string;
+    phone?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+  } | null;
+  repairLogistics?: {
+    mode: "PICKUP_SHOP_RETURN";
+    stage:
+      | "AWAITING_PICKUP"
+      | "PICKED_UP_FROM_CUSTOMER"
+      | "AT_REPAIR_SHOP"
+      | "REPAIRED_READY"
+      | "OUT_FOR_RETURN"
+      | "DELIVERED";
+    pickupVerifiedAt?: Date;
+    droppedAtShopAt?: Date;
+    repairedAt?: Date;
+    returnOutAt?: Date;
+    deliveredAt?: Date;
+  } | null;
   dispatchOverride?: {
     isOverride: boolean;
     reason?: string;
@@ -293,6 +316,33 @@ const BookingSchema = new Schema<IBooking>(
     offerSentAt: { type: Date },
     offerExpiresAt: { type: Date, index: true },
     promisedServiceTime: { type: String, default: "" },
+    repairShop: {
+      shopId: { type: String, default: "" },
+      name: { type: String, default: "" },
+      phone: { type: String, default: "" },
+      address: { type: String, default: "" },
+      latitude: { type: Number },
+      longitude: { type: Number },
+    },
+    repairLogistics: {
+      mode: { type: String, enum: ["PICKUP_SHOP_RETURN"] },
+      stage: {
+        type: String,
+        enum: [
+          "AWAITING_PICKUP",
+          "PICKED_UP_FROM_CUSTOMER",
+          "AT_REPAIR_SHOP",
+          "REPAIRED_READY",
+          "OUT_FOR_RETURN",
+          "DELIVERED",
+        ],
+      },
+      pickupVerifiedAt: { type: Date },
+      droppedAtShopAt: { type: Date },
+      repairedAt: { type: Date },
+      returnOutAt: { type: Date },
+      deliveredAt: { type: Date },
+    },
     dispatchOverride: {
       isOverride: { type: Boolean, default: false },
       reason: { type: String, default: "" },

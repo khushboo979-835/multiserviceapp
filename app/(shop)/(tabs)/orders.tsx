@@ -26,6 +26,7 @@ export default function ShopOrdersScreen() {
   const shopId = user?.shopId || "";
 
   const [orders, setOrders] = useState<any[]>([]);
+  const [repairJobs, setRepairJobs] = useState<any[]>([]);
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("ALL");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -36,9 +37,15 @@ export default function ShopOrdersScreen() {
       return;
     }
     try {
-      const res = await apiClient.get(`/orders/shop/${shopId}`);
-      if (res.data?.success && Array.isArray(res.data.orders)) {
-        setOrders(res.data.orders);
+      const [ordersRes, repairsRes] = await Promise.all([
+        apiClient.get(`/orders/shop/${shopId}`),
+        apiClient.get(`/bookings/shop/${shopId}`).catch(() => ({ data: { bookings: [] } })),
+      ]);
+      if (ordersRes.data?.success && Array.isArray(ordersRes.data.orders)) {
+        setOrders(ordersRes.data.orders);
+      }
+      if (Array.isArray(repairsRes.data?.bookings)) {
+        setRepairJobs(repairsRes.data.bookings);
       }
     } catch (err) {
       console.warn("Shop orders fetch failed:", err);
@@ -47,6 +54,18 @@ export default function ShopOrdersScreen() {
       setRefreshing(false);
     }
   }, [shopId]);
+
+  const handleMarkRepairReady = async (bookingItem: any) => {
+    const id = bookingItem.bookingId || bookingItem._id;
+    try {
+      await apiClient.put(`/bookings/${encodeURIComponent(String(id))}/repair-stage`, {
+        stage: "REPAIRED_READY",
+      });
+      await loadOrders();
+    } catch (err: any) {
+      Alert.alert("Repair update failed", err?.response?.data?.message || err.message);
+    }
+  };
 
   useEffect(() => {
     loadOrders();
@@ -100,6 +119,43 @@ export default function ShopOrdersScreen() {
           keyExtractor={(item) => item.orderNumber || item.orderId || item._id}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadOrders(); }} />}
           contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+          ListHeaderComponent={
+            repairJobs.length > 0 ? (
+              <View style={{ marginBottom: 14 }}>
+                <Text style={{ fontSize: 13, fontWeight: "900", color: "#3730a3", marginBottom: 8 }}>
+                  MOBILE REPAIRS AT YOUR SHOP ({repairJobs.length})
+                </Text>
+                {repairJobs.map((rj) => {
+                  const stg = String(rj.repairLogistics?.stage || "AWAITING_PICKUP").toUpperCase();
+                  return (
+                    <View key={rj.bookingId || rj._id} style={[styles.card, { borderColor: "#c7d2fe", backgroundColor: "#eef2ff" }]}>
+                      <View style={styles.topRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.orderId}>{rj.bookingId || rj._id}</Text>
+                          <Text style={styles.metaText}>{rj.serviceTitle || rj.serviceName || "Mobile Repair"}</Text>
+                          <Text style={styles.metaText}>{rj.customerName} • {rj.customerPhone}</Text>
+                        </View>
+                        <View style={styles.badge}>
+                          <Text style={styles.badgeText}>{stg.replace(/_/g, " ")}</Text>
+                        </View>
+                      </View>
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: "#1e1b4b", marginTop: 6 }}>
+                        Bill: ₹{rj.pricing?.finalAmount || 0} {rj.assignedPartner?.name ? `• Rider: ${rj.assignedPartner.name}` : ""}
+                      </Text>
+                      {stg === "AT_REPAIR_SHOP" && (
+                        <TouchableOpacity
+                          onPress={() => handleMarkRepairReady(rj)}
+                          style={[styles.actionBtn, { backgroundColor: "#4338ca" }]}
+                        >
+                          <Text style={styles.actionBtnText}>Mark Repair Done (Ready for Rider Return)</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Text style={styles.emptyText}>No orders in this filter.</Text>

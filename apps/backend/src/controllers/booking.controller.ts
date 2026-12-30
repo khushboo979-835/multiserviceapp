@@ -6,6 +6,8 @@ import { ProviderProfile } from "../models/ProviderProfile";
 import { DeliveryPartner } from "../models/DeliveryPartner";
 import { Partner } from "../models/Partner";
 import { User } from "../models/User";
+import Shop from "../models/Shop";
+import { calculateDistanceKm, checkServiceability } from "../services/serviceability.service";
 import { dispatchNotification } from "../services/notification.service";
 import { AuthenticatedRequest, verifyJwtToken } from "../middleware/auth.middleware";
 import {
@@ -31,7 +33,6 @@ import {
   resolveServiceAndPricing,
   validateBookingTransition,
 } from "../utils/bookingLifecycle";
-import { checkServiceability } from "../services/serviceability.service";
 
 const VALID_PAYMENT_METHODS = ["UPI", "WALLET", "CASH_AFTER_SERVICE"] as const;
 const PARTNER_ROLES = new Set(["PROVIDER", "TECHNICIAN", "INISHA_DELIVERY", "SHOP_DELIVERY", "DELIVERY"]);
@@ -543,6 +544,58 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       initialPaymentStatus = "SUCCESS";
     }
 
+    // Find nearest approved partner mobile repair shop (if any linked shop is live)
+    let matchedRepairShop: {
+      shopId: string;
+      name: string;
+      phone?: string;
+      address?: string;
+      latitude?: number;
+      longitude?: number;
+    } | null = null;
+    try {
+      const requestedShopId = String(req.body?.shopId || "").trim();
+      const liveRepairShops = await Shop.find({
+        isActive: true,
+        isApproved: true,
+        isBlocked: { $ne: true },
+        kycStatus: "APPROVED",
+        ...(requestedShopId
+          ? { shopId: requestedShopId }
+          : {
+              $or: [
+                { category: "MOBILE_ELECTRONICS" },
+                { subCategories: /mobile|repair|phone/i },
+                { name: /mobile|repair/i },
+              ],
+            }),
+      }).lean<any[]>();
+      if (liveRepairShops.length > 0) {
+        liveRepairShops.sort((a, b) => {
+          const aCoords = Array.isArray(a?.location?.coordinates) ? a.location.coordinates : null;
+          const bCoords = Array.isArray(b?.location?.coordinates) ? b.location.coordinates : null;
+          const dA =
+            aCoords?.length === 2
+              ? calculateDistanceKm(latitude, longitude, Number(aCoords[1]), Number(aCoords[0]))
+              : Infinity;
+          const dB =
+            bCoords?.length === 2
+              ? calculateDistanceKm(latitude, longitude, Number(bCoords[1]), Number(bCoords[0]))
+              : Infinity;
+          return dA - dB;
+        });
+        const best = liveRepairShops[0];
+        const coords = Array.isArray(best?.location?.coordinates) ? best.location.coordinates : null;
+        matchedRepairShop = {
+          shopId: best.shopId,
+          name: best.name,
+          phone: best.phone || "",
+          address: [best.address?.street, best.address?.city, best.address?.pincode].filter(Boolean).join(", "),
+          ...(coords?.length === 2 ? { latitude: Number(coords[1]), longitude: Number(coords[0]) } : {}),
+        };
+      }
+    } catch {}
+
     const resolvedName = customerName || existingUser?.name || req.user?.name || "Customer";
     const newBooking = await Booking.create({
       bookingId: generatedRepairBookingId,
@@ -562,12 +615,18 @@ export const createRepairBooking = async (req: AuthenticatedRequest, res: Respon
       subcategoryId: "sub_mob_doorstep",
       serviceTitle: repairTitle,
       serviceName: repairTitle,
+      repairShop: matchedRepairShop,
+      repairLogistics: {
+        mode: "PICKUP_SHOP_RETURN",
+        stage: "AWAITING_PICKUP",
+      },
       formValues: {
         brand: brand || "",
         model: model || "",
         selectedIssues: issuesList,
         customProblem: customProblem || "",
         serviceCategory: "Mobile Repair",
+        logisticsMode: "PICKUP_SHOP_RETURN",
         warrantyDays: 15,
       },
       selectedAddress: {
@@ -926,15 +985,26 @@ export const verifyStartOtp = async (req: AuthenticatedRequest, res: Response) =
     }
 
     booking.status = "IN_PROGRESS";
+    const isMobilePickup = booking.repairLogistics?.mode === "PICKUP_SHOP_RETURN";
+    if (isMobilePickup) {
+      booking.repairLogistics = {
+        mode: "PICKUP_SHOP_RETURN",
+        ...(booking.repairLogistics || {}),
+        stage: "PICKED_UP_FROM_CUSTOMER",
+        pickupVerifiedAt: new Date(),
+      };
+    }
     booking.timeline.push({
-      status: "IN_PROGRESS",
+      status: isMobilePickup ? "PICKED_UP_FROM_CUSTOMER" : "IN_PROGRESS",
       timestamp: new Date(),
       by: {
         role: req.user?.role || "PROVIDER",
         id: String(req.user?.id || booking.providerId || ""),
         name: booking.providerName || req.user?.name || "Partner",
       },
-      note: "Doorstep OTP verified by technician. Work started.",
+      note: isMobilePickup
+        ? `Pickup OTP verified. Phone received from customer${booking.repairShop?.name ? `; heading to repair shop (${booking.repairShop.name})` : ""}.`
+        : "Doorstep OTP verified by technician. Work started.",
     });
     await booking.save();
 
@@ -943,6 +1013,8 @@ export const verifyStartOtp = async (req: AuthenticatedRequest, res: Response) =
     emitBookingToRooms(io, booking, {
       bookingId: refId,
       status: "IN_PROGRESS",
+      repairLogistics: booking.repairLogistics,
+      repairShop: booking.repairShop,
       timeline: booking.timeline,
     });
     await dispatchNotification({
@@ -1581,6 +1653,14 @@ export const updateStatus = async (req: AuthenticatedRequest, res: Response) => 
     // - CASH_AFTER_SERVICE becomes SUCCESS ONLY when partner confirms cashCollected at COMPLETED
     // - UPI stays UNDER_REVIEW until Admin explicitly verifies UTR in payment controller
     if (nextStatus === "COMPLETED") {
+      if (booking.repairLogistics?.mode === "PICKUP_SHOP_RETURN") {
+        booking.repairLogistics = {
+          ...(booking.repairLogistics || {}),
+          mode: "PICKUP_SHOP_RETURN",
+          stage: "DELIVERED",
+          deliveredAt: new Date(),
+        };
+      }
       if (requiresCashCollection && cashCollected === true) {
         booking.cashCollected = true;
         booking.paymentStatus = "SUCCESS";
@@ -1982,5 +2062,276 @@ export const downloadBookingInvoicePdf = async (req: AuthenticatedRequest, res: 
     return res.status(200).send(pdfBuffer);
   } catch (error: any) {
     return res.status(500).json({ success: false, message: error?.message || "Failed to build PDF invoice" });
+  }
+};
+
+/**
+ * Assign / change connected partner Repair Shop on a Mobile Repair booking (Admin only)
+ * PUT /api/bookings/:id/repair-shop
+ */
+export const assignRepairShopToBooking = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { shopId } = req.body;
+    if (!shopId || !String(shopId).trim()) {
+      return res.status(400).json({ success: false, message: "shopId is required." });
+    }
+
+    const query = id.match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: id }, { bookingId: id }] }
+      : { bookingId: id };
+    const booking = await Booking.findOne(query);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found." });
+    }
+
+    const shop = await Shop.findOne({ shopId: String(shopId).trim() }).lean<any>();
+    if (!shop) {
+      return res.status(404).json({ success: false, message: "Selected shop was not found." });
+    }
+
+    const coords = Array.isArray(shop.location?.coordinates) ? shop.location.coordinates : null;
+    booking.repairShop = {
+      shopId: shop.shopId,
+      name: shop.name,
+      phone: shop.phone || "",
+      address: [shop.address?.street, shop.address?.city, shop.address?.pincode].filter(Boolean).join(", "),
+      ...(coords?.length === 2 ? { latitude: Number(coords[1]), longitude: Number(coords[0]) } : {}),
+    };
+    if (!booking.repairLogistics?.mode) {
+      booking.repairLogistics = {
+        mode: "PICKUP_SHOP_RETURN",
+        stage: "AWAITING_PICKUP",
+      };
+    }
+    booking.timeline.push({
+      status: "REPAIR_SHOP_LINKED",
+      timestamp: new Date(),
+      by: { role: "ADMIN", id: String(req.user?.id || "admin"), name: req.user?.name || "Admin" },
+      note: `Connected partner repair shop assigned: ${shop.name}.`,
+    });
+    await booking.save();
+
+    const io = req.app.get("io");
+    const refId = booking.bookingId || booking._id.toString();
+    emitBookingToRooms(io, booking, {
+      bookingId: refId,
+      status: booking.status,
+      repairShop: booking.repairShop,
+      repairLogistics: booking.repairLogistics,
+      timeline: booking.timeline,
+    });
+    if (io && shop.shopId) {
+      io.to(`shop:${shop.shopId}`).emit("booking:status-changed", {
+        bookingId: refId,
+        repairShop: booking.repairShop,
+        repairLogistics: booking.repairLogistics,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Repair shop ${shop.name} linked to booking #${refId}.`,
+      booking,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to link repair shop." });
+  }
+};
+
+/**
+ * Update Mobile Repair Pickup -> Shop -> Return Logistics Stage
+ * PUT /api/bookings/:id/repair-stage
+ */
+export const updateRepairLogisticsStage = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { stage, note, cashCollected } = req.body || {};
+    const nextStage = String(stage || "").trim().toUpperCase();
+    const ALLOWED_STAGES = [
+      "PICKED_UP_FROM_CUSTOMER",
+      "AT_REPAIR_SHOP",
+      "REPAIRED_READY",
+      "OUT_FOR_RETURN",
+      "DELIVERED",
+    ] as const;
+
+    if (!ALLOWED_STAGES.includes(nextStage as any)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid repair stage '${stage}'. Allowed: ${ALLOWED_STAGES.join(", ")}`,
+      });
+    }
+
+    const query = id.match(/^[0-9a-fA-F]{24}$/)
+      ? { $or: [{ _id: id }, { bookingId: id }] }
+      : { bookingId: id };
+    const booking = await Booking.findOne(query);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found." });
+    }
+
+    const callerRole = String(req.user?.role || "").toUpperCase();
+    const isAdmin = callerRole === "ADMIN";
+    const isAssigned = isAssignedPartnerForBooking(req, booking);
+    const isLinkedShopOwner =
+      callerRole === "SHOP_OWNER" &&
+      Boolean(req.user?.shopId) &&
+      String(req.user?.shopId) === String(booking.repairShop?.shopId || "");
+
+    if (!isAdmin && !isAssigned && !isLinkedShopOwner) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: only assigned partner, linked repair shop, or admin can update repair stage.",
+      });
+    }
+
+    if (nextStage === "DELIVERED") {
+      const requiresCashCollection =
+        ["CASH_AFTER_SERVICE", "COD"].includes(String(booking.paymentMethod || "").toUpperCase()) &&
+        booking.paymentStatus !== "SUCCESS";
+      if (requiresCashCollection && cashCollected !== true && !isAdmin) {
+        return res.status(400).json({
+          success: false,
+          message: "Confirm cash collection before completing return delivery.",
+        });
+      }
+    }
+
+    const now = new Date();
+    const prevStatus = normalizeBookingStatus(booking.status);
+    booking.repairLogistics = {
+      ...(booking.repairLogistics || {}),
+      mode: "PICKUP_SHOP_RETURN",
+      stage: nextStage as any,
+      ...(nextStage === "PICKED_UP_FROM_CUSTOMER" ? { pickupVerifiedAt: now } : {}),
+      ...(nextStage === "AT_REPAIR_SHOP" ? { droppedAtShopAt: now } : {}),
+      ...(nextStage === "REPAIRED_READY" ? { repairedAt: now } : {}),
+      ...(nextStage === "OUT_FOR_RETURN" ? { returnOutAt: now } : {}),
+      ...(nextStage === "DELIVERED" ? { deliveredAt: now } : {}),
+    };
+
+    const stageMessages: Record<string, string> = {
+      PICKED_UP_FROM_CUSTOMER: "Phone picked up from customer by delivery rider.",
+      AT_REPAIR_SHOP: `Phone handed over at partner repair shop (${booking.repairShop?.name || "Authorized Repair Shop"}).`,
+      REPAIRED_READY: `Repair work completed at ${booking.repairShop?.name || "Repair Shop"} & ready for return delivery.`,
+      OUT_FOR_RETURN: "Repaired phone picked up from shop — rider out for return delivery to customer.",
+      DELIVERED: "Repaired phone delivered safely back to customer.",
+    };
+
+    if (nextStage === "DELIVERED") {
+      booking.status = "COMPLETED";
+      if (cashCollected === true) {
+        booking.cashCollected = true;
+        booking.paymentStatus = "SUCCESS";
+      }
+    } else if (["ACCEPTED", "EN_ROUTE", "ARRIVED"].includes(String(booking.status || "").toUpperCase())) {
+      booking.status = "IN_PROGRESS";
+    }
+
+    booking.timeline.push({
+      status: nextStage === "DELIVERED" ? "COMPLETED" : nextStage,
+      timestamp: now,
+      by: {
+        role: callerRole || "PARTNER",
+        id: String(req.user?.assignedPartnerId || req.user?.shopId || req.user?.id || ""),
+        name: req.user?.name || booking.providerName || booking.repairShop?.name || "Partner",
+      },
+      note: note ? String(note).trim() : stageMessages[nextStage],
+    });
+
+    await booking.save();
+
+    if (nextStage === "DELIVERED" && prevStatus !== "COMPLETED" && booking.providerId) {
+      const earningsToAdd = Number(booking.pricing?.providerEarnings || 0);
+      await releasePartnerSlotAtomic(booking.providerId, {
+        completed: true,
+        earningsToCredit: earningsToAdd,
+      });
+    }
+
+    const io = req.app.get("io");
+    const refId = booking.bookingId || booking._id.toString();
+    emitBookingToRooms(io, booking, {
+      bookingId: refId,
+      status: booking.status,
+      repairLogistics: booking.repairLogistics,
+      repairShop: booking.repairShop,
+      timeline: booking.timeline,
+    });
+    if (io && booking.repairShop?.shopId) {
+      io.to(`shop:${booking.repairShop.shopId}`).emit("booking:status-changed", {
+        bookingId: refId,
+        status: booking.status,
+        repairLogistics: booking.repairLogistics,
+      });
+    }
+
+    await dispatchNotification({
+      io,
+      kind: "BOOKING",
+      recipientRole: "CUSTOMER",
+      recipientId: String(booking.userId || booking.customerId),
+      recipientPhone: booking.customerPhone,
+      type: "BOOKING_STATUS",
+      title:
+        nextStage === "DELIVERED"
+          ? "Phone Delivered Back Safely"
+          : nextStage === "REPAIRED_READY"
+          ? "Repair Completed at Shop"
+          : nextStage === "AT_REPAIR_SHOP"
+          ? "Phone Reached Repair Shop"
+          : nextStage === "OUT_FOR_RETURN"
+          ? "Out for Return Delivery"
+          : "Phone Picked Up",
+      message: `${stageMessages[nextStage]} (#${refId})`,
+      referenceId: refId,
+      entityId: booking._id.toString(),
+      link: `/(customer)/track-booking/${refId}`,
+      customerName: booking.customerName,
+      customerPhone: booking.customerPhone,
+      amount: booking.pricing?.finalAmount || 0,
+      socketEvent: "booking:status-changed",
+      socketPayload: {
+        bookingId: refId,
+        status: booking.status,
+        repairLogistics: booking.repairLogistics,
+        repairShop: booking.repairShop,
+        timeline: booking.timeline,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: stageMessages[nextStage],
+      booking: serializeBookingForCaller(req, booking),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to update repair stage." });
+  }
+};
+
+/**
+ * List repair bookings routed to a connected partner Shop
+ * GET /api/bookings/shop/:shopId
+ */
+export const getShopRepairBookings = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { shopId } = req.params;
+    const role = String(req.user?.role || "").toUpperCase();
+    if (role !== "ADMIN" && String(req.user?.shopId || "") !== String(shopId)) {
+      return res.status(403).json({ success: false, message: "Forbidden: can view only your own shop repair jobs." });
+    }
+    const bookings = await Booking.find({ "repairShop.shopId": String(shopId) })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    return res.status(200).json({
+      success: true,
+      count: bookings.length,
+      bookings,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, message: error?.message || "Failed to load shop repair bookings." });
   }
 };

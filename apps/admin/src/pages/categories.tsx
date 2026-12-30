@@ -510,13 +510,18 @@ export default function AdminCategoriesAndServices() {
     }
   };
 
-  const handleOpenAddSubServiceModal = () => {
+  const handleOpenAddSubServiceModal = (defaultCategory?: string) => {
     setEditingSubService(null);
+    const chosenCat = defaultCategory || services[0]?.name || "Beauty Parlour";
     setSubServiceForm({
       serviceName: "",
-      category: "Beauty Parlour",
-      subCategory: "Men's Grooming",
-      price: 100,
+      category: chosenCat,
+      subCategory: chosenCat.toLowerCase().includes("beauty") || chosenCat.toLowerCase().includes("salon")
+        ? "Men's Grooming"
+        : chosenCat.toLowerCase().includes("mobile")
+        ? "Doorstep Mobile Repair"
+        : "General",
+      price: 199,
       duration: "30 min",
       imageUrl: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=600&q=80",
       description: "",
@@ -815,6 +820,7 @@ export default function AdminCategoriesAndServices() {
     setServices(updatedList);
     setSelectedService(newSrv);
     setEditingPrice(newSrv.basePrice);
+    await fetchSubServices();
 
     setNewServiceModalOpen(false);
     setNewServiceName("");
@@ -1070,7 +1076,7 @@ export default function AdminCategoriesAndServices() {
                 Restore 57 Services
               </button>
               <button
-                onClick={handleOpenAddSubServiceModal}
+                onClick={() => handleOpenAddSubServiceModal()}
                 className="bg-red-600 hover:bg-red-700 text-white px-3.5 py-2 rounded-xl font-black text-xs flex items-center gap-1.5 shadow-md shadow-red-600/20 transition"
               >
                 <Plus size={14} />
@@ -1395,6 +1401,102 @@ export default function AdminCategoriesAndServices() {
                     </button>
                   </div>
                 </div>
+
+                {/* Sub-Services Listed Inside This Main Category */}
+                {(() => {
+                  const normalizeCatName = (v: string) =>
+                    String(v || "")
+                      .replace(/\s*\([^)]*\)\s*/g, " ")
+                      .trim()
+                      .toLowerCase();
+                  const selExact = String(selectedService.name || "").trim().toLowerCase();
+                  const selBase = normalizeCatName(selectedService.name);
+                  const categorySubs = subServices.filter((ss) => {
+                    const cExact = String(ss.category || "").trim().toLowerCase();
+                    const cBase = normalizeCatName(ss.category);
+                    return (
+                      cExact === selExact ||
+                      (selBase && cBase === selBase) ||
+                      (selBase && cExact.includes(selBase)) ||
+                      (cBase && selBase.includes(cBase))
+                    );
+                  });
+                  return (
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                      <div className="flex justify-between items-center gap-2">
+                        <div>
+                          <h4 className="text-xs font-black text-slate-900">
+                            Services Inside &ldquo;{selectedService.name}&rdquo; ({categorySubs.length})
+                          </h4>
+                          <p className="text-[11px] text-slate-500">
+                            Customer app mein is category par click karne par yahi sub-services list hoti hain
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAddSubServiceModal(selectedService.name)}
+                          className="shrink-0 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1 shadow-sm"
+                        >
+                          <Plus size={13} /> Add Service Here
+                        </button>
+                      </div>
+
+                      {categorySubs.length === 0 ? (
+                        <div className="bg-white border border-dashed border-slate-300 rounded-xl p-4 text-center text-xs text-slate-500">
+                          Abhi is main category ke andar koi sub-service add nahi hai. Upar <b>&ldquo;Add Service Here&rdquo;</b> click karke add karein.
+                        </div>
+                      ) : (
+                        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                          {categorySubs.map((ss) => {
+                            const ssId = ss._id || ss.serviceId || "";
+                            return (
+                              <div
+                                key={ssId}
+                                className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-slate-900 truncate">{ss.serviceName}</div>
+                                  <div className="text-[10px] text-slate-500">
+                                    ₹{ss.price} • {ss.duration || "30 min"} • {ss.subCategory || "General"}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleSubServiceActive(ss)}
+                                    className={`text-[10px] font-bold px-2 py-1 rounded-lg ${
+                                      ss.isActive !== false
+                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        : "bg-amber-50 text-amber-800 border border-amber-200"
+                                    }`}
+                                  >
+                                    {ss.isActive !== false ? "Active" : "Hidden"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditSubServiceModal(ss)}
+                                    className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                    title="Edit"
+                                  >
+                                    <Edit3 size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteSubService(ssId, ss.serviceName)}
+                                    className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600"
+                                    title="Delete"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Form Schema Parameters */}
                 <div>
@@ -2201,13 +2303,24 @@ export default function AdminCategoriesAndServices() {
                     onChange={(e) => setSubServiceForm({ ...subServiceForm, category: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
                   >
-                    <option value="Beauty Parlour">Beauty Parlour</option>
-                    <option value="Mobile Repair">Mobile Repair</option>
-                    <option value="AC Repair">AC Repair</option>
-                    <option value="Electrician">Electrician</option>
-                    <option value="Plumber">Plumber</option>
-                    <option value="Carpenter">Carpenter</option>
-                    <option value="Cleaning">Cleaning</option>
+                    {Array.from(
+                      new Set([
+                        ...services.map((s) => s.name).filter(Boolean),
+                        "Beauty Parlour",
+                        "Mobile Repair",
+                        "AC Repair",
+                        "Electrician",
+                        "Plumber",
+                        "Carpenter",
+                        "Cleaning",
+                        "Appliance Repair",
+                        ...(subServiceForm.category ? [subServiceForm.category] : []),
+                      ])
+                    ).map((catOption) => (
+                      <option key={catOption} value={catOption}>
+                        {catOption}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -2220,10 +2333,20 @@ export default function AdminCategoriesAndServices() {
                     onChange={(e) => setSubServiceForm({ ...subServiceForm, subCategory: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
                   >
-                    <option value="Men's Grooming">Men's Grooming</option>
-                    <option value="Women's Beauty Services">Women's Beauty Services</option>
-                    <option value="Doorstep Mobile Repair">Doorstep Mobile Repair</option>
-                    <option value="Home Repair">Home Repair</option>
+                    {Array.from(
+                      new Set([
+                        "General",
+                        "Home Repair",
+                        "Men's Grooming",
+                        "Women's Beauty Services",
+                        "Doorstep Mobile Repair",
+                        ...(subServiceForm.subCategory ? [subServiceForm.subCategory] : []),
+                      ])
+                    ).map((subOpt) => (
+                      <option key={subOpt} value={subOpt}>
+                        {subOpt}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

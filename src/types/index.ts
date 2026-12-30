@@ -97,6 +97,7 @@ export interface Category {
   slug: string;
   description: string;
   imageUrl: string;
+  basePrice?: number;
   subcategories: Subcategory[];
   isActive: boolean;
 }
@@ -223,6 +224,29 @@ export interface Booking {
   utrNumber?: string;
   transactionId?: string;
   pricing: PricingDetail;
+  repairShop?: {
+    shopId?: string;
+    name?: string;
+    phone?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+  } | null;
+  repairLogistics?: {
+    mode?: "PICKUP_SHOP_RETURN";
+    stage?:
+      | "AWAITING_PICKUP"
+      | "PICKED_UP_FROM_CUSTOMER"
+      | "AT_REPAIR_SHOP"
+      | "REPAIRED_READY"
+      | "OUT_FOR_RETURN"
+      | "DELIVERED";
+    pickupVerifiedAt?: string;
+    droppedAtShopAt?: string;
+    repairedAt?: string;
+    returnOutAt?: string;
+    deliveredAt?: string;
+  } | null;
   timeline: BookingTimelineEvent[];
   scheduledDate: string;
   scheduledTime: string;
@@ -328,12 +352,24 @@ export type ProductTypeCategory =
   | "MENS_FASHION"
   | "WOMENS_FASHION";
 
+export interface MobileRepairIssueOption {
+  name: string;
+  price: number;
+  description?: string;
+}
+
+export interface MobileModelRepairPricing {
+  modelName: string;
+  repairs: MobileRepairIssueOption[];
+}
+
 export interface MobileBrand {
   id: string;
   name: string;
   logoUrl: string;
   models: string[];
-  repairs: { name: string; price: number }[];
+  repairs: MobileRepairIssueOption[];
+  modelPricing?: MobileModelRepairPricing[];
 }
 
 export interface ProductVariant {

@@ -1597,7 +1597,7 @@ router.get("/mobile-repairs", async (req: Request, res: Response) => {
  */
 router.post("/mobile-repairs", async (req: Request, res: Response) => {
   try {
-    const { brandId, brandName, logoUrl, models, repairs, isActive, sortOrder } = req.body;
+    const { brandId, brandName, logoUrl, models, repairs, modelPricing, isActive, sortOrder } = req.body;
     if (!brandName) {
       return res.status(400).json({ success: false, message: "Brand name is required" });
     }
@@ -1612,6 +1612,7 @@ router.post("/mobile-repairs", async (req: Request, res: Response) => {
         logoUrl: logoUrl || "https://res.cloudinary.com/gln413tb/image/upload/f_png,w_300/v1795239017/inisha/brands/apple_logo.png",
         models: Array.isArray(models) ? models : [],
         repairs: Array.isArray(repairs) ? repairs : [],
+        modelPricing: Array.isArray(modelPricing) ? modelPricing : [],
         isActive: isActive !== undefined ? Boolean(isActive) : true,
         sortOrder: sortOrder !== undefined ? Number(sortOrder) : 0,
       },
@@ -1635,7 +1636,7 @@ router.post("/mobile-repairs", async (req: Request, res: Response) => {
 router.put("/mobile-repairs/:id", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { brandName, logoUrl, models, repairs, isActive, sortOrder } = req.body;
+    const { brandName, logoUrl, models, repairs, modelPricing, isActive, sortOrder } = req.body;
 
     const query = id.startsWith("brand_")
       ? { brandId: id }
@@ -1652,6 +1653,7 @@ router.put("/mobile-repairs/:id", async (req: Request, res: Response) => {
     if (logoUrl) existing.logoUrl = logoUrl;
     if (models && Array.isArray(models)) existing.models = models;
     if (repairs && Array.isArray(repairs)) existing.repairs = repairs;
+    if (modelPricing && Array.isArray(modelPricing)) existing.modelPricing = modelPricing;
     if (isActive !== undefined) existing.isActive = Boolean(isActive);
     if (sortOrder !== undefined) existing.sortOrder = Number(sortOrder);
 
